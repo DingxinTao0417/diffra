@@ -19,7 +19,7 @@ npm install
 npm run dev
 ```
 
-`npm install` runs Electron's install script, which downloads the Electron binary for your platform.
+Electron downloads its binary for your platform the first time it runs; `node node_modules/electron/install.js` fetches it ahead of time.
 
 | Command | What it does |
 |---|---|

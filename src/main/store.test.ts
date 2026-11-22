@@ -1,0 +1,67 @@
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DesktopStore } from "./store.ts";
+
+let dir: string;
+let file: string;
+
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "diffra-store-"));
+	file = join(dir, "desktop-state.json");
+});
+
+afterEach(() => {
+	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("DesktopStore", () => {
+	it("starts from defaults when the file is missing, and writes nothing until a change", () => {
+		const store = DesktopStore.open(file);
+		expect(store.opening).toEqual({ kind: "missing" });
+		expect(store.state).toEqual({ version: 1, settings: { language: "system" } });
+		expect(existsSync(file)).toBe(false);
+	});
+
+	it("saves changes and reads them back", () => {
+		const store = DesktopStore.open(file);
+		store.update((state) => ({ ...state, settings: { language: "en" } }));
+		const reopened = DesktopStore.open(file);
+		expect(reopened.opening).toEqual({ kind: "loaded" });
+		expect(reopened.state.settings.language).toBe("en");
+	});
+
+	it("writes through a temp file and leaves no temp file behind", () => {
+		const store = DesktopStore.open(file);
+		store.update((state) => ({
+			...state,
+			window: { x: 10, y: 20, width: 1200, height: 800, maximized: false },
+		}));
+		expect(readdirSync(dir)).toEqual(["desktop-state.json"]);
+		expect(JSON.parse(readFileSync(file, "utf8")).window.width).toBe(1200);
+	});
+
+	it("never writes to a file from a newer version", () => {
+		const newer = `${JSON.stringify({ version: 2, settings: { language: "en", theme: "dark" } })}\n`;
+		writeFileSync(file, newer);
+		const store = DesktopStore.open(file);
+		expect(store.opening).toEqual({ kind: "newer", version: 2 });
+		expect(store.state.settings.language).toBe("system");
+		store.update((state) => ({ ...state, settings: { language: "zh-CN" } }));
+		expect(store.state.settings.language).toBe("zh-CN");
+		expect(readFileSync(file, "utf8")).toBe(newer);
+	});
+
+	it("moves an unreadable file aside, keeps it, and starts from defaults", () => {
+		for (const content of ["{ not json", JSON.stringify({ version: 1, settings: { language: "fr" } })]) {
+			writeFileSync(file, content);
+			const store = DesktopStore.open(file, new Date("2026-11-22T10:20:30Z"));
+			expect(store.opening).toEqual({ kind: "invalid", movedTo: `${file}.invalid-20261122102030` });
+			expect(store.state.settings.language).toBe("system");
+			expect(existsSync(file)).toBe(false);
+			expect(readFileSync(`${file}.invalid-20261122102030`, "utf8")).toBe(content);
+			rmSync(`${file}.invalid-20261122102030`);
+		}
+	});
+});

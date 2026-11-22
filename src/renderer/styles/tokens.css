@@ -1,0 +1,49 @@
+/* Design tokens from the design canvas; dark values apply when the system is in dark mode. */
+:root {
+	--bg: #ffffff;
+	--panel: #f7f7f9;
+	--surface: #ffffff;
+	--surface2: #f2f2f5;
+	--hover: #ebebf0;
+	--border: #e4e4ea;
+	--border2: #cfcfd8;
+	--text: #16171d;
+	--muted: #555a66;
+	--faint: #636878;
+	--accent: #6d28d9;
+	--accent-bg: rgba(124, 58, 237, 0.09);
+	--accent-solid: #7c3aed;
+	--ok: #15803d;
+	--warn: #a16207;
+	--err: #dc2626;
+	--info: #2563eb;
+	--code: #f7f7f9;
+	--shadow: 0 20px 50px rgba(20, 20, 40, 0.18);
+	--logo: linear-gradient(135deg, #4fe3ff 0%, #a78bfa 55%, #ff6fb5 100%);
+	--font: "Inter Variable", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+	--mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
+	color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #0e0f13;
+		--panel: #14151b;
+		--surface: #1a1c23;
+		--surface2: #22252f;
+		--hover: #272b36;
+		--border: #2b2f3b;
+		--border2: #3a3f4e;
+		--text: #ecedf1;
+		--muted: #a3a8b5;
+		--faint: #8c91a0;
+		--accent: #a78bfa;
+		--accent-bg: rgba(167, 139, 250, 0.14);
+		--ok: #4ade80;
+		--warn: #fbbf24;
+		--err: #f87171;
+		--info: #60a5fa;
+		--code: #111218;
+		--shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+	}
+}

@@ -1,0 +1,122 @@
+// Launches the built app with its own data folder and checks the S0 frame end to end.
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron, expect, type Page, test } from "@playwright/test";
+
+// The project folder, launched as `npm run dev` and the packaged app are, so Electron reads package.json.
+// resolve() drops the trailing separator: on Windows "D:\diffra\" would escape the argument's closing quote.
+const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const windows = process.platform === "win32";
+
+async function launch(state?: string) {
+	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
+	if (state !== undefined) writeFileSync(join(dir, "desktop-state.json"), state);
+	const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`] });
+	const page = await app.firstWindow();
+	const errors: string[] = [];
+	page.on("console", (message) => {
+		if (message.type() === "error") errors.push(message.text());
+	});
+	page.on("pageerror", (error) => errors.push(error.message));
+	await page.waitForSelector(".card");
+	const close = async () => {
+		await app.close();
+		rmSync(dir, { recursive: true, force: true });
+	};
+	return { app, page, dir, errors, close };
+}
+
+const english = JSON.stringify({ version: 1, settings: { language: "en" } });
+
+async function background(page: Page) {
+	return page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+}
+
+test("opens the frame: window bar, sidebar and the inset card", async () => {
+	const { page, errors, close } = await launch(english);
+	await expect(page.getByRole("button", { name: "Toggle sidebar" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
+	await expect(page.getByText("No workspaces yet")).toBeVisible();
+	await expect(page.getByText("Version 0.0.0")).toBeVisible();
+	if (windows) {
+		for (const label of ["File", "Edit", "View", "Help"]) {
+			await expect(page.getByRole("button", { name: label, exact: true })).toBeVisible();
+		}
+	}
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("shows the interface in the language from the settings", async () => {
+	const { page, close } = await launch(JSON.stringify({ version: 1, settings: { language: "zh-CN" } }));
+	await expect(page.getByText("还没有工作区")).toBeVisible();
+	await expect(page.getByRole("button", { name: "显示或隐藏侧栏" })).toBeVisible();
+	if (windows) await expect(page.getByRole("button", { name: "文件", exact: true })).toBeVisible();
+	await close();
+});
+
+test("gives the renderer the bridge and nothing from Node", async () => {
+	const { page, close } = await launch(english);
+	const globals = await page.evaluate(() => [
+		typeof (globalThis as { require?: unknown }).require,
+		typeof (globalThis as { process?: unknown }).process,
+		typeof window.diffra.request,
+		typeof window.diffra.subscribe,
+	]);
+	expect(globals).toEqual(["undefined", "undefined", "function", "function"]);
+	const unknown = await page.evaluate(() =>
+		(window.diffra.request as (name: string, params: unknown) => Promise<unknown>)("fs.read", {}),
+	);
+	expect(unknown).toMatchObject({ kind: "error", code: "unknown_request" });
+	await close();
+});
+
+test("toggles the sidebar", async () => {
+	const { page, close } = await launch(english);
+	await page.getByRole("button", { name: "Toggle sidebar" }).click();
+	await expect(page.getByText("No workspaces yet")).toBeHidden();
+	await page.getByRole("button", { name: "Toggle sidebar" }).click();
+	await expect(page.getByText("No workspaces yet")).toBeVisible();
+	await close();
+});
+
+test("follows the system's light and dark mode", async () => {
+	const { page, close } = await launch(english);
+	await page.emulateMedia({ colorScheme: "light" });
+	expect(await background(page)).toBe("rgb(247, 247, 249)");
+	await page.emulateMedia({ colorScheme: "dark" });
+	expect(await background(page)).toBe("rgb(20, 21, 27)");
+	await close();
+});
+
+test("tells the renderer when the window enters and leaves full screen", async () => {
+	const { app, page, close } = await launch(english);
+	const bar = page.locator(".winbar");
+	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setFullScreen(true));
+	await expect(bar).toHaveClass(/fullscreen/);
+	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setFullScreen(false));
+	await expect(bar).not.toHaveClass(/fullscreen/);
+	await close();
+});
+
+test("saves the window size when the window closes", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
+	writeFileSync(join(dir, "desktop-state.json"), english);
+	const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`] });
+	await app.firstWindow();
+	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setBounds({ width: 1200, height: 800 }));
+	await app.close();
+	const saved = JSON.parse(readFileSync(join(dir, "desktop-state.json"), "utf8"));
+	expect(saved.window).toMatchObject({ width: 1200, height: 800, maximized: false });
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("starts from defaults and keeps an unreadable state file aside", async () => {
+	const { page, dir, close } = await launch("{ not json");
+	await expect(page.locator(".card")).toBeVisible();
+	const files = readdirSync(dir).filter((name) => name.startsWith("desktop-state.json.invalid-"));
+	expect(files).toHaveLength(1);
+	await close();
+});

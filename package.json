@@ -12,7 +12,7 @@
 	"scripts": {
 		"dev": "electron-vite dev",
 		"build": "electron-vite build",
-		"check": "biome check --write . && tsc --noEmit -p tsconfig.json",
+		"check": "biome check --write . && tsc -p tsconfig.node.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json",
 		"test": "vitest --run",
 		"test:e2e": "electron-vite build && playwright test",
 		"dist:win": "electron-vite build && electron-builder --win",
@@ -27,6 +27,8 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.3.5",
+		"@fontsource-variable/inter": "5.3.0",
+		"@fontsource-variable/jetbrains-mono": "5.3.0",
 		"@playwright/test": "1.65.1",
 		"@types/node": "22.19.19",
 		"@types/react": "19.3.0",
@@ -35,6 +37,7 @@
 		"electron": "45.4.1",
 		"electron-builder": "26.18.0",
 		"electron-vite": "6.0.0",
+		"lucide-react": "1.77.0",
 		"react": "19.3.1",
 		"react-dom": "19.3.1",
 		"typescript": "7.0.2",

@@ -1,0 +1,38 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.3.5/schema.json",
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"recommended": true,
+			"style": {
+				"noNonNullAssertion": "off",
+				"useConst": "error",
+				"useNodejsImportProtocol": "error"
+			}
+		}
+	},
+	"formatter": {
+		"enabled": true,
+		"formatWithErrors": false,
+		"indentStyle": "tab",
+		"indentWidth": 3,
+		"lineWidth": 120
+	},
+	"files": {
+		"includes": [
+			"src/**/*.ts",
+			"src/**/*.tsx",
+			"src/**/*.css",
+			"e2e/**/*.ts",
+			"website/*.mjs",
+			"website/src/assets/*.js",
+			"website/src/assets/*.css",
+			"*.config.ts",
+			"*.json",
+			"!**/node_modules",
+			"!**/out",
+			"!**/dist",
+			"!package-lock.json"
+		]
+	}
+}

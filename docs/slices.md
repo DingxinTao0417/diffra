@@ -32,7 +32,12 @@ Boards: the window frame of every board (window bar on Windows and macOS, inset 
 - IPC framework: request names with TypeBox schemas, validation in main, typed preload bridge, session streams with snapshot and sequence numbers.
 - Desktop store (versioned, atomic writes) and the app ID and data folder from design §13.
 
-Carry-over: none yet.
+Carry-over:
+
+- S1: File menu items for sessions (New session, New window) and Back / Forward history in the window bar; both are disabled or absent until there is something to navigate.
+- S11: the language setting in Settings › General (the store and the resolution already exist; only the UI is missing).
+- S13: keep running in the tray when the last window closes (S0 quits on Windows, stays open on macOS as usual), and Help › About Diffra.
+- Before S0 is done: check on the Mac that the traffic lights sit in the window bar and move out in full screen, and on Windows that the system's minimize, maximize and close buttons follow light and dark mode and that File, Edit, View and Help open their menus under the buttons.
 
 ## S1 First session
 

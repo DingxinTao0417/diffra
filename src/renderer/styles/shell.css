@@ -1,0 +1,164 @@
+/* The window frame: window bar and sidebar share the panel color, the main area is an inset card. */
+* {
+	box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	background: var(--panel);
+	color: var(--text);
+	font: 13px / 1.5 var(--font);
+	-webkit-font-smoothing: antialiased;
+	overflow: hidden;
+}
+
+button {
+	font: inherit;
+	color: inherit;
+}
+
+.app {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+
+/* Window bar */
+.winbar {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 40px;
+	flex: none;
+	padding-left: 10px;
+	color: var(--muted);
+	user-select: none;
+	-webkit-app-region: drag;
+}
+.winbar button {
+	-webkit-app-region: no-drag;
+}
+/* Leave room for the window controls Windows draws over the right end of the bar. */
+.winbar.platform-win32 {
+	padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
+/* Leave room for the traffic lights, which macOS hides in full screen. */
+.winbar.platform-darwin {
+	padding-left: 80px;
+}
+.winbar.platform-darwin.fullscreen {
+	padding-left: 10px;
+}
+.winbar.unfocused {
+	opacity: 0.6;
+}
+.bar-icon {
+	width: 30px;
+	height: 28px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	cursor: pointer;
+}
+.bar-icon:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.bar-menus {
+	display: flex;
+	gap: 2px;
+	margin-left: 16px;
+}
+.bar-menus button {
+	height: 28px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	cursor: pointer;
+}
+.bar-icon:not(:disabled):hover,
+.bar-menus button:hover {
+	background: var(--hover);
+}
+
+/* Sidebar and main card */
+.shell {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+.side {
+	width: 248px;
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 12px;
+}
+.brand {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-weight: 600;
+}
+.logo {
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	background: var(--logo);
+	flex: none;
+}
+.logo-large {
+	width: 40px;
+	height: 40px;
+	border-radius: 11px;
+}
+.side-empty {
+	margin: 0;
+	padding: 8px 4px;
+	color: var(--faint);
+}
+.card {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 2px 4px 4px 0;
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	box-shadow: 0 0 4px rgba(0, 0, 0, 0.05);
+	overflow: hidden;
+	display: flex;
+}
+.side + .card {
+	margin-left: 0;
+}
+.shell > .card:first-child {
+	margin-left: 4px;
+}
+.home {
+	margin: auto;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding-bottom: 80px;
+}
+.home h1 {
+	margin: 4px 0 0;
+	font-size: 22px;
+	font-weight: 650;
+}
+.home p {
+	margin: 0;
+	color: var(--muted);
+}
