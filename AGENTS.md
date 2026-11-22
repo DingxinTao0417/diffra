@@ -1,0 +1,71 @@
+# Diffra Desktop: Development Rules
+
+Diffra Desktop is the Electron app for the Diffra coding agent. The agent itself lives in [diffra-cli](https://github.com/DingxinTao0417/diffra-cli) and is used here through its SDK (`@diffra-ai/cli`). Read `docs/design.md` before changing architecture and `docs/slices.md` before starting a slice.
+
+## Conversational Style
+
+- Keep answers short and concise. Technical prose only, no filler, no emojis in commits, issues, PR comments or code.
+- When the user asks a question, answer it first before making edits or running implementation commands.
+- Explain non-trivial designs as: problem, concrete example or short trace, then solution.
+
+## Code Quality
+
+- Read files in full before wide-ranging changes or edits to files you have not fully inspected.
+- No `any` unless absolutely necessary. Tagged unions (a `kind` field) for every state and result; never tell union members apart with `in`.
+- No runtime checks of values whose types TypeScript already guarantees. Validate only at trust boundaries: IPC messages arriving in the main process, files read from disk, network responses, and extension or SDK input whose type is `unknown`.
+- Top-level imports only: no `await import()`, no `import("pkg").Type`.
+- Inline single-line helpers that have only one call site.
+- Check `node_modules` for library types and APIs; don't guess. For `@diffra-ai/cli`, read its exported declarations or the diffra-cli source at the pinned version.
+- Every platform feature works on Windows and macOS. Linux is not a target, but don't break it on purpose.
+- Write code that looks like the code around it. Comments explain a non-obvious why, never what the next line does.
+- Always ask before removing functionality or code that appears intentional.
+
+## Electron Security
+
+- Every app window: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, a strict CSP, no remote content.
+- The renderer reaches the system only through the typed API the preload script exposes. It never gets `fs`, `child_process`, `ipcRenderer` itself, or the SDK.
+- The main process validates every IPC payload against its declared type before acting on it.
+- External links open with `shell.openExternal` only for `http:` and `https:` URLs.
+- The Browser pane runs in its own persistent session partition, separate from app windows, with site approval as designed. Diffra never types passwords or one-time codes into it.
+- Never log or print credentials, tokens or file contents that may hold secrets.
+
+## Where Changes Belong
+
+- Agent behaviour (tools, approval, sessions, compaction, extensions API) belongs in diffra-cli. Desktop-only tools (browser, terminal, open pane) are desktop extensions registered through the SDK in this repo.
+- This repo pins an exact published `@diffra-ai/cli` version. To develop both at once, link a local diffra-cli build with `npm link` on your machine; never commit a `file:` or `link:` dependency.
+- A slice that needs a diffra-cli change lists it under "Core prerequisites" in `docs/slices.md`; the slice starts after that change is released.
+
+## Dependencies
+
+- Direct dependencies are pinned to exact versions. Treat dependency and lockfile changes as reviewed code.
+- The user installs, removes and upgrades dependencies. State the package manager command and the reason; run it only when the user says so.
+- Electron and native modules (for example the terminal's pty) need install scripts. Name each package that needs one before it is added.
+
+## Commands
+
+- `npm run check`: Biome and TypeScript. Run after code changes and fix every error, warning and info.
+- `npm test`: unit tests (Vitest) for main-process and shared code.
+- `npm run test:e2e`: Playwright against the built Electron app with the diffra-cli faux provider. No real provider keys or paid tokens in tests.
+- `npm run dev`: run the app with hot reload.
+- `npm run dist:win` / `npm run dist:mac`: build installers locally with electron-builder. Windows builds run on Windows, macOS builds (and notarization) on a Mac.
+- If you create or modify a test file, run it and iterate until it passes.
+- For ad-hoc scripts, write them to a temp file, run, and remove when done.
+
+## Interface Changes
+
+- The design canvas is the spec for screens; `docs/design.md` maps each board to its module.
+- A UI change is verified by running the affected flow in the app (normal path and the relevant edge states). Type checks and unit tests do not replace that. Say plainly what was and was not exercised.
+- All user-facing strings go through the string tables (`zh-CN` and `en`); none are hard-coded in components.
+
+## Git
+
+- Never commit unless the user asks. Never push, tag or upload a release without asking first.
+- Only commit files you changed in this session. Stage explicit paths (`git add <path>`); never `git add -A` or `git add .`. Run `git status` before committing.
+- Message format: `{feat,fix,docs,chore,test}: <message>`, informative and concise.
+- Never run `git reset --hard`, `git checkout .`, `git clean -fd`, `git stash`, `git commit --no-verify`, or force push.
+
+## Releasing
+
+- Releases are built and uploaded from the user's machines, not CI: Windows installers on Windows, macOS on the user's Mac (signed and notarized there).
+- Installers and update metadata go to GitHub Releases. The GitHub token comes from the environment of the machine that publishes; it is never written to the repo.
+- Bump the version in `package.json` and commit `chore: release vX.Y.Z` before building.

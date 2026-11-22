@@ -1,0 +1,31 @@
+# Diffra Desktop
+
+Desktop app (Windows and macOS) for the [Diffra](https://github.com/DingxinTao0417/diffra-cli) coding agent. It runs Diffra sessions in-process through the `@diffra-ai/cli` SDK and gives them a desktop interface: workspaces and sessions, a transcript, a decision area for approvals and questions, and a right panel with Monitor, Changes, Terminal, Browser, Files, Plan and Side task.
+
+Status: design stage. The code starts with slice S0 in [docs/slices.md](docs/slices.md).
+
+## Documents
+
+- [docs/design.md](docs/design.md): architecture, IPC, data, panes, packaging and release.
+- [docs/slices.md](docs/slices.md): the build plan, slice by slice, and the diffra-cli changes each slice needs.
+- [AGENTS.md](AGENTS.md): rules for working in this repository.
+
+## Development
+
+Requirements: Node.js 22.19 or newer, npm, Git. macOS builds need a Mac with Xcode command line tools.
+
+```sh
+npm install
+npm run dev
+```
+
+`npm install` runs Electron's install script, which downloads the Electron binary for your platform.
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Run the app with hot reload |
+| `npm run check` | Biome and TypeScript |
+| `npm test` | Unit tests |
+| `npm run test:e2e` | End-to-end tests against the built app |
+| `npm run dist:win` | Build the Windows installer (on Windows) |
+| `npm run dist:mac` | Build, sign and notarize the macOS app (on a Mac) |

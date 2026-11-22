@@ -1,0 +1,195 @@
+# Diffra Desktop: Design
+
+Status: draft for review, 2026-11-22. Screens are specified by the design canvas (https://claude.ai/artifact/1UbzKzbE6DKKvJqdcSGkC4, private); this document says how the app is built. Section 12 maps every canvas board to the code that implements it. Section 13 lists the decisions still open.
+
+## 1. Scope
+
+Diffra Desktop runs Diffra sessions on Windows and macOS with a desktop interface. Everything on the canvas ships in the first release:
+
+- Workspaces (folder, name, icon, color) and their sessions in the sidebar; search (Ctrl K); pin, archive, mark unread; open a session in a new window.
+- Transcript with timeline groups, three detail levels (a setting, default Normal), an end-of-turn edited-files card with "Undo this turn", message actions (copy, fork from here, hooks that ran).
+- Composer: ＋ menu, three approval tiers plus plan mode, model and thinking, attachments and dropped images, `/` and `@` completion, steer and queue while running.
+- Decision area at the composer: approvals docked above it; structured questions and plan approval replace it.
+- Right panel: Monitor, Changes, Terminal, Browser, Files, Plan, Side task; opened with ＋, one visible at a time, poppable into its own window; Diffra can open panes itself.
+- Sign-in for every provider, custom providers, per-model thinking defaults.
+- Settings: general (language, tray, start at login, notifications, transcript detail, web search), appearance, permissions and sandbox, project trust, subagents, memory, worktrees and LSP, instruction files, extensions (packages, skills, prompt templates, MCP), hooks.
+- Session tree and branch summaries, goals, loops, export and import.
+- Tray, system notifications, onboarding, report a problem, about and auto-update.
+
+Not built: Linux packages, split view, `!` shell commands in the composer, automatic task review, editing files in the Files pane, model cycle list, llama.cpp page, session sharing, keybinding editor, per-event notification settings.
+
+## 2. Stack
+
+| Part | Choice | Why |
+|---|---|---|
+| Shell | Electron 45 | The agent is a Node library; the main process runs it in-process. |
+| Build | electron-vite 6 on Vite 8 | One config for main, preload and renderer; hot reload for the renderer and restart for main. |
+| UI | React 19, TypeScript 7 | React 19 matches diffra-cli's Chord; TypeScript matches diffra-cli. |
+| Schemas | TypeBox (`typebox`), same version as diffra-cli | Validates IPC payloads in main; diffra-cli already defines its settings with it. |
+| Lint and format | Biome 2.3 | Same as diffra-cli. |
+| Tests | Vitest 5 (unit), Playwright 1.65 `_electron` (end to end) | See section 10. |
+| Packaging | electron-builder 26, electron-updater 6 | Builds NSIS on Windows and dmg on macOS locally, notarizes, publishes to GitHub Releases. |
+| Agent | `@diffra-ai/cli`, exact version | The SDK: `createAgentSessionRuntime`, `SessionManager`, `SettingsManager`, `ModelRegistry`, `AuthStorage`. |
+
+Libraries proposed per slice, each approved when its slice starts: `node-pty`, `@xterm/xterm` and `@xterm/addon-fit` (S8), `react-markdown`, `remark-gfm` and `shiki` (S1, S5, S10), `lucide-react` (S0).
+
+## 3. Processes
+
+```
+main process
+  WindowManager      app windows, session windows, pane pop-outs, tray
+  SessionHost        one AgentSessionRuntime per open session; extension UI bridge
+  WorkspaceStore     workspaces, session flags, window and panel state (desktop store)
+  GitService         git and gh for Changes, commit, push, PR
+  TerminalService    pty processes per session tab (S8)
+  BrowserService     WebContentsView tabs in their own partition (S9)
+  FileService        tree, reads and watches for the Files pane (S10)
+  Updater            electron-updater against the release feed (S13)
+preload              typed bridge: request(), subscribe(); nothing else
+renderer             React app, one per window
+```
+
+Sessions live in the main process, not in windows. Closing a window does not stop its sessions; with "keep running in the tray" they keep running with no window open. Quitting stops every session after asking when any is running.
+
+The SDK runs in-process instead of through `diffra --mode rpc` because RPC has no commands for sign-in, settings, project trust or MCP, and the desktop needs `SessionManager`, `SettingsManager`, `ModelRegistry` and `AuthStorage` directly.
+
+## 4. IPC
+
+Two shapes cross the preload bridge.
+
+- Request: `request(name, payload)` returns `{ kind: "ok", value } | { kind: "error", code, message }`. Main validates `payload` against the request's TypeBox schema before doing anything. Names are grouped: `app.*`, `workspace.*`, `session.*`, `settings.*`, `auth.*`, `git.*`, `terminal.*`, `browser.*`, `files.*`.
+- Stream: `subscribe(sessionId)` delivers that session's events in order, each with a sequence number. A new subscriber first gets a snapshot (messages, run state, queued messages, open decision requests, pane requests), then live events from the snapshot's sequence number on.
+
+Session requests mirror the SDK: `prompt`, `steer`, `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `compact`, `navigateTree`, `fork`, `export`, `import`, `rename`, `answerDecision`.
+
+Session events are the SDK's `AgentSessionEvent`s (message updates, tool execution, queue, compaction, retry, `agent_settled`) passed through as data, plus host events: `decision_open`, `decision_closed`, `status`, `widget`, `notify`, `pane_open`.
+
+One session can show in two windows. Both get the same stream; a decision answered in one window closes in the other.
+
+## 5. Extension UI bridge and the decision area
+
+SessionHost implements the SDK's `ExtensionUIContext` and binds it with `session.bindExtensions({ uiContext, mode, ... })` after every runtime replacement.
+
+| `ctx.ui` call | Desktop |
+|---|---|
+| `select`, `confirm`, `input`, `editor` | A decision request; shown in the decision area; `timeout` shows a countdown. |
+| `notify` | Toast in the window; system notification when the window is not focused. |
+| `setStatus`, `setWidget` (string lines) | Monitor pane rows. |
+| `setTitle`, `setEditorText`, `pasteToEditor` | Session title, composer text. |
+| `custom`, component widgets, `setEditorComponent`, `onTerminalInput`, header, footer | Not supported, as in RPC mode; the extension page lists extensions that use them. |
+
+Decision requests queue one at a time per session. While one is open the session row shows a yellow dot, and a system notification fires if the window is not focused. Esc answers No.
+
+Approval tiers in the composer map to the core's approval modes:
+
+| Desktop | Core mode |
+|---|---|
+| Ask | `default` |
+| Auto-approve | `auto` |
+| Full access | `yolo` (trusted projects only) |
+| Plan (separate switch) | `plan` |
+
+`auto-edit` is not offered. A session the CLI left in `auto-edit` shows as Ask with "edits allowed this session".
+
+Gaps in the core that the decision area needs (details in `docs/slices.md`, Core prerequisites):
+
+- `ExtensionMode` has no desktop value; binding as `rpc` would make extensions misreport the host.
+- Approvals reach hosts as `ctx.ui.select(title, ["Yes, allow once", "...", "No"])`: the desktop can't render the command, the diff, the reason or the remember choice from strings. Approvals need a structured request with a `select` fallback for TUI and RPC. "Always allow edits" switches the core to `auto-edit` today; the desktop wants an allowance for this session that keeps the mode.
+- No tool asks the user structured questions; the question panel needs one.
+- No API explains a tool call; Explain needs one, run on the fast model.
+- Plan approval (`exit_plan_mode`) is also a plain `select`; the plan approval panel needs the plan, its file, the choices (including "run it as a goal") and the model to run it with.
+
+## 6. Data
+
+| Data | Owner | Where |
+|---|---|---|
+| Sessions (JSONL, entry tree) | core `SessionManager` | `~/.diffra/agent/sessions`, shared with the CLI |
+| Settings | core `SettingsManager` | `~/.diffra/agent/settings.json` and project `.diffra/settings.json`, shared with the CLI |
+| Credentials | core `AuthStorage` | as the CLI stores them, so sign-ins are shared |
+| Custom providers | core | `~/.diffra/agent/models.json` |
+| Per-turn file snapshots | core (new) | with the session |
+| Workspaces, session flags (pinned, archived, unread, workspace), window and panel layout, desktop-only settings (language, tray, start at login, notifications, transcript detail) | desktop store | `desktop-state.json` in the app's data folder |
+| Browser profile | BrowserService | its own Electron session partition |
+
+The desktop store is one versioned JSON file, written to a temp file and renamed into place. A newer version than the app understands is left untouched and the app says so.
+
+An earlier Diffra desktop app may still be installed; it keeps its data in `%APPDATA%\Diffra`. This app uses its own app ID and data folder (section 13) so the two never share files.
+
+## 7. Windows, menus, tray, notifications
+
+- Window bar: on Windows a frameless window with our own bar (sidebar toggle, back, forward, File, Edit, View, Help, window controls); on macOS `titleBarStyle: "hiddenInset"` with the traffic lights and the menus in the system menu bar.
+- Session windows: "Open in new window" opens a window showing one session; the main window keeps the sidebar. The panel can pop out into its own window and returns when that window closes.
+- Tray (menu bar extra on macOS): what is waiting, how many sessions run, New session, Open Diffra, Pause goals and loops, Quit. Closing the last window keeps the app in the tray unless the setting says Quit.
+- Notifications: approvals, questions and finished runs, only when the session is not on screen; clicking opens the session at the request.
+- Start at login: `app.setLoginItemSettings`, on both platforms.
+
+## 8. Right panel
+
+The panel shows the open panes as tabs, one at a time, with ＋ to open more and ⧉ to pop the panel out. Each pane keeps its own width. Diffra opens panes through a desktop tool (`show_pane`): Changes after edits, Files at a line, Browser at a page it opened, Terminal for a command it ran there. The tab gets a dot until the user looks; it never takes focus from another session or window.
+
+| Pane | Source | Agent-facing tools |
+|---|---|---|
+| Monitor | session events, goals, cron and agents extension state, context and cost | none |
+| Changes | GitService: last turn, uncommitted, unstaged, staged, branch vs main, one commit; hunk stage and revert; inline comments sent as one user message; commit (message drafted by the fast model when left empty), push, PR via `gh` | none |
+| Terminal | TerminalService (`node-pty`, xterm.js); the session's folder and shell (Git Bash or PowerShell on Windows, zsh on macOS); tabs per session; read-only tabs for background commands | `terminal_read`, `terminal_run` (asks like any command) |
+| Browser | BrowserService: `WebContentsView` tabs in partition `persist:browser`; console and network through the Chrome DevTools Protocol (`webContents.debugger`); dev servers from `.diffra/launch.json`; site approval per workspace; take over and hand back | `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_screenshot`, `browser_console`, `browser_network` |
+| Files | FileService: tree with git status, read-only viewer, recursive `fs.watch`; Open in editor uses the external editor setting; Reveal uses `shell.showItemInFolder` | none |
+| Plan | the plan file from `exit_plan_mode` and plan state | none |
+| Side task | a second `AgentSession` with `SessionManager.inMemory()`, same folder, read-only tools, the fast model, a read-only copy of the session's messages | none |
+
+The desktop tools are inline extensions registered through `DefaultResourceLoader`'s `extensionFactories`; the CLI does not have them. Browser tools never type into password fields or one-time-code fields, and stop at sign-in pages.
+
+## 9. Renderer
+
+- One React tree per window. Each session's state is a store fed by its IPC stream and read with `useSyncExternalStore`; no state library.
+- Components follow the canvas boards. Colors, spacing and radii are the canvas tokens as CSS variables; light and dark follow the system.
+- Strings come from `zh-CN` and `en` tables; the language follows the system unless set.
+- Inter and JetBrains Mono are bundled; nothing loads from the network.
+- Transcript markdown is rendered with GitHub-flavored markdown; code blocks and the Files viewer are highlighted on the renderer.
+
+## 10. Testing
+
+- Unit tests (Vitest): IPC validation, stores, services with fakes for git, pty and the file system.
+- End to end (Playwright `_electron`): the built app driven through its UI. The agent runs on the faux provider exported by `@diffra-ai/ai`, registered by a test-only main entry that is built for tests and never packaged. No real provider keys.
+- Every slice adds end-to-end flows for its boards, including the edge states the boards show, and is run by hand on Windows and on the Mac before it is done.
+
+## 11. Packaging and release
+
+- electron-builder builds locally: NSIS installer on Windows (x64), dmg on the Mac (arm64 and x64). No CI.
+- macOS: signed with the Developer ID certificate and notarized on the Mac; credentials come from that machine's environment.
+- Windows: unsigned until a code signing certificate is bought; SmartScreen warns on first run.
+- Publish: `electron-builder --publish always` with `GH_TOKEN` from the environment uploads installers and update metadata as a draft release; the user publishes the draft.
+- Updates: electron-updater checks the release feed. macOS auto-update needs the signed build; Windows updates work unsigned.
+
+## 12. Board to module map
+
+| Board | Renderer | Main |
+|---|---|---|
+| 会话主界面（运行中） | `app/Shell`, `session/Transcript`, `session/Composer`, `panel/Monitor` | SessionHost |
+| 新会话首页 | `session/Home` | SessionHost, WorkspaceStore |
+| 输入框 | `session/Composer` and its menus | SessionHost |
+| 转录 | `session/Transcript`, `session/steps/*` | SessionHost |
+| 决策区 | `decision/*` | SessionHost (UI bridge) |
+| 计划模式 | `decision/PlanApproval`, `panel/Plan` | SessionHost |
+| Changes 面板 | `panel/Changes`, `dialogs/Commit` | GitService |
+| 右侧面板 | `panel/Panel`, `panel/Terminal`, `panel/SideTask` | TerminalService, SessionHost |
+| 子智能体视图 · Monitor | `session/SubagentView`, `panel/Monitor` | SessionHost |
+| 内置浏览器面板 | `panel/Browser` | BrowserService |
+| 文件夹面板 | `panel/Files` | FileService |
+| 搜索与会话列表 | `sidebar/Search`, `sidebar/SessionList` | WorkspaceStore, SessionManager |
+| 新建会话与工作区 | `dialogs/NewWorkspace`, `dialogs/Trust` | WorkspaceStore |
+| 会话树与分支摘要 | `session/Tree` | SessionHost |
+| 会话菜单 · 信息 · 导出 · 导入 | `session/Menu`, `dialogs/Export`, `dialogs/Import` | SessionHost |
+| 模型与思考 · 供应商 · 登录流程 | `models/*`, `settings/Providers`, `dialogs/Login` | ModelRegistry, AuthStorage |
+| 设置 and the other settings boards | `settings/*` | SettingsManager, WorkspaceStore |
+| 扩展管理 · MCP | `settings/Extensions/*` | package manager and MCP through the SDK |
+| 权限与沙箱 · 项目信任 · Hooks | `settings/Permissions`, `settings/Trust`, `settings/Hooks` | SettingsManager |
+| Goals · Loops · 自动记忆 · Worktree 与 LSP | `settings/*`, `session/GoalBar` | SessionHost |
+| 首次启动引导 · 报告问题 · 关于与自动更新 | `onboarding/*`, `support/*` | Updater, log bundle |
+
+## 13. Open decisions
+
+1. Release host. The repository is private, and electron-updater cannot read a private repository's releases without a token in every installed app. Recommended: publish installers to a separate public repository (for example `DingxinTao0417/diffra-releases`) until this one goes public.
+2. App ID and data folder. Recommended: app ID `dev.diffra.desktop` and data folder `diffra-desktop`, so nothing collides with the earlier Diffra app still installed on this machine (`%APPDATA%\Diffra`).
+3. Default approval mode. Settings are shared with the CLI, whose default is `yolo`; the canvas shows Ask. Recommended: onboarding asks once and writes `approvalMode` to the user settings, which also changes the CLI default.
+4. Commit messages and docs in English, as in diffra-cli.
