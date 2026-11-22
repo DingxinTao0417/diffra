@@ -1,0 +1,38 @@
+<section class="page-head">
+  <div class="wrap">
+    <h1>Changelog</h1>
+    <p class="lede">The desktop app has not been released yet. Below are the releases of the CLI (<code>@diffra-ai/cli</code>).</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap prose">
+    <article class="release">
+      <h2>CLI 0.1.2 <span class="date">2026-11-21</span></h2>
+      <ul>
+        <li>Approval modes: plan, ask, auto-edit, auto (a classifier model decides) and yolo; the default stays yolo.</li>
+        <li>Subagents: hand a task to an agent with its own context, in the foreground or background, with general-purpose and Explore built in.</li>
+        <li>Hooks: command, HTTP and prompt hooks before and after tool calls, on prompt submit, at session start and end, and more.</li>
+        <li>Auto memory: durable preferences and project facts you state are remembered and consolidated daily.</li>
+        <li>Goals: the agent keeps working across turns until an independent model verifies the goal is done.</li>
+        <li>Scheduled tasks and <code>/loop</code>: run prompts on a schedule.</li>
+        <li>Git worktrees: run a session in its own worktree, or check out a pull request.</li>
+        <li>LSP code intelligence (experimental), <code>/review</code>, <code>/batch</code>, <code>/learn</code>, plus <code>web_fetch</code>, <code>web_search</code> and a task list tool.</li>
+        <li>A sandbox for commands and edits: Seatbelt on macOS, a separate sandbox program on Windows; off by default.</li>
+        <li>Fixed: Bash commands no longer hang when Git for Windows is installed outside the default location.</li>
+      </ul>
+    </article>
+    <article class="release">
+      <h2>CLI 0.1.1 <span class="date">2026-11-20</span></h2>
+      <ul>
+        <li>Automatic fd and ripgrep downloads are pinned and checked against SHA-256 hashes before anything is written to disk.</li>
+      </ul>
+    </article>
+    <article class="release">
+      <h2>CLI 0.1.0 <span class="date">2026-11-20</span></h2>
+      <ul>
+        <li>First release, based on pi.</li>
+      </ul>
+    </article>
+  </div>
+</section>

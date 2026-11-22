@@ -1,0 +1,46 @@
+<section class="page-head">
+  <div class="wrap">
+    <h1>{{download.title}}</h1>
+    <p class="lede">{{download.lede}}</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>{{download.desktopTitle}}</h2>
+    <div class="grid2">
+      <article class="card platform">
+        <div><h3>{{download.mac}}</h3><p class="muted">{{download.macNote}}</p></div>
+        <span class="btn disabled" aria-disabled="true">{{download.soon}}</span>
+      </article>
+      <article class="card platform">
+        <div><h3>{{download.win}}</h3><p class="muted">{{download.winNote}}</p></div>
+        <span class="btn disabled" aria-disabled="true">{{download.soon}}</span>
+      </article>
+    </div>
+    <p class="muted small">{{download.desktopNote}}</p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>{{download.cliTitle}}</h2>
+    <p class="muted">{{download.cliNote}}</p>
+    <div class="steps">
+      <div class="cmd" data-copy="npm install -g @diffra-ai/cli">
+        <code>npm install -g @diffra-ai/cli</code>
+        <button type="button" class="copy" data-label="{{common.copy}}" data-done="{{common.copied}}">{{common.copy}}</button>
+      </div>
+      <p class="small muted">{{download.cliStart}}</p>
+      <div class="cmd" data-copy="diffra">
+        <code>diffra</code>
+        <button type="button" class="copy" data-label="{{common.copy}}" data-done="{{common.copied}}">{{common.copy}}</button>
+      </div>
+      <p class="small muted">{{download.cliUpdate}}</p>
+      <div class="cmd" data-copy="npm install -g @diffra-ai/cli@latest">
+        <code>npm install -g @diffra-ai/cli@latest</code>
+        <button type="button" class="copy" data-label="{{common.copy}}" data-done="{{common.copied}}">{{common.copy}}</button>
+      </div>
+    </div>
+  </div>
+</section>

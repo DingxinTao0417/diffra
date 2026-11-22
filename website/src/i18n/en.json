@@ -1,0 +1,93 @@
+{
+	"nav": {
+		"label": "Main",
+		"home": "Home",
+		"download": "Download",
+		"changelog": "Changelog",
+		"privacy": "Privacy",
+		"terms": "Terms",
+		"switchLabel": "中文",
+		"switchLang": "zh-CN"
+	},
+	"pages": {
+		"index": {
+			"title": "Diffra: code with an agent on your own machine",
+			"description": "Diffra reads code, edits files and runs commands where you can see every step, and stops to ask when a decision is yours. The desktop app is coming soon; the CLI is available now."
+		},
+		"download": {
+			"title": "Download Diffra",
+			"description": "The Diffra desktop app for Windows and macOS is coming soon. Install the CLI with npm today."
+		},
+		"changelog": {
+			"title": "Changelog · Diffra",
+			"description": "Release notes for the Diffra desktop app and CLI."
+		},
+		"privacy": {
+			"title": "Privacy · Diffra",
+			"description": "What data Diffra and diffra.dev handle."
+		},
+		"terms": {
+			"title": "Terms · Diffra",
+			"description": "Licenses and terms for using Diffra."
+		},
+		"404": {
+			"title": "Page not found · Diffra",
+			"description": "This page does not exist."
+		}
+	},
+	"common": {
+		"copy": "Copy",
+		"copied": "Copied",
+		"preview": "Interface preview; the release may differ"
+	},
+	"home": {
+		"eyebrow": "Desktop app coming soon · CLI available now",
+		"title": "Code with an agent<br>on your own machine",
+		"lede": "Diffra reads code, edits files and runs commands. You see every step, and it stops to ask when a decision is yours.",
+		"ctaDownload": "Download",
+		"featuresTitle": "You stay at the wheel",
+		"f1Title": "It stops when a decision is yours",
+		"f1Body": "Approvals dock above the message box with the command or the diff in view, and Diffra can explain a command in plain words first. Three levels: Ask, Auto-approve, Full access. Commands and edits can run in a sandbox.",
+		"f2Title": "One panel for everything",
+		"f2Body": "Monitor, Changes, Terminal, a built-in Browser, Files, Plan and Side task. Open what you need, or pop the panel out onto another screen.",
+		"f3Title": "Every change in reach",
+		"f3Body": "Review diffs hunk by hunk, send inline comments back, then commit, push and open a PR. Not happy with a turn? Undo it in one click.",
+		"f4Title": "The models you want",
+		"f4Body": "Sign in to the major model providers or add your own OpenAI- or Anthropic-compatible endpoint. Each model remembers its own thinking level.",
+		"f5Title": "Work keeps going in the background",
+		"f5Body": "Subagents research in parallel, Goals push on until they are done, and scheduled tasks run on time. Close the window and Diffra keeps working from the tray.",
+		"f6Title": "A workspace per project",
+		"f6Body": "Tell projects apart by icon and color. The session tree takes you back to any step to branch again, and sessions export to HTML or JSONL.",
+		"shotsTitle": "See it at work",
+		"shotMain": "A running session: the timeline, an approval docked above the message box, and the Monitor on the right",
+		"shotBrowser": "The built-in Browser: Diffra opens your dev server, clicks, reads the console, and you can take over anytime",
+		"shotChanges": "Changes: review by hunk, comment inline, commit and open a PR",
+		"shotPlan": "Plan mode: a plan first, changes only after you approve",
+		"cliTitle": "The CLI works today",
+		"cliBody": "The same agent, in your terminal. Requires Node.js 22.19 or newer, on Windows, macOS or Linux.",
+		"cliRun": "Then run <code>diffra</code> in your project folder.",
+		"endTitle": "The desktop app is coming soon",
+		"endBody": "Installers will be on the download page, and the app updates itself after that.",
+		"endCta": "Go to downloads"
+	},
+	"download": {
+		"title": "Download Diffra",
+		"lede": "The desktop app is in development. The CLI is ready to install now.",
+		"desktopTitle": "Desktop app",
+		"soon": "Coming soon",
+		"mac": "macOS",
+		"macNote": "Apple silicon and Intel",
+		"win": "Windows",
+		"winNote": "64-bit",
+		"desktopNote": "Installers will appear here at release; the app updates itself after that.",
+		"cliTitle": "CLI",
+		"cliNote": "Requires Node.js 22.19 or newer. Windows, macOS and Linux.",
+		"cliStart": "Start",
+		"cliUpdate": "Update to the latest version"
+	},
+	"notFound": {
+		"title": "This page does not exist",
+		"body": "The link may be wrong, or the page has moved.",
+		"home": "Back to the home page"
+	}
+}

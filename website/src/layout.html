@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="canonical" href="{{canonical}}">
+<link rel="alternate" hreflang="zh-CN" href="{{altZh}}">
+<link rel="alternate" hreflang="en" href="{{altEn}}">
+<link rel="alternate" hreflang="x-default" href="{{altZh}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:image" content="https://diffra.dev/assets/img/main.webp">
+<meta name="theme-color" content="#7C3AED">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/styles.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body data-page="{{page}}">
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="{{base}}"><span class="logo" aria-hidden="true"></span>Diffra</a>
+    <nav class="nav" aria-label="{{nav.label}}">
+      <a data-nav="index" href="{{base}}">{{nav.home}}</a>
+      <a data-nav="download" href="{{base}}download.html">{{nav.download}}</a>
+      <a data-nav="changelog" href="{{base}}changelog.html">{{nav.changelog}}</a>
+    </nav>
+    <a class="lang" href="{{switchHref}}" hreflang="{{nav.switchLang}}">{{nav.switchLabel}}</a>
+  </div>
+</header>
+<main>
+{{content}}
+</main>
+<footer class="foot">
+  <div class="wrap foot-row">
+    <span>© {{year}} Diffra</span>
+    <a href="{{base}}changelog.html">{{nav.changelog}}</a>
+    <a href="{{base}}privacy.html">{{nav.privacy}}</a>
+    <a href="{{base}}terms.html">{{nav.terms}}</a>
+    <a href="{{switchHref}}" hreflang="{{nav.switchLang}}">{{nav.switchLabel}}</a>
+  </div>
+</footer>
+</body>
+</html>

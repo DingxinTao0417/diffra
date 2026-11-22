@@ -16,7 +16,9 @@
 		"test": "vitest --run",
 		"test:e2e": "electron-vite build && playwright test",
 		"dist:win": "electron-vite build && electron-builder --win",
-		"dist:mac": "electron-vite build && electron-builder --mac"
+		"dist:mac": "electron-vite build && electron-builder --mac",
+		"site:build": "node website/build.mjs",
+		"site:deploy": "node website/deploy.mjs"
 	},
 	"dependencies": {
 		"@diffra-ai/cli": "0.1.2",

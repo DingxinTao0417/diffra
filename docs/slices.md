@@ -178,7 +178,8 @@ Carry-over: none yet.
 ## S14 Release
 
 - electron-builder configuration; NSIS build on Windows; dmg build, signing and notarization on the Mac.
-- Publishing drafts to the release host (design §13) and an update check from an installed older build on both platforms.
+- The release script that uploads installers and update metadata to `update.diffra.dev` (design §11), and an update check from an installed older build on both platforms.
+- The download page on `diffra.dev` lists the new release.
 - Version bump and release steps written into AGENTS.md.
 
 Carry-over: none yet.

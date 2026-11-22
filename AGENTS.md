@@ -64,8 +64,14 @@ Diffra Desktop is the Electron app for the Diffra coding agent. The agent itself
 - Message format: `{feat,fix,docs,chore,test}: <message>`, informative and concise.
 - Never run `git reset --hard`, `git checkout .`, `git clean -fd`, `git stash`, `git commit --no-verify`, or force push.
 
+## Website
+
+- `website/` is the diffra.dev site: static pages built by `website/build.mjs` from `src/layout.html`, `src/pages/` and the `zh-CN` and `en` string tables. Chinese is served at `/`, English under `/en/`. No dependencies.
+- `npm run site:build` writes `website/dist/`; check it in a browser at desktop and phone width, in light and dark, before deploying.
+- `npm run site:deploy` uploads it over SSH and swaps it in. It reads the server from `DIFFRA_DEPLOY_*` environment variables. Deploying changes a public site: ask first.
+
 ## Releasing
 
 - Releases are built and uploaded from the user's machines, not CI: Windows installers on Windows, macOS on the user's Mac (signed and notarized there).
-- Installers and update metadata go to GitHub Releases. The GitHub token comes from the environment of the machine that publishes; it is never written to the repo.
+- Installers and update metadata go to the update server (`update.diffra.dev`) over SSH. Host, port, user and key path come from the publishing machine's environment; they are never written to the repo.
 - Bump the version in `package.json` and commit `chore: release vX.Y.Z` before building.

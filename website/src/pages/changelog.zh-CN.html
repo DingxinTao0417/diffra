@@ -1,0 +1,38 @@
+<section class="page-head">
+  <div class="wrap">
+    <h1>更新日志</h1>
+    <p class="lede">桌面端还没有发布。下面是命令行版（<code>@diffra-ai/cli</code>）的更新。</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap prose">
+    <article class="release">
+      <h2>命令行版 0.1.2 <span class="date">2026-11-21</span></h2>
+      <ul>
+        <li>审批模式：计划、询问、自动编辑、自动（由分类模型判断）、完全放行，默认仍是完全放行。</li>
+        <li>子智能体：把任务交给有独立上下文的智能体，前台或后台运行，内置 general-purpose 和 Explore。</li>
+        <li>Hooks：在工具调用前后、提交提示词、会话开始结束等时机运行命令、HTTP 或提示词钩子。</li>
+        <li>自动记忆：记住你说过的长期偏好和项目事实，每天自动整理。</li>
+        <li>Goals：设一个目标，智能体跨轮次一直推进，由独立模型核实完成。</li>
+        <li>定时任务和 <code>/loop</code>：按计划重复执行提示词。</li>
+        <li>Git worktree：在独立的工作树里跑会话，也能检出 PR。</li>
+        <li>LSP 代码智能（实验性）、<code>/review</code>、<code>/batch</code>、<code>/learn</code>，以及 <code>web_fetch</code>、<code>web_search</code> 和任务清单工具。</li>
+        <li>命令和编辑的沙箱：macOS 用 Seatbelt，Windows 用独立的沙箱程序，默认关闭。</li>
+        <li>修复：Git for Windows 装在非默认位置时，Bash 命令不再卡住。</li>
+      </ul>
+    </article>
+    <article class="release">
+      <h2>命令行版 0.1.1 <span class="date">2026-11-20</span></h2>
+      <ul>
+        <li>自动下载的 fd 和 ripgrep 固定版本，并在写入磁盘前校验 SHA-256，不匹配的文件会被拒绝。</li>
+      </ul>
+    </article>
+    <article class="release">
+      <h2>命令行版 0.1.0 <span class="date">2026-11-20</span></h2>
+      <ul>
+        <li>第一个版本，基于 pi 开发。</li>
+      </ul>
+    </article>
+  </div>
+</section>

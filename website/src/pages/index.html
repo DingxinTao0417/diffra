@@ -1,0 +1,67 @@
+<section class="hero">
+  <div class="wrap">
+    <p class="eyebrow">{{home.eyebrow}}</p>
+    <h1>{{home.title}}</h1>
+    <p class="lede">{{home.lede}}</p>
+    <div class="actions">
+      <a class="btn primary" href="{{base}}download.html">{{home.ctaDownload}}</a>
+      <div class="cmd" data-copy="npm install -g @diffra-ai/cli">
+        <code>npm install -g @diffra-ai/cli</code>
+        <button type="button" class="copy" data-label="{{common.copy}}" data-done="{{common.copied}}">{{common.copy}}</button>
+      </div>
+    </div>
+  </div>
+  <figure class="wrap shot hero-shot">
+    <img src="/assets/img/main.webp" width="1440" height="1000" alt="{{home.shotMain}}">
+    <figcaption>{{common.preview}}</figcaption>
+  </figure>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>{{home.featuresTitle}}</h2>
+    <div class="grid3">
+      <article class="card"><h3>{{home.f1Title}}</h3><p>{{home.f1Body}}</p></article>
+      <article class="card"><h3>{{home.f2Title}}</h3><p>{{home.f2Body}}</p></article>
+      <article class="card"><h3>{{home.f3Title}}</h3><p>{{home.f3Body}}</p></article>
+      <article class="card"><h3>{{home.f4Title}}</h3><p>{{home.f4Body}}</p></article>
+      <article class="card"><h3>{{home.f5Title}}</h3><p>{{home.f5Body}}</p></article>
+      <article class="card"><h3>{{home.f6Title}}</h3><p>{{home.f6Body}}</p></article>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>{{home.shotsTitle}}</h2>
+    <div class="shots">
+      <figure class="shot"><img src="/assets/img/browser.webp" width="1440" height="1000" loading="lazy" alt="{{home.shotBrowser}}"><figcaption>{{home.shotBrowser}}</figcaption></figure>
+      <figure class="shot"><img src="/assets/img/changes.webp" width="1440" height="1000" loading="lazy" alt="{{home.shotChanges}}"><figcaption>{{home.shotChanges}}</figcaption></figure>
+      <figure class="shot"><img src="/assets/img/plan.webp" width="1440" height="1000" loading="lazy" alt="{{home.shotPlan}}"><figcaption>{{home.shotPlan}}</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="cli">
+  <div class="wrap split">
+    <div>
+      <h2>{{home.cliTitle}}</h2>
+      <p class="muted">{{home.cliBody}}</p>
+    </div>
+    <div class="col">
+      <div class="cmd" data-copy="npm install -g @diffra-ai/cli">
+        <code>npm install -g @diffra-ai/cli</code>
+        <button type="button" class="copy" data-label="{{common.copy}}" data-done="{{common.copied}}">{{common.copy}}</button>
+      </div>
+      <p class="muted small">{{home.cliRun}}</p>
+    </div>
+  </div>
+</section>
+
+<section class="end">
+  <div class="wrap">
+    <h2>{{home.endTitle}}</h2>
+    <p class="muted">{{home.endBody}}</p>
+    <a class="btn" href="{{base}}download.html">{{home.endCta}}</a>
+  </div>
+</section>

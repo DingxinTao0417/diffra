@@ -113,7 +113,7 @@ Gaps in the core that the decision area needs (details in `docs/slices.md`, Core
 
 The desktop store is one versioned JSON file, written to a temp file and renamed into place. A newer version than the app understands is left untouched and the app says so.
 
-An earlier Diffra desktop app may still be installed; it keeps its data in `%APPDATA%\Diffra`. This app uses its own app ID and data folder (section 13) so the two never share files.
+An earlier Diffra desktop app kept its data in `%APPDATA%\Diffra`. This app uses its own app ID and data folder (section 13) so it never reads what that app may have left.
 
 ## 7. Windows, menus, tray, notifications
 
@@ -158,8 +158,10 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 - electron-builder builds locally: NSIS installer on Windows (x64), dmg on the Mac (arm64 and x64). No CI.
 - macOS: signed with the Developer ID certificate and notarized on the Mac; credentials come from that machine's environment.
 - Windows: unsigned until a code signing certificate is bought; SmartScreen warns on first run.
-- Publish: `electron-builder --publish always` with `GH_TOKEN` from the environment uploads installers and update metadata as a draft release; the user publishes the draft.
-- Updates: electron-updater checks the release feed. macOS auto-update needs the signed build; Windows updates work unsigned.
+- Release host: the user's server. nginx serves `https://update.diffra.dev/win/` and `https://update.diffra.dev/mac/` as static folders (`/var/www/diffra-update`), with TLS from Let's Encrypt.
+- Publish: electron-builder writes the installers and the update metadata (`latest.yml`, `latest-mac.yml`, blockmaps) locally; a release script uploads them over SSH to a staging folder on the server and switches them in, metadata last, so clients never see metadata for files that are not there yet. Host, port, user and key path come from the publishing machine's environment, never from the repo.
+- Updates: electron-updater with the `generic` provider pointed at `update.diffra.dev/{win,mac}/`. macOS auto-update needs the signed build; Windows updates work unsigned.
+- The download page on `diffra.dev` links to the same files.
 
 ## 12. Board to module map
 
@@ -189,7 +191,6 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 
 ## 13. Open decisions
 
-1. Release host. The repository is private, and electron-updater cannot read a private repository's releases without a token in every installed app. Recommended: publish installers to a separate public repository (for example `DingxinTao0417/diffra-releases`) until this one goes public.
-2. App ID and data folder. Recommended: app ID `dev.diffra.desktop` and data folder `diffra-desktop`, so nothing collides with the earlier Diffra app still installed on this machine (`%APPDATA%\Diffra`).
-3. Default approval mode. Settings are shared with the CLI, whose default is `yolo`; the canvas shows Ask. Recommended: onboarding asks once and writes `approvalMode` to the user settings, which also changes the CLI default.
-4. Commit messages and docs in English, as in diffra-cli.
+1. App ID and data folder. Recommended: app ID `dev.diffra.desktop` and data folder `diffra-desktop`, so nothing collides with data an earlier Diffra app may have left (`%APPDATA%\Diffra`).
+2. Default approval mode. Settings are shared with the CLI, whose default is `yolo`; the canvas shows Ask. Recommended: onboarding asks once and writes `approvalMode` to the user settings, which also changes the CLI default.
+3. Commit messages and docs in English, as in diffra-cli.
