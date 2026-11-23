@@ -42,10 +42,14 @@ const SessionFlags = Type.Object({
 	archivedAt: Type.Optional(Type.Number()),
 });
 
+// The width each pane of the right panel was last given, by pane kind.
+const PanelLayout = Type.Optional(Type.Object({ widths: Type.Record(Type.String(), Type.Number()) }));
+
 const StateSchema = Type.Object({
 	version: Type.Literal(STATE_VERSION),
 	settings: Settings,
 	window: WindowBounds,
+	panel: PanelLayout,
 	workspaces: Type.Array(Workspace),
 	/** Desktop-only flags of sessions, by session id. */
 	sessions: Type.Record(Type.String(), SessionFlags),

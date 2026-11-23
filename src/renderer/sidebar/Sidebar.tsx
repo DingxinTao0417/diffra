@@ -23,7 +23,7 @@ export function Sidebar({
 }) {
 	const t = useT();
 	const actions = useActions();
-	const current = view.kind === "session" ? view.sessionId : null;
+	const current = view.kind === "session" || view.kind === "subagent" ? view.sessionId : null;
 	const mod = platform === "darwin" ? "⌘" : "Ctrl";
 	const active = workspaces?.sessions.filter((session) => session.archivedAt === null) ?? [];
 	const pinned = active.filter((session) => session.pinned).sort(newestFirst);

@@ -4,15 +4,25 @@ import { join } from "node:path";
 import {
 	type AssistantMessage,
 	type FauxProviderHandle,
+	type FauxResponseFactory,
 	type FauxResponseStep,
 	fauxAssistantMessage,
 	fauxProvider,
 	fauxToolCall,
+	type JsonObject,
+	type TranscriptContext,
 } from "@diffra-ai/ai";
-import { builtInExtensions, type InlineExtension, ModelRuntime } from "@diffra-ai/cli";
+import { builtInExtensions, DEFAULT_COMPACTION_SETTINGS, type InlineExtension, ModelRuntime } from "@diffra-ai/cli";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Decision } from "../shared/decisions.ts";
-import { applySessionEvent, type SessionEvent, type SessionSnapshot, type TranscriptItem } from "../shared/session.ts";
+import {
+	applySessionEvent,
+	applySideTaskEvent,
+	type SessionEvent,
+	type SessionSnapshot,
+	type SideTaskEvent,
+	type TranscriptItem,
+} from "../shared/session.ts";
 import { translate } from "../shared/strings.ts";
 import { ModelSettings } from "./model-settings.ts";
 import { SessionHost } from "./session-host.ts";
@@ -350,8 +360,9 @@ describe("SessionHost", () => {
 		expect(decision).toMatchObject({ kind: "plan", toolCallId: "p1", previousMode: "default" });
 		const file = decision.kind === "plan" ? decision.planFile : null;
 		expect(file).toBe(join(workspace.folder, ".diffra", "plans", "ipc-layer.md"));
-		expect(host.planFile(id, decision.id)).toBe(file);
-		expect(shown(view.current()).at(-1)).toMatchObject({ kind: "plan", id: "p1", status: { kind: "waiting" } });
+		// The plan's card and the Plan pane know its file from the approval, after it too.
+		expect(host.planFile(id, "p1")).toBe(file);
+		expect(shown(view.current()).at(-1)).toMatchObject({ kind: "plan", id: "p1", status: { kind: "waiting" }, file });
 		host.answerDecision(id, decision.id, { kind: "plan", answer: { kind: "approve", mode: "auto", goal: false } });
 		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Implementing." }), {
 			timeout: 10_000,
@@ -361,7 +372,9 @@ describe("SessionHost", () => {
 			id: "p1",
 			plan,
 			status: { kind: "approved", mode: "auto", goal: false },
+			file,
 		});
+		expect(host.planFile(id, "p1")).toBe(file);
 		expect(view.current().approval).toEqual({ mode: "auto", prePlanMode: null, trusted: true });
 		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
 	}, 30_000);
@@ -583,6 +596,8 @@ describe("SessionHost turns, compaction and messages", () => {
 			source: "compaction",
 			text: expect.stringContaining("## Goal\nTest the desktop."),
 			tokensBefore: expect.any(Number),
+			read: expect.any(Array),
+			modified: expect.any(Array),
 		});
 		expect(view.events).toContainEqual({ kind: "activity", activity: { kind: "compacting" } });
 		expect(view.current().activity).toEqual({ kind: "idle" });
@@ -754,5 +769,229 @@ describe("SessionHost models", () => {
 		await host.reloadSettings();
 		await host.setModel(id, { provider: "faux", id: "faux-think" });
 		expect(watch(host, id).current().thinking).toBe("low");
+	});
+});
+
+describe("SessionHost panel and Monitor", () => {
+	// The text of a message the faux model gets, without its images.
+	const text = (content: string | ReadonlyArray<{ type: string; text?: string }>) =>
+		typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
+
+	it("keeps each session's panel, which Diffra opens panes in without taking the user's", async () => {
+		const { host } = start([
+			fauxAssistantMessage([fauxToolCall("show_pane", { pane: "plan" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("The plan is in the panel."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(view.initial.panel).toEqual({
+			shown: true,
+			panes: ["monitor"],
+			active: "monitor",
+			unseen: [],
+			poppedOut: false,
+		});
+		host.prompt(id, "show me the plan");
+		await vi.waitFor(
+			() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "The plan is in the panel." }),
+			{
+				timeout: 10_000,
+			},
+		);
+		// Plan opens behind Monitor, which the user has on screen, with a dot.
+		expect(view.current().panel).toMatchObject({ panes: ["monitor", "plan"], active: "monitor", unseen: ["plan"] });
+		expect(shown(view.current())).toContainEqual(
+			expect.objectContaining({
+				kind: "tool",
+				step: { kind: "other", name: "show_pane", summary: "" },
+				status: "done",
+			}),
+		);
+		host.seePane(id, "plan");
+		expect(view.current().panel.unseen).toEqual([]);
+		host.openPane(id, "side-task");
+		expect(host.closePane(id, "side-task")).toMatchObject({ panes: ["monitor", "plan"], active: "plan" });
+		expect(host.togglePanel(id)).toMatchObject({ shown: false });
+		host.setPoppedOut(id, true);
+		expect(view.current().panel).toMatchObject({ shown: true, poppedOut: true });
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	});
+
+	it("lists background commands, streams their output and stops one", async () => {
+		const { host } = start([
+			fauxAssistantMessage(
+				[fauxToolCall("bash", { command: "while true; do echo tick; sleep 0.2; done", run_in_background: true })],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("Started."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "start the ticker");
+		await vi.waitFor(() => expect(view.current().commands).toMatchObject([{ status: "running", shell: "bash" }]), {
+			timeout: 10_000,
+		});
+		const commandId = view.current().commands[0]?.id ?? "";
+		const output = host.outputStream(id, commandId);
+		if (!output) throw new Error("No output stream.");
+		const chunks: string[] = [];
+		const window: StreamTarget = {
+			id: 2,
+			send: (_channel, message) => chunks.push((message as { event: string }).event),
+			once: () => {},
+		};
+		const before = output.subscribe(window).snapshot;
+		await vi.waitFor(() => expect(before + chunks.join("")).toContain("tick\ntick"), { timeout: 10_000 });
+		host.stopCommand(id, commandId);
+		await vi.waitFor(() =>
+			expect(view.current().commands[0]).toMatchObject({ status: "stopped", endedAt: expect.any(Number) }),
+		);
+		expect(() => host.stopCommand(id, commandId)).toThrow("not running");
+		expect(host.outputStream(id, "nope")).toBeUndefined();
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	});
+
+	it("shows the statuses and widgets extensions set, without their terminal colors", async () => {
+		const display: InlineExtension = {
+			name: "display",
+			factory: (diffra) => {
+				diffra.registerCommand("deploy", {
+					handler: async (_args, ctx) => {
+						ctx.ui.setStatus("deploy", ctx.ui.theme.fg("accent", "staging is up"));
+						ctx.ui.setWidget("checks", ["Checks", ctx.ui.theme.fg("success", "✓ lint")]);
+					},
+				});
+			},
+		};
+		const { host } = start([], [display]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "/deploy");
+		await vi.waitFor(() => expect(view.current().statuses).toEqual([{ key: "deploy", text: "staging is up" }]));
+		expect(view.current().widgets).toEqual([{ key: "checks", lines: ["Checks", "✓ lint"] }]);
+	});
+
+	it("keeps the session's context use and cost, and the cost of tools and summaries in its details", async () => {
+		const { host } = start([fauxAssistantMessage("Hello.")]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "hello");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Hello." }), {
+			timeout: 10_000,
+		});
+		const usage = view.current().usage;
+		expect(usage).toMatchObject({ cost: 0, cacheWarming: { mode: expect.any(String) } });
+		expect(usage?.contextWindow).toBeGreaterThan(0);
+		expect(usage?.compactAt).toBe((usage?.contextWindow ?? 0) - DEFAULT_COMPACTION_SETTINGS.reserveTokens);
+		expect(host.details(id)).toMatchObject({
+			messages: { user: 1, assistant: 1 },
+			costs: [{ model: "faux/faux-1", cost: 0 }],
+			toolsCost: 0,
+			cacheWarming: { mode: expect.any(String), state: { kind: expect.any(String) } },
+		});
+	});
+
+	it("logs a subagent's own calls and answer, and stops one that runs in the background", async () => {
+		const agents = builtInExtensions.filter(({ name }) => name === "agents");
+		const long = Array.from({ length: 400 }, (_, line) => `Line ${line + 1} of a long answer.`).join("\n");
+		// Every request gets its answer by its last message, so the parent and its subagents may ask in any order.
+		const respond = (context: TranscriptContext): AssistantMessage => {
+			const last = context.messages.at(-1);
+			const call = (name: string, args: JsonObject) =>
+				fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+			if (last?.role === "toolResult") {
+				return fauxAssistantMessage(last.toolName === "read" ? "It says hello." : "Delegated.");
+			}
+			const prompt = last ? text(last.content) : "";
+			if (prompt === "delegate") {
+				return call("agent", { description: "Read hello", prompt: "read hello.txt", run_in_background: false });
+			}
+			if (prompt === "read hello.txt") return call("read", { path: "hello.txt" });
+			if (prompt === "delegate in the background") {
+				return call("agent", { description: "Take long", prompt: "take your time", run_in_background: true });
+			}
+			if (prompt === "take your time") return fauxAssistantMessage(long);
+			return fauxAssistantMessage("Noted.");
+		};
+		const { host } = start(
+			Array.from({ length: 20 }, () => respond),
+			agents,
+			fauxProvider({ tokensPerSecond: 100 }),
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		const agent = (description: string) =>
+			view.current().items.find((item) => item.kind === "agent" && item.description === description);
+		host.prompt(id, "delegate");
+		await vi.waitFor(() => expect(agent("Read hello")).toMatchObject({ status: "done" }), { timeout: 15_000 });
+		const done = agent("Read hello")?.id ?? "";
+		const log = host.subagentStream(id, done)?.subscribe({ id: 3, send: () => {}, once: () => {} }).snapshot;
+		expect(log).toEqual({
+			task: "read hello.txt",
+			calls: [
+				expect.objectContaining({
+					step: { kind: "read", path: "hello.txt", lines: null },
+					status: "done",
+					output: "hello from the file",
+				}),
+			],
+			answer: "It says hello.",
+		});
+		expect(() => host.stopAgent(id, done)).toThrow("in the background");
+
+		await vi.waitFor(() => expect(view.current().running).toBe(false), { timeout: 10_000 });
+		host.prompt(id, "delegate in the background");
+		await vi.waitFor(() => expect(agent("Take long")).toMatchObject({ status: "background" }), { timeout: 10_000 });
+		host.stopAgent(id, agent("Take long")?.id ?? "");
+		await vi.waitFor(() => expect(agent("Take long")).toMatchObject({ status: "cancelled" }), { timeout: 15_000 });
+	});
+
+	it("answers a side question from a copy of the conversation on the fast model, and Clear forgets it", async () => {
+		writeFileSync(
+			join(root, "agent", "settings.json"),
+			JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1", fastModel: "faux/faux-fast" }),
+		);
+		const respond: FauxResponseFactory = (context, _options, _state, model) => {
+			const asked = context.messages.flatMap((message) => (message.role === "user" ? [text(message.content)] : []));
+			if (asked.at(-1) === "What is my number?") {
+				const told = asked.find((said) => said.startsWith("My number is"));
+				return fauxAssistantMessage(`${model.id}: ${told ?? "you never said"}`);
+			}
+			return fauxAssistantMessage("Noted.");
+		};
+		const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-fast" }] });
+		const { host } = start(
+			Array.from({ length: 10 }, () => respond),
+			[],
+			faux,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "My number is 42.");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Noted." }), {
+			timeout: 10_000,
+		});
+		const items = view.current().items.length;
+
+		const side = host.sideStream(id);
+		if (!side) throw new Error("No side task.");
+		const events: SideTaskEvent[] = [];
+		const initial = side.subscribe({
+			id: 4,
+			send: (_channel, message) => events.push((message as { event: SideTaskEvent }).event),
+			once: () => {},
+		}).snapshot;
+		expect(initial).toEqual({ items: [], running: false, model: "faux-fast" });
+		await host.sideSend(id, "What is my number?");
+		const current = () => events.reduce(applySideTaskEvent, initial);
+		await vi.waitFor(() => expect(current().items.at(-1)?.kind).toBe("actions"), { timeout: 10_000 });
+		expect(current().items.filter((item) => item.kind === "user" || item.kind === "text")).toMatchObject([
+			{ kind: "user", text: "What is my number?" },
+			{ kind: "text", text: "faux-fast: My number is 42." },
+		]);
+		// The session itself never heard the question.
+		expect(view.current().items).toHaveLength(items);
+		host.sideClear(id);
+		expect(current()).toEqual({ items: [], running: false, model: "faux-fast" });
 	});
 });

@@ -3,7 +3,9 @@
 // known by its SDK session id; when its runtime switches to another session, its windows follow. Each
 // runtime keeps its own copy of credentials, models.json and settings: after the app changes them, the
 // host makes every open session read them again. What extensions ask the user waits in each session's
-// decision queue until a window answers it.
+// decision queue until a window answers it. Each session also has its right panel, what Monitor shows
+// (extension statuses and widgets, background commands, context and cost), its subagents' logs and its
+// side task; sessions get the desktop's own tools (`show_pane`) next to the CLI's built-in extensions.
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -32,8 +34,11 @@ import type {
 	UndoResult,
 } from "../shared/ipc.ts";
 import type { CacheWarming, CatalogRefresh, ModelRef, ModelSummary, ThinkingLevel } from "../shared/models.ts";
+import type { AgentPane, BuiltPane, PanelState } from "../shared/panes.ts";
 import {
 	applySessionEvent,
+	COMMAND_OUTPUT_LIMIT,
+	itemKey,
 	type NoticeLevel,
 	type SessionEvent,
 	type SessionQueue,
@@ -41,10 +46,15 @@ import {
 } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
 import { DecisionQueue } from "./decisions.ts";
+import { desktopTools } from "./desktop-tools.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
+import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
+import { closePane, newPanel, openPane, popPanel, seePane, showPane, togglePanel } from "./panel.ts";
 import { firstLine } from "./session-catalog.ts";
-import { measureMessages } from "./session-details.ts";
+import { cacheWarmingState, measureEntries, sessionUsage } from "./session-details.ts";
+import { SideTask } from "./side-task.ts";
 import { Stream } from "./streams.ts";
+import { SubagentLogs } from "./subagents.ts";
 import { TranscriptMapper } from "./transcript.ts";
 import { shortPath } from "./transcript-steps.ts";
 import { createDesktopUIContext } from "./ui-bridge.ts";
@@ -54,13 +64,15 @@ export interface SessionHostOptions {
 	t: (key: StringKey, values?: Record<string, string>) => string;
 	/** Called when a session opens or closes, or a session's title or state changes. */
 	onChange: () => void;
+	/** A session's runtime now runs another session, which keeps the first one's panel. */
+	onMoved?: (from: string, to: string) => void;
 	/** A run ended while no window showed the session. */
 	onUnseenRun: (id: string) => void;
 	/** A session opened a decision; the app tells the user when no window shows it. */
 	onDecision: (id: string, decision: Decision) => void;
 	/** Whether sessions in a folder load its project resources. */
 	trusted: (cwd: string) => boolean;
-	/** The extensions every session loads; the CLI's built-in ones unless a test passes its own. */
+	/** The extensions every session loads besides the desktop's tools; the CLI's built-in ones unless a test passes its own. */
 	extensionFactories?: InlineExtension[];
 	/** Registers extra providers in each session's model runtime; the end-to-end entry adds its fake providers. */
 	registerProviders?: (modelRuntime: ModelRuntime) => void;
@@ -86,7 +98,10 @@ export class SessionHost {
 
 	constructor(options: SessionHostOptions) {
 		this.options = options;
-		this.extensionFactories = options.extensionFactories ?? builtInExtensions;
+		this.extensionFactories = [
+			...(options.extensionFactories ?? builtInExtensions),
+			desktopTools({ showPane: (id, pane) => this.sessions.get(id)?.showPane(pane) }),
+		];
 		// Extensions read ctx.ui.theme; the SDK's theme must exist before the first session binds.
 		initTheme();
 	}
@@ -223,11 +238,19 @@ export class SessionHost {
 		this.require(id).session.setSessionName(name);
 	}
 
-	/** Counts, tokens and costs of an open session. */
+	/** Counts, tokens, costs and cache warming of an open session. */
 	details(id: string): SessionDetails {
 		const hosted = this.require(id);
 		const { title, cwd, file } = hosted.describe();
-		return { id, title, cwd, file: file ?? null, ...measureMessages(hosted.session.messages) };
+		const session = hosted.session;
+		return {
+			id,
+			title,
+			cwd,
+			file: file ?? null,
+			...measureEntries(session.sessionManager.getEntries()),
+			cacheWarming: { mode: session.settingsManager.getCacheWarmingMode(), state: cacheWarmingState(session) },
+		};
 	}
 
 	/** Writes an open session to a file: HTML with the whole tree, or JSONL with the current branch. */
@@ -304,11 +327,79 @@ export class SessionHost {
 		return this.require(id).decisions.explain(decisionId, this.options.t("decision.explainLanguage"));
 	}
 
-	/** The plan file of an open plan approval. */
-	planFile(id: string, decisionId: string): string {
-		const decision = this.require(id).decisions.get(decisionId);
-		if (decision.kind !== "plan" || !decision.planFile) throw new Error("This decision has no plan file.");
-		return decision.planFile;
+	/** The file a plan was saved to, by the plan's id (the call that presented it), as its approval named it. */
+	planFile(id: string, planId: string): string {
+		const file = this.require(id).planFile(planId);
+		if (!file) throw new Error("This plan has no file.");
+		return file;
+	}
+
+	/** The user opens a pane of a session's panel. */
+	openPane(id: string, pane: BuiltPane): void {
+		this.require(id).changePanel((panel) => openPane(panel, pane));
+	}
+
+	/** The user closes a pane, and closing the side task ends it; returns the panel. */
+	closePane(id: string, pane: BuiltPane): PanelState {
+		const hosted = this.require(id);
+		const panel = hosted.changePanel((current) => closePane(current, pane));
+		if (pane === "side-task") hosted.side?.clear();
+		return panel;
+	}
+
+	/** Shows or hides a session's panel; returns the panel. */
+	togglePanel(id: string): PanelState {
+		return this.require(id).changePanel(togglePanel);
+	}
+
+	/** The user looked at a pane Diffra opened. */
+	seePane(id: string, pane: BuiltPane): void {
+		this.require(id).changePanel((panel) => seePane(panel, pane));
+	}
+
+	/** A session's panel moved into its own window, or back. */
+	setPoppedOut(id: string, poppedOut: boolean): void {
+		this.sessions.get(id)?.changePanel((panel) => popPanel(panel, poppedOut));
+	}
+
+	/** Stops a background command that runs. */
+	stopCommand(id: string, commandId: string): void {
+		if (!this.require(id).session.stopBackgroundCommand(commandId)) throw new Error("The command is not running.");
+	}
+
+	/** The stream of a background command's output. */
+	outputStream(id: string, commandId: string): Stream<"output"> | undefined {
+		return this.sessions.get(id)?.outputStream(commandId);
+	}
+
+	/** The stream of a subagent's log. */
+	subagentStream(id: string, agentId: string): Stream<"subagent"> | undefined {
+		return this.sessions.get(id)?.subagents.stream(agentId);
+	}
+
+	/** Stops a subagent that runs in the background, as the agent's own `task_stop` does. */
+	stopAgent(id: string, agentId: string): void {
+		const hosted = this.require(id);
+		const taskId = hosted.subagents.taskId(agentId);
+		if (!taskId) throw new Error("Only a subagent that runs in the background can be stopped on its own.");
+		// A stopper throws when its task already ended, and returns undefined for other extensions' tasks.
+		for (const stop of hosted.session.extensionRunner.getTaskStoppers()) if (stop(taskId) !== undefined) return;
+		throw new Error("The subagent is no longer running.");
+	}
+
+	/** The stream of a session's side task. */
+	sideStream(id: string): Stream<"side"> | undefined {
+		return this.sessions.get(id)?.sideTask().stream;
+	}
+
+	/** Asks a session's side task a question. */
+	sideSend(id: string, text: string): Promise<void> {
+		return this.require(id).sideTask().send(text);
+	}
+
+	/** Ends a session's side task. */
+	sideClear(id: string): void {
+		this.require(id).side?.clear();
 	}
 
 	/** Switches a session to a tier or to plan mode; Full access only in a trusted project. */
@@ -357,6 +448,7 @@ export class SessionHost {
 		const session = new HostedSession(workspaceId, runtime, this.options, (from, to) => {
 			this.sessions.delete(from);
 			this.sessions.set(to, session);
+			this.options.onMoved?.(from, to);
 		});
 		await session.bind();
 		session.reportDiagnostics();
@@ -408,15 +500,25 @@ export class SessionHost {
 	};
 }
 
-/** One open session: its runtime, its transcript snapshot and stream, its decisions, and its sidebar title and state. */
+/**
+ * One open session: its runtime, its transcript snapshot and stream, its decisions, its sidebar title and state,
+ * its panel, what Monitor shows, its subagents' logs and its side task.
+ */
 class HostedSession {
 	id: string;
 	stream: Stream<"session">;
 	readonly runtime: AgentSessionRuntime;
 	readonly decisions: DecisionQueue;
+	subagents: SubagentLogs;
+	side: SideTask | undefined;
 	private readonly workspaceId: string;
 	private readonly options: SessionHostOptions;
 	private readonly onMoved: (from: string, to: string) => void;
+	private readonly displays = new ExtensionDisplays();
+	// The output streams of background commands windows follow, by command id.
+	private outputs = new Map<string, Stream<"output">>();
+	// The panel stays with the runtime when it runs another session: it belongs to the windows that show it.
+	private panel: PanelState = newPanel();
 	private mapper: TranscriptMapper;
 	private snapshot: SessionSnapshot;
 	private title: string | null;
@@ -443,10 +545,16 @@ class HostedSession {
 		this.onMoved = onMoved;
 		this.id = runtime.session.sessionId;
 		this.mapper = this.createMapper();
+		this.subagents = new SubagentLogs(this.id, this.session.sessionManager.getCwd());
 		this.decisions = new DecisionQueue((change) => {
 			this.publish(change);
 			this.options.onChange();
-			if (change.kind === "decision_open") this.options.onDecision(this.id, change.decision);
+			if (change.kind !== "decision_open") return;
+			const decision = change.decision;
+			if (decision.kind === "plan" && decision.planFile) {
+				for (const event of this.mapper.planFile(decision.toolCallId, decision.planFile)) this.publish(event);
+			}
+			this.options.onDecision(this.id, decision);
 		});
 		this.snapshot = this.read();
 		this.title = this.titleFromSession();
@@ -485,6 +593,8 @@ class HostedSession {
 				ask: (spec, options) => this.decisions.ask(spec, options),
 				notify: (message, level) => this.notice(level, message),
 				trusted: () => this.trusted(),
+				status: (key, text) => this.publish(this.displays.setStatus(key, text)),
+				widget: (key, lines) => this.publish(this.displays.setWidget(key, lines)),
 			}),
 			mode: "desktop",
 			commandContextActions: {
@@ -515,6 +625,45 @@ class HostedSession {
 		const shown = this.snapshot.model;
 		if (shown?.provider === model?.provider && shown?.id === model?.id && this.snapshot.thinking === thinking) return;
 		this.publish({ kind: "model", model, thinking });
+		this.publishUsage();
+	}
+
+	/** Changes the panel and tells windows; returns the new panel. */
+	changePanel(change: (panel: PanelState) => PanelState): PanelState {
+		const next = change(this.panel);
+		if (next !== this.panel) {
+			this.panel = next;
+			this.publish({ kind: "panel", panel: next });
+		}
+		return next;
+	}
+
+	/** Diffra opened a pane with `show_pane`. */
+	showPane(pane: AgentPane): void {
+		this.changePanel((panel) => showPane(panel, pane));
+	}
+
+	/** The file of a plan this app run asked to approve. */
+	planFile(planId: string): string | undefined {
+		return this.mapper.fileOfPlan(planId);
+	}
+
+	/** The side task, created (not started) when a window first follows it or asks it something. */
+	sideTask(): SideTask {
+		this.side ??= new SideTask(this.id, this.session, this.options.t);
+		return this.side;
+	}
+
+	/** The stream of a background command's output, for a command of this session. */
+	outputStream(commandId: string): Stream<"output"> | undefined {
+		const known = this.outputs.get(commandId);
+		if (known) return known;
+		if (!this.session.getBackgroundCommands().some((command) => command.id === commandId)) return undefined;
+		const stream = new Stream("output", itemKey(this.id, commandId), () =>
+			outputTail(this.session.readBackgroundOutput(commandId) ?? ""),
+		);
+		this.outputs.set(commandId, stream);
+		return stream;
 	}
 
 	/** Tells windows the session's approval mode when it, or whether Full access is allowed, changed. */
@@ -554,13 +703,19 @@ class HostedSession {
 	async dispose(): Promise<void> {
 		this.unsubscribe?.();
 		this.decisions.dismissAll();
+		this.side?.dispose();
 		await this.runtime.dispose();
 	}
 
 	// The SDK replaced the session: the same one reloaded (tree navigation keeps the id) or another one. What
-	// the replaced session's extensions asked no longer matters.
+	// the replaced session's extensions asked and showed no longer matters, and its side task asked about a
+	// conversation that is gone.
 	private async rebind(): Promise<void> {
 		this.decisions.dismissAll();
+		this.displays.clear();
+		this.side?.dispose();
+		this.side = undefined;
+		this.outputs = new Map();
 		await this.bind();
 		const id = this.session.sessionId;
 		if (id === this.id) {
@@ -570,6 +725,7 @@ class HostedSession {
 			const from = this.id;
 			this.id = id;
 			this.mapper = this.createMapper();
+			this.subagents = new SubagentLogs(id, this.session.sessionManager.getCwd());
 			this.snapshot = this.read();
 			this.stream = new Stream("session", id, () => this.snapshot);
 			this.onMoved(from, id);
@@ -605,6 +761,8 @@ class HostedSession {
 		for (const change of this.mapper.map(event)) {
 			this.publish(change.kind === "queue" ? { kind: "queue", queue: this.queueState() } : change);
 		}
+		this.subagents.map(event);
+		this.followMonitor(event);
 		// The SDK takes messages again once compaction_end is out (it clears its state before the event).
 		if (event.type === "compaction_end" && this.held.length > 0) {
 			const held = this.held.splice(0);
@@ -625,6 +783,35 @@ class HostedSession {
 		if (event.type === "session_info_changed" && event.name) this.setTitle(event.name);
 	}
 
+	// Background commands, and context use and cost: what they change is what Monitor shows.
+	private followMonitor(event: AgentSessionEvent): void {
+		switch (event.type) {
+			case "background_command_start":
+			case "background_command_end":
+				this.publish({ kind: "command", command: summarizeCommand(event.command) });
+				return;
+			case "background_command_output":
+				this.outputs.get(event.id)?.publish(event.chunk);
+				return;
+			case "message_end":
+				if (event.message.role === "assistant") this.publishUsage();
+				return;
+			case "agent_settled":
+			case "compaction_end":
+				this.publishUsage();
+				return;
+			case "entry_appended":
+				// Cache warming records what each refresh cost.
+				if (event.entry.type === "usage") this.publishUsage();
+				return;
+		}
+	}
+
+	private publishUsage(): void {
+		const usage = sessionUsage(this.session);
+		if (JSON.stringify(usage) !== JSON.stringify(this.snapshot.usage)) this.publish({ kind: "usage", usage });
+	}
+
 	private publish(event: SessionEvent): void {
 		this.snapshot = applySessionEvent(this.snapshot, event);
 		this.stream.publish(event);
@@ -635,12 +822,10 @@ class HostedSession {
 
 	private read(): SessionSnapshot {
 		const session = this.session;
+		const branch = session.sessionManager.getBranch();
+		this.subagents.read(branch);
 		return {
-			items: this.mapper.itemsFor(
-				session.sessionManager.getBranch(),
-				session.getTurnFileChanges(),
-				session.isStreaming,
-			),
+			items: this.mapper.itemsFor(branch, session.getTurnFileChanges(), session.isStreaming),
 			running: session.isStreaming,
 			activity: { kind: session.isCompacting ? "compacting" : "idle" },
 			queue: this.queueState(),
@@ -648,6 +833,11 @@ class HostedSession {
 			decisions: this.decisions.list(),
 			approval: this.approvalState(),
 			movedTo: null,
+			panel: this.panel,
+			statuses: this.displays.statusList(),
+			widgets: this.displays.widgetList(),
+			commands: session.getBackgroundCommands().map(summarizeCommand),
+			usage: sessionUsage(session),
 		};
 	}
 
@@ -697,4 +887,9 @@ class HostedSession {
 		this.active = Date.now();
 		this.options.onChange();
 	}
+}
+
+// The end of a background command's output, as much as the output view keeps.
+function outputTail(text: string): string {
+	return text.length > COMMAND_OUTPUT_LIMIT ? text.slice(-COMMAND_OUTPUT_LIMIT) : text;
 }

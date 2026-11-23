@@ -10,7 +10,16 @@ import {
 	type SignInState,
 	THINKING_LEVELS,
 } from "./models.ts";
-import type { SessionEvent, SessionSnapshot } from "./session.ts";
+import { BUILT_PANES, MAX_PANE_WIDTH, MIN_PANE_WIDTH, type PaneKind } from "./panes.ts";
+import type {
+	SessionEvent,
+	SessionSnapshot,
+	SessionUsage,
+	SideTaskEvent,
+	SideTaskSnapshot,
+	SubagentEvent,
+	SubagentLog,
+} from "./session.ts";
 
 export type Platform = "win32" | "darwin" | "linux";
 export type Language = "zh-CN" | "en";
@@ -88,6 +97,7 @@ const CustomEndpoint = {
 // Provider ids that models.json can hold and the settings page creates: no spaces or slashes.
 const CustomProviderId = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" });
 const ApprovalTierSchema = Type.Enum([...APPROVAL_TIERS]);
+const PaneSchema = Type.Enum([...BUILT_PANES]);
 // Feedback, own answers and editor text: long enough for a paragraph or a pasted file, bounded for IPC.
 const AnswerText = Type.String({ maxLength: 100_000 });
 
@@ -181,8 +191,8 @@ export const requestSchemas = {
 	"session.answerDecision": Type.Object({ sessionId: Id, decisionId: Id, answer: DecisionAnswerSchema }),
 	/** Explains an open approval's tool call with the fast model, in the interface language. */
 	"session.explainDecision": Type.Object({ sessionId: Id, decisionId: Id }),
-	/** Opens an open plan approval's plan file in the system's editor for it. */
-	"session.openPlanFile": Type.Object({ sessionId: Id, decisionId: Id }),
+	/** Opens the file of a plan (by its id, the call that presented it) in the system's editor for it. */
+	"session.openPlanFile": Type.Object({ sessionId: Id, planId: Id }),
 	/** Switches the session to a tier, which ends plan mode, or to plan mode. */
 	"session.setApprovalMode": Type.Object({
 		sessionId: Id,
@@ -208,6 +218,30 @@ export const requestSchemas = {
 	}),
 	/** The `/` commands of a session: its extensions' commands, prompt templates and skills. */
 	"session.commands": SessionId,
+	/** The git branch of the session's folder, for Monitor; null outside a repository. */
+	"session.branch": SessionId,
+	/** Stops a background command of the session. */
+	"session.stopCommand": Type.Object({ sessionId: Id, commandId: Id }),
+	/** Stops a subagent that runs in the background (by its `agent` call's id). */
+	"session.stopAgent": Type.Object({ sessionId: Id, agentId: Id }),
+	/** Opens a pane in the session's panel and shows it. */
+	"panel.open": Type.Object({ sessionId: Id, pane: PaneSchema }),
+	"panel.close": Type.Object({ sessionId: Id, pane: PaneSchema }),
+	/** Shows or hides the session's panel (Panel in the title bar); a popped-out panel's window closes. */
+	"panel.toggle": SessionId,
+	/** The user looked at a pane Diffra opened: its tab loses its dot. */
+	"panel.seen": Type.Object({ sessionId: Id, pane: PaneSchema }),
+	/** Moves the session's panel into a window of its own, or brings that window to the front. */
+	"panel.popOut": SessionId,
+	/** Keeps a pane's width, for every session. */
+	"panel.setWidth": Type.Object({
+		pane: PaneSchema,
+		width: Type.Integer({ minimum: MIN_PANE_WIDTH, maximum: MAX_PANE_WIDTH }),
+	}),
+	/** Asks the session's side task a question; the first one starts it from a copy of the conversation. */
+	"side.send": Type.Object({ sessionId: Id, text: Type.String({ minLength: 1, maxLength: 100_000 }) }),
+	/** Ends the session's side task and forgets it. */
+	"side.clear": SessionId,
 	/** Files and folders whose path contains the query, for `@` in the composer. */
 	"files.complete": Type.Object({
 		scope: Type.Union([
@@ -339,6 +373,10 @@ export interface SessionDetails {
 	tokens: { input: number; cacheRead: number; cacheWrite: number; output: number };
 	/** Cost per model, in USD, most expensive first. */
 	costs: Array<{ model: string; cost: number }>;
+	/** What tools (subagents among them) and summaries cost, in USD. */
+	toolsCost: number;
+	/** The cache warming setting and what the session's warmer does; null for a session that is not open. */
+	cacheWarming: SessionUsage["cacheWarming"] | null;
 }
 
 /** What an exported session file says about itself, before it is imported. */
@@ -427,6 +465,8 @@ export interface FileHit {
 /** The desktop's own settings that windows follow while they change. */
 export interface DesktopSettings {
 	transcriptDetail: TranscriptDetail;
+	/** The width each pane was last given; panes without one open at their default width. */
+	paneWidths: Partial<Record<PaneKind, number>>;
 }
 
 /** What each request resolves to when it succeeds. */
@@ -475,6 +515,17 @@ export interface RequestResults {
 	/** The fork, and the text of the message it was forked before, for the composer. */
 	"session.fork": { sessionId: string; text: string | null };
 	"session.commands": SlashCommand[];
+	"session.branch": string | null;
+	"session.stopCommand": null;
+	"session.stopAgent": null;
+	"panel.open": null;
+	"panel.close": null;
+	"panel.toggle": null;
+	"panel.seen": null;
+	"panel.popOut": null;
+	"panel.setWidth": null;
+	"side.send": null;
+	"side.clear": null;
 	"files.complete": FileHit[];
 	"models.list": ModelSummary[];
 	"models.refresh": CatalogRefresh;
@@ -531,6 +582,12 @@ export interface Streams {
 	signIn: { key: string; snapshot: SignInState; event: SignInState };
 	/** The desktop's own settings; each event is the whole new snapshot. */
 	settings: { key: null; snapshot: DesktopSettings; event: DesktopSettings };
+	/** One subagent's task, calls and answer, keyed by `itemKey(sessionId, agentId)`. */
+	subagent: { key: string; snapshot: SubagentLog; event: SubagentEvent };
+	/** The end of a background command's output, keyed by `itemKey(sessionId, commandId)`; events are new output. */
+	output: { key: string; snapshot: string; event: string };
+	/** A session's side task, keyed by the session id. */
+	side: { key: string; snapshot: SideTaskSnapshot; event: SideTaskEvent };
 }
 
 export type StreamName = keyof Streams;

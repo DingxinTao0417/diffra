@@ -77,6 +77,22 @@ function firstLine(text: string): string {
 	return line.length > LINE_LIMIT ? `${line.slice(0, LINE_LIMIT)}…` : line;
 }
 
+// Rows keep the end of long output: that is where commands report how they ended.
+const OUTPUT_LIMIT = 8000;
+
+/** The end of a long output, as step rows keep it. */
+export function tail(text: string): string {
+	return text.length > OUTPUT_LIMIT ? text.slice(-OUTPUT_LIMIT) : text;
+}
+
+/** The text parts of a tool result or partial result, joined (trust boundary: the SDK types them as `any`). */
+export function contentText(result: unknown): string {
+	const content = field(result, "content");
+	if (!Array.isArray(content)) return "";
+	const parts: unknown[] = content;
+	return parts.map((part) => stringField(part, "text") ?? "").join("");
+}
+
 /** A field of a value the SDK types loosely (tool arguments, results, details), or undefined. */
 export function field(value: unknown, name: string): unknown {
 	return typeof value === "object" && value !== null ? new Map(Object.entries(value)).get(name) : undefined;

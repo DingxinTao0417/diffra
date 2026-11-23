@@ -1,5 +1,6 @@
-// Creates app windows: security defaults, the platform's title bar, saved size and position, the `window`
-// stream that tells the renderer about focus and full screen, and the `commands` stream the menu sends to.
+// Creates app windows (the main window, session windows and popped-out panels): security defaults, the
+// platform's title bar, saved size and position, the `window` stream that tells the renderer about focus and
+// full screen, and the `commands` stream the menu sends to.
 import { BrowserWindow, nativeTheme, type Rectangle, screen } from "electron";
 import type { AppCommand, Platform } from "../shared/ipc.ts";
 import type { DesktopStore } from "./store.ts";
@@ -43,6 +44,16 @@ export function createSessionWindow(options: WindowOptions, sessionId: string): 
 		{ width: 1000, height: 780 },
 		{ width: 640, height: 480 },
 		`session=${encodeURIComponent(sessionId)}`,
+	);
+}
+
+/** Opens a window that shows one session's right panel, popped out of the session's window. */
+export function createPanelWindow(options: WindowOptions, sessionId: string): BrowserWindow {
+	return createWindow(
+		options,
+		{ width: 560, height: 760 },
+		{ width: 360, height: 400 },
+		`panel=${encodeURIComponent(sessionId)}`,
 	);
 }
 

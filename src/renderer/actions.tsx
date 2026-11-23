@@ -11,6 +11,8 @@ import type { PopoverAnchor } from "./ui/Popover.tsx";
 export type View =
 	| { kind: "home"; workspaceId: string | null }
 	| { kind: "session"; sessionId: string }
+	/** A subagent of a session, by its `agent` call's id, with the session's panel next to it. */
+	| { kind: "subagent"; sessionId: string; agentId: string }
 	| { kind: "list"; tab: ListTab }
 	| { kind: "settings"; page: SettingsPage };
 

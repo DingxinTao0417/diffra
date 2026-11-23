@@ -1,28 +1,26 @@
-// A plan in the transcript, from the agent's `exit_plan_mode` call: its title, its first steps, and where its
-// approval stands. While the approval is open the card names the plan file. The whole plan opens in the card;
-// the Plan pane comes with the right panel (S6).
-import { memo, useState } from "react";
-import type { TranscriptItem } from "../../shared/session.ts";
+// A plan in the transcript, from the agent's `exit_plan_mode` call: its title, its first steps, where its
+// approval stands, and the file it was saved to when this app run knows it. Open shows it in the Plan pane.
+import { memo } from "react";
+import type { PlanStatus, TranscriptItem } from "../../shared/session.ts";
+import { useActions } from "../actions.tsx";
 import { MODE_KEYS } from "../decision/approval-text.ts";
 import { useT } from "../i18n.tsx";
-import { Markdown } from "./Markdown.tsx";
+import { request } from "../request.ts";
 
-// The card lists this many steps until the plan is opened.
+// The card lists this many steps; the Plan pane shows them all.
 const SHOWN_STEPS = 2;
 
 export const PlanCard = memo(function PlanCard({
+	sessionId,
 	item,
-	file,
 }: {
+	sessionId: string;
 	item: Extract<TranscriptItem, { kind: "plan" }>;
-	/** The plan file while its approval is open. */
-	file: string | null;
 }) {
 	const t = useT();
-	const [open, setOpen] = useState(false);
+	const actions = useActions();
 	const { title, steps } = outline(item.plan);
-	const status = item.status;
-	const details = [file?.split(/[\\/]/).slice(-3).join("/"), t("plan.steps", { count: String(steps.length) })];
+	const details = [item.file && planFileName(item.file), t("plan.steps", { count: String(steps.length) })];
 	return (
 		<section className="efc" aria-label={t("plan.card", { title })}>
 			<div className="efc-h">
@@ -33,43 +31,50 @@ export const PlanCard = memo(function PlanCard({
 					<span className="b ell">{title}</span>
 					<span className="xs faint mono ell">{details.filter(Boolean).join(" · ")}</span>
 				</span>
-				{status.kind === "waiting" && <span className="badge b-warn">{t("plan.waiting")}</span>}
-				{status.kind === "approved" && (
-					<span className="badge b-ok">
-						{t(status.goal ? "plan.approvedGoal" : "plan.approved", { mode: t(MODE_KEYS[status.mode]) })}
-					</span>
-				)}
-				{status.kind === "kept" && <span className="badge">{t("plan.kept")}</span>}
-				<button type="button" className="btn ghost sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-					{open ? t("plan.hide") : t("plan.show")}
+				<PlanBadge status={item.status} />
+				<button
+					type="button"
+					className="btn ghost sm"
+					onClick={() => request("panel.open", { sessionId, pane: "plan" }).catch(actions.report)}
+				>
+					{t("common.open")}
 				</button>
 			</div>
-			{open ? (
-				<div className="efc-b">
-					<Markdown text={item.plan} />
+			{steps.slice(0, SHOWN_STEPS).map((step, index) => (
+				// Steps are lines of the plan; their place in it is their identity.
+				// biome-ignore lint/suspicious/noArrayIndexKey: see above
+				<div key={index} className="efc-i muted">
+					<span>
+						{index + 1}. {step}
+					</span>
 				</div>
-			) : (
-				<>
-					{steps.slice(0, SHOWN_STEPS).map((step, index) => (
-						// Steps are lines of the plan; their place in it is their identity.
-						// biome-ignore lint/suspicious/noArrayIndexKey: see above
-						<div key={index} className="efc-i muted">
-							<span>
-								{index + 1}. {step}
-							</span>
-						</div>
-					))}
-					{steps.length > SHOWN_STEPS && (
-						<div className="efc-i faint">{t("plan.more", { count: String(steps.length - SHOWN_STEPS) })}</div>
-					)}
-				</>
+			))}
+			{steps.length > SHOWN_STEPS && (
+				<div className="efc-i faint">{t("plan.more", { count: String(steps.length - SHOWN_STEPS) })}</div>
 			)}
 		</section>
 	);
 });
 
-// The title is the first line without its heading marks; steps are the top-level list items.
-function outline(plan: string): { title: string; steps: string[] } {
+/** Where a plan's approval stands, as a badge. */
+export function PlanBadge({ status }: { status: PlanStatus }) {
+	const t = useT();
+	switch (status.kind) {
+		case "waiting":
+			return <span className="badge b-warn">{t("plan.waiting")}</span>;
+		case "approved":
+			return (
+				<span className="badge b-ok">
+					{t(status.goal ? "plan.approvedGoal" : "plan.approved", { mode: t(MODE_KEYS[status.mode]) })}
+				</span>
+			);
+		case "kept":
+			return <span className="badge">{t("plan.kept")}</span>;
+	}
+}
+
+/** A plan's title (its first line without heading marks) and its steps (its top-level list items). */
+export function outline(plan: string): { title: string; steps: string[] } {
 	const lines = plan.split("\n");
 	const first = lines.find((line) => line.trim() !== "") ?? "";
 	const steps = lines.flatMap((line) => {
@@ -77,4 +82,9 @@ function outline(plan: string): { title: string; steps: string[] } {
 		return step?.[1] ? [step[1].trim()] : [];
 	});
 	return { title: first.replace(/^#+\s*/, "").trim(), steps };
+}
+
+/** A plan file as `.diffra/plans/<name>.md`. */
+export function planFileName(file: string): string {
+	return file.split(/[\\/]/).slice(-3).join("/");
 }

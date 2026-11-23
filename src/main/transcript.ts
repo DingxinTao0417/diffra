@@ -21,7 +21,7 @@ import {
 	updateAgent,
 } from "./transcript-agents.ts";
 import { type CardItem, cardTool, endCard, startCard } from "./transcript-cards.ts";
-import { endStep, field, shortPath, startStep, stringField } from "./transcript-steps.ts";
+import { contentText, endStep, field, shortPath, startStep, stringField, tail } from "./transcript-steps.ts";
 
 type AgentMessage = AgentSession["messages"][number];
 type AssistantMessage = Extract<AgentMessage, { role: "assistant" }>;
@@ -64,6 +64,8 @@ export class TranscriptMapper {
 	private readonly agents = new Map<string, AgentItem>();
 	private readonly background = new Map<string, AgentItem>();
 	private readonly turns = new Set<string>();
+	// The files plans were saved to, by the plan's call id, as their approvals told them this app run.
+	private readonly planFiles = new Map<string, string>();
 	// Whether the run that goes on wrote an assistant message, and the notice of its last failed request.
 	private replied = false;
 	private failure: Extract<TranscriptItem, { kind: "notice" }> | undefined;
@@ -245,6 +247,26 @@ export class TranscriptMapper {
 		return { kind: "item_added", item: { kind: "notice", id: this.newId("n"), level, text } };
 	}
 
+	/** Records the file a plan was saved to, which its approval named; its card shows it while the call runs. */
+	planFile(id: string, file: string): SessionEvent[] {
+		this.planFiles.set(id, file);
+		const card = this.cards.get(id);
+		if (card?.kind !== "plan") return [];
+		const item = { ...card, file };
+		this.cards.set(id, item);
+		return [{ kind: "item_changed", item }];
+	}
+
+	/** The file of a plan this app run asked to approve. */
+	fileOfPlan(id: string): string | undefined {
+		return this.planFiles.get(id);
+	}
+
+	// A card with what this run knows besides its call: a plan's file.
+	private known(card: CardItem): CardItem {
+		return card.kind === "plan" ? { ...card, file: this.planFiles.get(card.id) ?? null } : card;
+	}
+
 	private newId(prefix: string): string {
 		this.nextId += 1;
 		return `${prefix}${this.nextId}`;
@@ -288,8 +310,25 @@ export class TranscriptMapper {
 		};
 	}
 
+	// The SDK ends a summary with the files the summarized messages read and changed, in tags of their own.
 	private summary(source: "compaction" | "branch", text: string, tokensBefore: number | null): TranscriptItem {
-		return { kind: "summary", id: this.newId("s"), source, text, tokensBefore };
+		const files = (tag: string) => {
+			const block = new RegExp(`<${tag}>\\n?([\\s\\S]*?)</${tag}>`).exec(text)?.[1] ?? "";
+			return block
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => line !== "")
+				.map((path) => shortPath(path, this.options.cwd));
+		};
+		return {
+			kind: "summary",
+			id: this.newId("s"),
+			source,
+			text: text.replace(/<(read-files|modified-files)>[\s\S]*?<\/\1>/g, "").trim(),
+			tokensBefore,
+			read: files("read-files"),
+			modified: files("modified-files"),
+		};
 	}
 
 	private turnItem(turn: TurnFileChanges): TranscriptItem {
@@ -323,7 +362,7 @@ export class TranscriptMapper {
 			};
 			const card = startCard(block.id, block.name, block.arguments);
 			if (card) {
-				items.push(this.cardEnd(card, result));
+				items.push(this.cardEnd(this.known(card), result));
 				return;
 			}
 			const startedAt = result.endedAt - (result.durationMs ?? 0);
@@ -429,8 +468,9 @@ export class TranscriptMapper {
 	}
 
 	private toolStart(id: string, name: string, args: unknown): SessionEvent[] {
-		const card = startCard(id, name, args);
-		if (card) {
+		const started = startCard(id, name, args);
+		if (started) {
+			const card = this.known(started);
 			this.cards.set(card.id, card);
 			return [{ kind: "item_added", item: card }];
 		}
@@ -461,14 +501,14 @@ export class TranscriptMapper {
 		}
 		const current = this.tools.get(id);
 		if (!current) return [];
-		const item = { ...current, output: resultText(partial) };
+		const item = { ...current, output: tail(contentText(partial)) };
 		this.tools.set(id, item);
 		return [{ kind: "item_changed", item }];
 	}
 
 	private toolEnd(id: string, result: unknown, isError: boolean): SessionEvent[] {
 		const details = field(result, "details");
-		const output = resultText(result);
+		const output = tail(contentText(result));
 		const card = this.cards.get(id);
 		if (card) {
 			this.cards.delete(id);
@@ -605,13 +645,6 @@ function attachedFiles(text: string): { rest: string; files: string[] } {
 	return { rest: rest.trim(), files };
 }
 
-// Rows keep the end of long output: that is where commands report how they ended.
-const OUTPUT_LIMIT = 8000;
-
-function tail(text: string): string {
-	return text.length > OUTPUT_LIMIT ? text.slice(-OUTPUT_LIMIT) : text;
-}
-
 function storedResult(message: ToolResultMessage): ToolResult {
 	return {
 		isError: message.isError,
@@ -620,12 +653,4 @@ function storedResult(message: ToolResultMessage): ToolResult {
 		endedAt: message.timestamp,
 		durationMs: message.durationMs ?? null,
 	};
-}
-
-// Trust boundary: the SDK types tool results and partial results as `any`.
-function resultText(result: unknown): string {
-	const content = field(result, "content");
-	if (!Array.isArray(content)) return "";
-	const parts: unknown[] = content;
-	return tail(parts.map((part) => stringField(part, "text") ?? "").join(""));
 }

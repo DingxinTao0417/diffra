@@ -19,6 +19,11 @@ const empty: SessionSnapshot = {
 	decisions: [],
 	approval: { mode: "yolo", prePlanMode: null, trusted: true },
 	movedTo: null,
+	panel: { shown: false, panes: [], active: null, unseen: [], poppedOut: false },
+	statuses: [],
+	widgets: [],
+	commands: [],
+	usage: null,
 };
 const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 0 });
 
@@ -211,7 +216,20 @@ describe("TranscriptMapper events", () => {
 			{
 				...end,
 				aborted: false,
-				result: { summary: "## Goal", firstKeptEntryId: "e1", tokensBefore: 182_000, estimatedTokensAfter: 1 },
+				result: {
+					summary: `## Goal
+
+<read-files>
+src/a.ts
+</read-files>
+
+<modified-files>
+${join(CWD, "src", "b.ts")}
+</modified-files>`,
+					firstKeptEntryId: "e1",
+					tokensBefore: 182_000,
+					estimatedTokensAfter: 1,
+				},
 			},
 			{ type: "compaction_start", reason: "threshold" },
 			{ ...end, aborted: true, result: undefined },
@@ -219,7 +237,16 @@ describe("TranscriptMapper events", () => {
 		]);
 		expect(snapshot.activity).toEqual({ kind: "idle" });
 		expect(snapshot.items).toEqual([
-			{ kind: "summary", id: expect.any(String), source: "compaction", text: "## Goal", tokensBefore: 182_000 },
+			// The files the SDK lists after the summary are lists of their own, relative to the session's folder.
+			{
+				kind: "summary",
+				id: expect.any(String),
+				source: "compaction",
+				text: "## Goal",
+				tokensBefore: 182_000,
+				read: ["src/a.ts"],
+				modified: ["src/b.ts"],
+			},
 			{ kind: "notice", id: expect.any(String), level: "info", text: "Compaction cancelled" },
 			{
 				kind: "notice",
@@ -498,8 +525,24 @@ describe("TranscriptMapper.itemsFor", () => {
 			{ kind: "custom", id: expect.any(String), customType: "deploy-report", text: "Deployed." },
 			// The reply's row closes its run before a summary that came after it.
 			{ kind: "actions", id: expect.any(String), entryId: replyId, at: expect.any(Number) },
-			{ kind: "summary", id: expect.any(String), source: "compaction", text: "## Goal", tokensBefore: 50_000 },
-			{ kind: "summary", id: expect.any(String), source: "branch", text: "Tried tabs", tokensBefore: null },
+			{
+				kind: "summary",
+				id: expect.any(String),
+				source: "compaction",
+				text: "## Goal",
+				tokensBefore: 50_000,
+				read: [],
+				modified: [],
+			},
+			{
+				kind: "summary",
+				id: expect.any(String),
+				source: "branch",
+				text: "Tried tabs",
+				tokensBefore: null,
+				read: [],
+				modified: [],
+			},
 			{ kind: "user", id: expect.any(String), text: "next", images: 0, files: [], skill: null },
 		]);
 	});
@@ -647,7 +690,7 @@ describe("TranscriptMapper cards", () => {
 			toolEnd("p1", "exit_plan_mode", { content: [{ type: "text", text: "Not in plan mode." }], details }, isError);
 		const approved = play(mapper(), [start, end({ approved: true, mode: "auto", goal: true })]);
 		expect(approved.snapshot.items).toEqual([
-			{ kind: "plan", id: "p1", plan: "# IPC", status: { kind: "approved", mode: "auto", goal: true } },
+			{ kind: "plan", id: "p1", plan: "# IPC", status: { kind: "approved", mode: "auto", goal: true }, file: null },
 		]);
 		const kept = play(mapper(), [start, end({ approved: false })]);
 		expect(kept.snapshot.items).toMatchObject([{ kind: "plan", status: { kind: "kept" } }]);
@@ -688,7 +731,13 @@ describe("TranscriptMapper cards", () => {
 		);
 		expect(items).toEqual([
 			{ kind: "questions", id: "q1", questions: [question], status: { kind: "dismissed" } },
-			{ kind: "plan", id: "p1", plan: "1. One", status: { kind: "approved", mode: "default", goal: false } },
+			{
+				kind: "plan",
+				id: "p1",
+				plan: "1. One",
+				status: { kind: "approved", mode: "default", goal: false },
+				file: null,
+			},
 			// No result: the call was cut off.
 			{
 				kind: "tool",

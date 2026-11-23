@@ -12,6 +12,11 @@ const empty: SessionSnapshot = {
 	decisions: [],
 	approval: { mode: "yolo", prePlanMode: null, trusted: true },
 	movedTo: null,
+	panel: { shown: false, panes: [], active: null, unseen: [], poppedOut: false },
+	statuses: [],
+	widgets: [],
+	commands: [],
+	usage: null,
 };
 
 const model: ModelSummary = {

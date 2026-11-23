@@ -19,6 +19,7 @@ import {
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
 import type { DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
+import { PANES, type PanelState } from "../shared/panes.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { FileIndex } from "./file-index.ts";
 import { readWorkspaceGit } from "./git.ts";
@@ -36,7 +37,14 @@ import { previewImport, SessionDirectory } from "./sessions.ts";
 import { SignIns } from "./sign-in.ts";
 import { DesktopStore } from "./store.ts";
 import { Stream } from "./streams.ts";
-import { commandStreams, createMainWindow, createSessionWindow, type WindowOptions, windowStreams } from "./windows.ts";
+import {
+	commandStreams,
+	createMainWindow,
+	createPanelWindow,
+	createSessionWindow,
+	type WindowOptions,
+	windowStreams,
+} from "./windows.ts";
 import { removeWorkspace, requireWorkspace, saveWorkspace, toWorkspace, updateWorkspace } from "./workspaces.ts";
 
 /** The system dialogs main opens; the end-to-end entry answers them itself. */
@@ -153,6 +161,8 @@ function start(options: AppOptions): void {
 			const settings = new ModelSettings(agentDir);
 			const permissions = new Permissions(agentDir);
 			const t = (key: StringKey, values?: Record<string, string>) => translate(language, key, values);
+			// Panels popped out into windows of their own, by session id.
+			const panelWindows = new Map<string, BrowserWindow>();
 			const models = await ModelCatalog.create({
 				agentDir,
 				settings,
@@ -161,6 +171,12 @@ function start(options: AppOptions): void {
 			const host: SessionHost = new SessionHost({
 				t,
 				onChange: () => publish(),
+				onMoved: (from, to) => {
+					const window = panelWindows.get(from);
+					if (!window) return;
+					panelWindows.delete(from);
+					panelWindows.set(to, window);
+				},
 				onUnseenRun: (id) => directory.markUnread(id),
 				onDecision: decisionNotifier({
 					host: () => host,
@@ -202,10 +218,38 @@ function start(options: AppOptions): void {
 			});
 			const workspacesStream = new Stream("workspaces", null, () => directory.snapshot());
 			const publish = () => workspacesStream.publish(directory.snapshot());
-			const desktopSettings = (): DesktopSettings => ({
-				transcriptDetail: store.state.settings.transcriptDetail ?? "normal",
-			});
+			const desktopSettings = (): DesktopSettings => {
+				const paneWidths: DesktopSettings["paneWidths"] = {};
+				for (const pane of PANES) {
+					const width = store.state.panel?.widths[pane];
+					if (width !== undefined) paneWidths[pane] = width;
+				}
+				return { transcriptDetail: store.state.settings.transcriptDetail ?? "normal", paneWidths };
+			};
 			const settingsStream = new Stream("settings", null, desktopSettings);
+			// A panel gets one window of its own; closing it puts the panel back into the session's window.
+			const popOut = (sessionId: string) => {
+				const open = panelWindows.get(sessionId);
+				if (open) {
+					open.focus();
+					return;
+				}
+				if (!host.isOpen(sessionId)) throw new Error(`No open session ${sessionId}.`);
+				host.setPoppedOut(sessionId, true);
+				const window = createPanelWindow(windowOptions, sessionId);
+				panelWindows.set(sessionId, window);
+				window.on("closed", () => {
+					for (const [id, shown] of panelWindows) {
+						if (shown !== window) continue;
+						panelWindows.delete(id);
+						host.setPoppedOut(id, false);
+					}
+				});
+			};
+			// A panel that is no longer popped out (hidden, or its last pane closed) closes its window.
+			const followPanel = (sessionId: string, panel: PanelState) => {
+				if (!panel.poppedOut) panelWindows.get(sessionId)?.close();
+			};
 			stopSessionsBeforeQuit(host);
 			// Only the file this window picked may be imported.
 			const pickedImports = new WeakMap<BrowserWindow, string>();
@@ -278,6 +322,7 @@ function start(options: AppOptions): void {
 				"session.clone": async ({ sessionId }) => ({ sessionId: await directory.clone(sessionId) }),
 				"session.delete": async ({ sessionId }) => {
 					await directory.delete(sessionId);
+					panelWindows.get(sessionId)?.close();
 					return null;
 				},
 				"session.export": async ({ sessionId, format }, window) => {
@@ -317,9 +362,9 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"session.explainDecision": ({ sessionId, decisionId }) => host.explainDecision(sessionId, decisionId),
-				"session.openPlanFile": async ({ sessionId, decisionId }) => {
-					// The path comes from main's own decision, never from the renderer.
-					const error = await openPath(host.planFile(sessionId, decisionId));
+				"session.openPlanFile": async ({ sessionId, planId }) => {
+					// The path comes from the plan's approval in main, never from the renderer.
+					const error = await openPath(host.planFile(sessionId, planId));
 					if (error) throw new Error(error);
 					return null;
 				},
@@ -349,6 +394,48 @@ function start(options: AppOptions): void {
 				"session.forkPoints": ({ sessionId }) => directory.forkPoints(sessionId),
 				"session.fork": ({ sessionId, entryId, position }) => directory.fork(sessionId, entryId, position),
 				"session.commands": ({ sessionId }) => host.commands(sessionId),
+				"session.branch": async ({ sessionId }) => (await readWorkspaceGit(directory.cwd(sessionId))).branch,
+				"session.stopCommand": ({ sessionId, commandId }) => {
+					host.stopCommand(sessionId, commandId);
+					return null;
+				},
+				"session.stopAgent": ({ sessionId, agentId }) => {
+					host.stopAgent(sessionId, agentId);
+					return null;
+				},
+				"panel.open": ({ sessionId, pane }) => {
+					host.openPane(sessionId, pane);
+					return null;
+				},
+				"panel.close": ({ sessionId, pane }) => {
+					followPanel(sessionId, host.closePane(sessionId, pane));
+					return null;
+				},
+				"panel.toggle": ({ sessionId }) => {
+					followPanel(sessionId, host.togglePanel(sessionId));
+					return null;
+				},
+				"panel.seen": ({ sessionId, pane }) => {
+					host.seePane(sessionId, pane);
+					return null;
+				},
+				"panel.popOut": ({ sessionId }) => {
+					popOut(sessionId);
+					return null;
+				},
+				"panel.setWidth": ({ pane, width }) => {
+					store.update((state) => ({ ...state, panel: { widths: { ...state.panel?.widths, [pane]: width } } }));
+					settingsStream.publish(desktopSettings());
+					return null;
+				},
+				"side.send": async ({ sessionId, text }) => {
+					await host.sideSend(sessionId, text);
+					return null;
+				},
+				"side.clear": ({ sessionId }) => {
+					host.sideClear(sessionId);
+					return null;
+				},
 				"files.complete": ({ scope, query }) => {
 					const folder =
 						scope.kind === "session"
@@ -469,6 +556,10 @@ function start(options: AppOptions): void {
 				if (stream === "settings") return settingsStream;
 				if (stream === "session" && typeof key === "string") return host.stream(key);
 				if (stream === "signIn" && typeof key === "string") return signIns.stream(key);
+				if (stream === "side" && typeof key === "string") return host.sideStream(key);
+				const item = itemOf(key);
+				if (stream === "subagent" && item) return host.subagentStream(item.sessionId, item.id);
+				if (stream === "output" && item) return host.outputStream(item.sessionId, item.id);
 				return undefined;
 			};
 			ipcMain.handle(CHANNEL_SUBSCRIBE, (event, stream: unknown, key: unknown) => {
@@ -529,6 +620,20 @@ const systemDialogs: AppDialogs = {
 		return result.canceled ? undefined : result.filePaths[0];
 	},
 };
+
+// Trust boundary: the key of a stream about one thing in a session (`itemKey`) comes from a renderer process.
+function itemOf(key: unknown): { sessionId: string; id: string } | undefined {
+	if (typeof key !== "string") return undefined;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(key);
+	} catch {
+		return undefined;
+	}
+	if (!Array.isArray(parsed) || parsed.length !== 2) return undefined;
+	const [sessionId, id]: unknown[] = parsed;
+	return typeof sessionId === "string" && typeof id === "string" ? { sessionId, id } : undefined;
+}
 
 // A title as a file name: characters Windows and macOS refuse become dashes.
 function fileName(title: string): string {

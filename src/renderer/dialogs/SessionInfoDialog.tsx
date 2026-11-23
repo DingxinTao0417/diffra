@@ -1,8 +1,10 @@
-// Session info: its file, message counts, token use and cost by model.
+// Session info: its file, message counts, token use, cost by model and of tools and summaries, and what cache
+// warming does for it.
 import { useEffect, useState } from "react";
 import type { SessionDetails } from "../../shared/ipc.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+import { cacheWarmingText } from "../models/model-text.ts";
 import { request } from "../request.ts";
 import { Dialog } from "../ui/Dialog.tsx";
 
@@ -24,7 +26,7 @@ export function SessionInfoDialog({ sessionId, onClose }: { sessionId: string; o
 		request("app.copy", { text: sessionId }).catch(actions.report);
 	};
 	const input = details ? details.tokens.input + details.tokens.cacheRead + details.tokens.cacheWrite : 0;
-	const total = details?.costs.reduce((sum, { cost }) => sum + cost, 0) ?? 0;
+	const total = (details?.costs.reduce((sum, { cost }) => sum + cost, 0) ?? 0) + (details?.toolsCost ?? 0);
 
 	return (
 		<Dialog
@@ -84,12 +86,33 @@ export function SessionInfoDialog({ sessionId, onClose }: { sessionId: string; o
 									<td>{usd(cost)}</td>
 								</tr>
 							))}
+							{details.toolsCost > 0 && (
+								<tr>
+									<th>{t("info.tools")}</th>
+									<td>{usd(details.toolsCost)}</td>
+								</tr>
+							)}
 							<tr>
 								<th className="b">{t("info.total")}</th>
 								<td>{usd(total)}</td>
 							</tr>
 						</tbody>
 					</table>
+					{details.cacheWarming && (
+						<div className="row wrap">
+							<span className="muted sm grow">{cacheWarmingText(details.cacheWarming, Date.now(), t)}</span>
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => {
+									onClose();
+									actions.navigate({ kind: "settings", page: "models" });
+								}}
+							>
+								{t("info.change")}
+							</button>
+						</div>
+					)}
 				</>
 			)}
 		</Dialog>

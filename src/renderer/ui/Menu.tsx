@@ -2,7 +2,10 @@
 import { type KeyboardEvent, useEffect, useRef } from "react";
 import { Popover, type PopoverAnchor } from "./Popover.tsx";
 
-/** `hint` is a shortcut, shown as a key; `detail` is faint text, such as how many entries a submenu has. */
+/**
+ * `hint` is a shortcut, shown as a key; `detail` is faint text, such as how many entries a submenu has.
+ * `checked` makes the item a check item (marked when true), such as a pane that is open.
+ */
 export type MenuEntry =
 	| {
 			kind: "item";
@@ -11,9 +14,12 @@ export type MenuEntry =
 			detail?: string;
 			danger?: boolean;
 			disabled?: boolean;
+			checked?: boolean;
 			onSelect: () => void;
 	  }
 	| { kind: "separator" };
+
+const ITEMS = "[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)";
 
 export function Menu({
 	anchor,
@@ -29,13 +35,13 @@ export function Menu({
 	const list = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
-		list.current?.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus();
+		list.current?.querySelector<HTMLElement>(ITEMS)?.focus();
 	}, []);
 
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 		event.preventDefault();
-		const items = [...(list.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)") ?? [])];
+		const items = [...(list.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])];
 		const index = items.indexOf(document.activeElement as HTMLElement);
 		const next = event.key === "ArrowDown" ? index + 1 : index - 1;
 		items[(next + items.length) % items.length]?.focus();
@@ -50,10 +56,12 @@ export function Menu({
 						// biome-ignore lint/suspicious/noArrayIndexKey: see above
 						<hr key={index} className="pop-sep" />
 					) : (
+						// biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-checked is set only on menuitemcheckbox items
 						<button
 							type="button"
 							key={entry.label}
-							role="menuitem"
+							role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+							aria-checked={entry.checked}
 							className={entry.danger ? "pop-i danger" : "pop-i"}
 							disabled={entry.disabled}
 							onClick={() => {
@@ -61,6 +69,11 @@ export function Menu({
 								entry.onSelect();
 							}}
 						>
+							{entry.checked !== undefined && (
+								<span className="pop-check" aria-hidden="true">
+									{entry.checked ? "✓" : ""}
+								</span>
+							)}
 							<span className="grow">{entry.label}</span>
 							{entry.detail && <span className="faint xs">{entry.detail}</span>}
 							{entry.hint && <span className="kbd">{entry.hint}</span>}

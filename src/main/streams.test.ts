@@ -99,6 +99,11 @@ describe("Stream", () => {
 			decisions: [],
 			approval: { mode: "yolo" as const, prePlanMode: null, trusted: true },
 			movedTo: null,
+			panel: { shown: false, panes: [], active: null, unseen: [], poppedOut: false },
+			statuses: [],
+			widgets: [],
+			commands: [],
+			usage: null,
 		};
 		const stream = new Stream("session", "s-1", () => snapshot);
 		const a = target(1);

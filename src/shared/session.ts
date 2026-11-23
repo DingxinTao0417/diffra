@@ -1,9 +1,12 @@
 // What a window shows of a session: its transcript items, run state, queue, model and thinking level, the
-// decisions it waits for, its approval mode and what it is busy with besides runs (compacting, retrying).
+// decisions it waits for, its approval mode, what it is busy with besides runs (compacting, retrying), its
+// right panel, and what Monitor shows (extension statuses and widgets, background commands, context and cost).
 // Main keeps the snapshot a window starts from; main and renderer apply the same events with the same reducer.
+// A subagent's calls and a session's side task have streams of their own, with their own reducers here.
 import type { ApprovalMode, ApprovalState, Decision, Question, QuestionAnswer } from "./decisions.ts";
 import type { DiffLines } from "./diff.ts";
-import type { ModelSummary, ThinkingLevel } from "./models.ts";
+import type { CacheWarming, ModelSummary, ThinkingLevel } from "./models.ts";
+import type { PanelState } from "./panes.ts";
 
 /** Where a tool call stands. */
 export type ToolStatus = "running" | "done" | "failed";
@@ -108,11 +111,21 @@ export type TranscriptItem =
 			durationMs: number | null;
 	  }
 	| { kind: "questions"; id: string; questions: Question[]; status: QuestionsStatus }
-	| { kind: "plan"; id: string; plan: string; status: PlanStatus }
+	/** `file` is the plan file the SDK saved, known for plans this app run asked to approve. */
+	| { kind: "plan"; id: string; plan: string; status: PlanStatus; file: string | null }
 	| { kind: "turn_files"; id: string; turnId: string; files: TurnFile[]; undone: boolean }
 	/** The session entry of the reply, which "fork from here" forks at, and when it was written. */
 	| { kind: "actions"; id: string; entryId: string; at: number }
-	| { kind: "summary"; id: string; source: "compaction" | "branch"; text: string; tokensBefore: number | null }
+	/** `read` and `modified` are the files the summarized messages read and changed. */
+	| {
+			kind: "summary";
+			id: string;
+			source: "compaction" | "branch";
+			text: string;
+			tokensBefore: number | null;
+			read: string[];
+			modified: string[];
+	  }
 	/** A message an extension added to the conversation for the user to see. */
 	| { kind: "custom"; id: string; customType: string; text: string }
 	| { kind: "notice"; id: string; level: NoticeLevel; text: string };
@@ -129,6 +142,57 @@ export type SessionActivity =
 	/** `at` is when the next attempt starts, in milliseconds since the epoch. */
 	| { kind: "retrying"; attempt: number; maxAttempts: number; at: number; error: string };
 
+/** A shell command the session started in the background, as Monitor lists it. */
+export interface BackgroundCommandSummary {
+	id: string;
+	command: string;
+	shell: "bash" | "powershell";
+	status: "running" | "exited" | "stopped" | "failed";
+	/** Set once it exited by itself. */
+	exitCode: number | null;
+	/** Milliseconds since the epoch. */
+	startedAt: number;
+	endedAt: number | null;
+	/** Why it failed. */
+	error: string | null;
+}
+
+/** How much of the end of a background command's output its view keeps, in characters. */
+export const COMMAND_OUTPUT_LIMIT = 64 * 1024;
+
+/** The line an extension shows with `setStatus`, without terminal colors. */
+export interface ExtensionStatus {
+	key: string;
+	text: string;
+}
+
+/** The lines an extension shows with `setWidget`, without terminal colors. */
+export interface ExtensionWidget {
+	key: string;
+	lines: string[];
+}
+
+/** What cache warming does now: nothing (with why, when known), a refresh due at a time, or a refresh under way. */
+export type CacheWarmingState =
+	| { kind: "inactive"; reason: string | null }
+	| { kind: "scheduled"; at: number; savings: number | null }
+	| { kind: "refreshing"; savings: number | null };
+
+/** A session's context use and cost, for Monitor's Context & cost card. */
+export interface SessionUsage {
+	/** Tokens in the context; null while unknown, after a compaction until the next answer. */
+	contextTokens: number | null;
+	/** The model's context window; 0 when unknown. */
+	contextWindow: number;
+	/** How full the context may get before it is compacted, in tokens; null when automatic compaction is off. */
+	compactAt: number | null;
+	/** Everything the session cost so far in USD: replies, subagents, summaries, cache warming. */
+	cost: number;
+	/** The share of the latest request's prompt read from the cache, in percent; null without cache activity. */
+	cacheHits: number | null;
+	cacheWarming: { mode: CacheWarming; state: CacheWarmingState };
+}
+
 export interface SessionSnapshot {
 	items: TranscriptItem[];
 	running: boolean;
@@ -141,12 +205,21 @@ export interface SessionSnapshot {
 	approval: ApprovalState;
 	/** The session this one became (a new session or another file opened in its runtime); windows follow it. */
 	movedTo: string | null;
+	panel: PanelState;
+	/** Extensions' statuses, by key. */
+	statuses: ExtensionStatus[];
+	/** Extensions' widgets, in the order they were first set. */
+	widgets: ExtensionWidget[];
+	/** Background commands, oldest first. */
+	commands: BackgroundCommandSummary[];
+	/** Null until the session has a model. */
+	usage: SessionUsage | null;
 }
 
 /**
  * A change to a session's snapshot. `text_delta` streams into a text or thinking item. `reset` replaces the
  * snapshot, after the SDK replaced the session in place; `moved` says the runtime now runs another session,
- * which has its own stream.
+ * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command.
  */
 export type SessionEvent =
 	| { kind: "item_added"; item: TranscriptItem }
@@ -160,24 +233,23 @@ export type SessionEvent =
 	| { kind: "decision_closed"; id: string }
 	| { kind: "approval"; approval: ApprovalState }
 	| { kind: "reset"; snapshot: SessionSnapshot }
-	| { kind: "moved"; sessionId: string };
+	| { kind: "moved"; sessionId: string }
+	| { kind: "panel"; panel: PanelState }
+	| { kind: "status"; key: string; text: string | null }
+	| { kind: "widget"; key: string; lines: string[] | null }
+	| { kind: "command"; command: BackgroundCommandSummary }
+	| { kind: "usage"; usage: SessionUsage | null };
+
+/** The events that change transcript items, which side tasks stream too. */
+export type ItemEvent = Extract<SessionEvent, { kind: "item_added" | "item_changed" | "text_delta" }>;
 
 /** Returns the snapshot after `event`; never changes the snapshot it is given. */
 export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent): SessionSnapshot {
 	switch (event.kind) {
 		case "item_added":
-			return { ...snapshot, items: [...snapshot.items, event.item] };
 		case "item_changed":
-			return { ...snapshot, items: snapshot.items.map((item) => (item.id === event.item.id ? event.item : item)) };
 		case "text_delta":
-			return {
-				...snapshot,
-				items: snapshot.items.map((item) =>
-					item.id === event.id && (item.kind === "text" || item.kind === "thinking")
-						? { ...item, text: item.text + event.delta }
-						: item,
-				),
-			};
+			return { ...snapshot, items: applyItemEvent(snapshot.items, event) };
 		case "run":
 			return { ...snapshot, running: event.running };
 		case "activity":
@@ -196,5 +268,114 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return event.snapshot;
 		case "moved":
 			return { ...snapshot, movedTo: event.sessionId };
+		case "panel":
+			return { ...snapshot, panel: event.panel };
+		case "status": {
+			const others = snapshot.statuses.filter((status) => status.key !== event.key);
+			const statuses = event.text === null ? others : [...others, { key: event.key, text: event.text }];
+			return { ...snapshot, statuses: statuses.sort((a, b) => a.key.localeCompare(b.key)) };
+		}
+		case "widget":
+			return { ...snapshot, widgets: upsert(snapshot.widgets, event.key, event.lines) };
+		case "command":
+			return {
+				...snapshot,
+				commands: snapshot.commands.some((command) => command.id === event.command.id)
+					? snapshot.commands.map((command) => (command.id === event.command.id ? event.command : command))
+					: [...snapshot.commands, event.command],
+			};
+		case "usage":
+			return { ...snapshot, usage: event.usage };
+	}
+}
+
+/** The items after an item was added or changed, or text streamed into one. */
+export function applyItemEvent(items: TranscriptItem[], event: ItemEvent): TranscriptItem[] {
+	switch (event.kind) {
+		case "item_added":
+			return [...items, event.item];
+		case "item_changed":
+			return items.map((item) => (item.id === event.item.id ? event.item : item));
+		case "text_delta":
+			return items.map((item) =>
+				item.id === event.id && (item.kind === "text" || item.kind === "thinking")
+					? { ...item, text: item.text + event.delta }
+					: item,
+			);
+	}
+}
+
+// A widget replaced in place keeps its place; a new one goes last; null lines remove it.
+function upsert(widgets: ExtensionWidget[], key: string, lines: string[] | null): ExtensionWidget[] {
+	if (lines === null) return widgets.filter((widget) => widget.key !== key);
+	if (!widgets.some((widget) => widget.key === key)) return [...widgets, { key, lines }];
+	return widgets.map((widget) => (widget.key === key ? { key, lines } : widget));
+}
+
+type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
+
+/** The key of a stream about one thing in a session, such as a subagent or a background command. */
+export function itemKey(sessionId: string, id: string): string {
+	return JSON.stringify([sessionId, id]);
+}
+
+/**
+ * What a subagent did besides what its transcript row shows: the task the parent gave it, its own tool calls
+ * (oldest first) and its final answer, once known.
+ */
+export interface SubagentLog {
+	task: string;
+	calls: ToolItem[];
+	answer: string | null;
+}
+
+/** A change to a subagent's log: a call added or changed (by id), its answer, or a new log after a reload. */
+export type SubagentEvent =
+	| { kind: "call"; item: ToolItem }
+	| { kind: "answer"; text: string }
+	| { kind: "reset"; log: SubagentLog };
+
+/** Returns the log after `event`. */
+export function applySubagentEvent(log: SubagentLog, event: SubagentEvent): SubagentLog {
+	switch (event.kind) {
+		case "call":
+			return {
+				...log,
+				calls: log.calls.some((call) => call.id === event.item.id)
+					? log.calls.map((call) => (call.id === event.item.id ? event.item : call))
+					: [...log.calls, event.item],
+			};
+		case "answer":
+			return { ...log, answer: event.text };
+		case "reset":
+			return event.log;
+	}
+}
+
+/** A side task: the questions asked on the side and their answers, whether one is being answered, and its model. */
+export interface SideTaskSnapshot {
+	items: TranscriptItem[];
+	running: boolean;
+	/** The model that answers (the fast model); null when there is none. */
+	model: string | null;
+}
+
+/** A change to a side task; `reset` starts it over (Clear). */
+export type SideTaskEvent =
+	| ItemEvent
+	| Extract<SessionEvent, { kind: "run" }>
+	| { kind: "reset"; snapshot: SideTaskSnapshot };
+
+/** Returns the side task after `event`. */
+export function applySideTaskEvent(snapshot: SideTaskSnapshot, event: SideTaskEvent): SideTaskSnapshot {
+	switch (event.kind) {
+		case "item_added":
+		case "item_changed":
+		case "text_delta":
+			return { ...snapshot, items: applyItemEvent(snapshot.items, event) };
+		case "run":
+			return { ...snapshot, running: event.running };
+		case "reset":
+			return event.snapshot;
 	}
 }

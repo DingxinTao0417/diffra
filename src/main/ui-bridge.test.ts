@@ -8,10 +8,13 @@ import { createDesktopUIContext } from "./ui-bridge.ts";
 function bridge(trusted = true) {
 	const decisions = new DecisionQueue(() => {});
 	const notices: string[] = [];
+	const shown: string[] = [];
 	const ui = createDesktopUIContext({
 		ask: (spec, options) => decisions.ask(spec, options),
 		notify: (message, level) => notices.push(`${level}: ${message}`),
 		trusted: () => trusted,
+		status: (key, text) => shown.push(`status ${key}: ${text ?? "-"}`),
+		widget: (key, lines) => shown.push(`widget ${key}: ${lines?.join("|") ?? "-"}`),
 	});
 	const open = (): Decision => {
 		const decision = decisions.list()[0];
@@ -19,7 +22,7 @@ function bridge(trusted = true) {
 		return decision;
 	};
 	const answer = (given: DecisionAnswer) => decisions.answer(open().id, given);
-	return { ui, decisions, notices, open, answer };
+	return { ui, decisions, notices, shown, open, answer };
 }
 
 function toolCall(fields: Partial<ToolCallApproval>): ToolCallApproval {
@@ -315,5 +318,20 @@ describe("extension dialogs", () => {
 		ui.notify("Saved", "info");
 		ui.notify("Careful");
 		expect(notices).toEqual(["info: Saved", "info: Careful"]);
+	});
+
+	it("passes statuses and widgets of lines on for Monitor, and leaves component widgets out", () => {
+		const { ui, shown } = bridge();
+		ui.setStatus("deploy", "staging is up");
+		ui.setStatus("deploy", undefined);
+		ui.setWidget("checks", ["lint", "e2e"]);
+		ui.setWidget("fancy", () => ({ render: () => [], invalidate: () => {} }));
+		ui.setWidget("checks", undefined);
+		expect(shown).toEqual([
+			"status deploy: staging is up",
+			"status deploy: -",
+			"widget checks: lint|e2e",
+			"widget checks: -",
+		]);
 	});
 });

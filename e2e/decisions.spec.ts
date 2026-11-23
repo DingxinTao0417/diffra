@@ -145,8 +145,10 @@ test("enters plan mode with Shift Tab and approves the plan with Auto-approve", 
 	await expect(card.getByText("approved · Auto-approve")).toBeVisible();
 	await expect(page.getByRole("button", { name: "Approval mode: Auto-approve" })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Leave plan mode" })).toBeHidden();
-	await card.getByRole("button", { name: "Show plan" }).click();
-	await expect(card.getByRole("listitem").filter({ hasText: "Reconnect a window" })).toBeVisible();
+	await card.getByRole("button", { name: "Open" }).click();
+	await expect(
+		page.getByRole("tabpanel", { name: "Plan" }).getByText("Reconnect a window to a running session"),
+	).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
 });

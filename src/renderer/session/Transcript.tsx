@@ -60,13 +60,8 @@ export function Transcript({
 				}
 				const item = block.item;
 				switch (item.kind) {
-					case "plan": {
-						const approval = snapshot.decisions.find(
-							(decision) => decision.kind === "plan" && decision.toolCallId === item.id,
-						);
-						const file = approval?.kind === "plan" ? approval.planFile : null;
-						return <PlanCard key={item.id} item={item} file={file} />;
-					}
+					case "plan":
+						return <PlanCard key={item.id} sessionId={sessionId} item={item} />;
 					case "questions":
 						return <QuestionsCard key={item.id} item={item} />;
 					case "thinking":
@@ -79,7 +74,7 @@ export function Transcript({
 							/>
 						);
 					case "agent":
-						return <AgentRow key={item.id} agent={item} now={now} />;
+						return <AgentRow key={item.id} sessionId={sessionId} agent={item} now={now} />;
 					case "turn_files":
 						return <TurnFilesCard key={item.id} sessionId={sessionId} item={item} />;
 					default:
@@ -195,12 +190,38 @@ function Summary({ item }: { item: Extract<TranscriptItem, { kind: "summary" }> 
 					{open ? t("transcript.hideSummary") : t("transcript.showSummary")}
 				</button>
 			</div>
-			{open && <Markdown text={item.text} />}
+			{open && (
+				<>
+					<Markdown text={item.text} />
+					<SummaryFiles label={t("transcript.filesRead")} files={item.read} />
+					<SummaryFiles label={t("transcript.filesModified")} files={item.modified} />
+				</>
+			)}
 		</div>
 	);
 }
 
-function StepGroup({
+// The files a summary's messages read or changed, which the SDK lists after the summary.
+function SummaryFiles({ label, files }: { label: string; files: string[] }) {
+	if (files.length === 0) return null;
+	return (
+		<div className="col g4">
+			<span className="xs faint">
+				{label} · {files.length}
+			</span>
+			<div className="row wrap g4">
+				{files.map((file) => (
+					<span key={file} className="tag" title={file}>
+						{file.split("/").at(-1)}
+					</span>
+				))}
+			</div>
+		</div>
+	);
+}
+
+/** Steps in a row as one group: open while live or at the Verbose level, a one-line summary when done. */
+export function StepGroup({
 	steps,
 	live,
 	detail,

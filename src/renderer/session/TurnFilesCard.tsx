@@ -134,7 +134,7 @@ function OutputCard({ sessionId, turnId, file }: { sessionId: string; turnId: st
 		<section className="efc" aria-label={t("turn.output", { name })}>
 			<div className="efc-h">
 				<span className="ficon" aria-hidden="true">
-					{extension(file.path)}
+					{fileExtension(file.path)}
 				</span>
 				<span className="col grow">
 					<span className="b ell" title={file.path}>
@@ -156,12 +156,14 @@ function OutputCard({ sessionId, turnId, file }: { sessionId: string; turnId: st
 	);
 }
 
-function extension(path: string): string {
+/** A file's extension, lowercase, as its icon shows it. */
+export function fileExtension(path: string): string {
 	const name = path.split("/").at(-1) ?? path;
 	const dot = name.lastIndexOf(".");
 	return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
-function isOutput(file: TurnFile): boolean {
-	return file.kind === "added" && OUTPUT_EXTENSIONS.has(extension(file.path));
+/** Whether a file a turn added is a document it made for the user to open, rather than code. */
+export function isOutput(file: TurnFile): boolean {
+	return file.kind === "added" && OUTPUT_EXTENSIONS.has(fileExtension(file.path));
 }

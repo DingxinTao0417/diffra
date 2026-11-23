@@ -42,6 +42,13 @@ describe("DesktopStore", () => {
 		expect(store.state.settings.transcriptDetail).toBeUndefined();
 	});
 
+	it("keeps the width each pane of the right panel was given", () => {
+		const store = DesktopStore.open(file);
+		expect(store.state.panel).toBeUndefined();
+		store.update((state) => ({ ...state, panel: { widths: { monitor: 360, plan: 480 } } }));
+		expect(DesktopStore.open(file).state.panel).toEqual({ widths: { monitor: 360, plan: 480 } });
+	});
+
 	it("writes through a temp file and leaves no temp file behind", () => {
 		const store = DesktopStore.open(file);
 		store.update((state) => ({

@@ -22,7 +22,7 @@ export function startCard(id: string, toolName: string, args: unknown): CardItem
 		return { kind: "questions", id, questions: args.questions.map(toQuestion), status: { kind: "waiting" } };
 	}
 	if (toolName === EXIT_PLAN_MODE_TOOL_NAME && planArgs.Check(args)) {
-		return { kind: "plan", id, plan: args.plan, status: { kind: "waiting" } };
+		return { kind: "plan", id, plan: args.plan, status: { kind: "waiting" }, file: null };
 	}
 	return undefined;
 }

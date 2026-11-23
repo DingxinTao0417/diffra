@@ -3,7 +3,16 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { AppCommand, DesktopSettings, StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
 import type { ModelsSnapshot, SignInState } from "../shared/models.ts";
-import { applySessionEvent, type SessionSnapshot } from "../shared/session.ts";
+import {
+	applySessionEvent,
+	applySideTaskEvent,
+	applySubagentEvent,
+	COMMAND_OUTPUT_LIMIT,
+	itemKey,
+	type SessionSnapshot,
+	type SideTaskSnapshot,
+	type SubagentLog,
+} from "../shared/session.ts";
 
 type Snapshot<S extends StreamName> = Streams[S]["snapshot"];
 
@@ -99,10 +108,43 @@ const signIns = new Map<string, StreamStore<"signIn">>();
 
 /** The state of one sign-in that main runs; null until main has sent it. */
 export function useSignIn(id: string): SignInState | null {
-	let store = signIns.get(id);
+	return useKeyed(signIns, "signIn", id, (_state, event) => event);
+}
+
+const subagents = new Map<string, StreamStore<"subagent">>();
+
+/** A subagent's task, calls and answer; null until main has sent them. */
+export function useSubagent(sessionId: string, agentId: string): SubagentLog | null {
+	return useKeyed(subagents, "subagent", itemKey(sessionId, agentId), applySubagentEvent);
+}
+
+const outputs = new Map<string, StreamStore<"output">>();
+
+/** The end of a background command's output, growing as it writes; null until main has sent it. */
+export function useCommandOutput(sessionId: string, commandId: string): string | null {
+	return useKeyed(outputs, "output", itemKey(sessionId, commandId), (state, chunk) =>
+		(state + chunk).slice(-COMMAND_OUTPUT_LIMIT),
+	);
+}
+
+const sideTasks = new Map<string, StreamStore<"side">>();
+
+/** A session's side task; null until main has sent it. */
+export function useSideTask(sessionId: string): SideTaskSnapshot | null {
+	return useKeyed(sideTasks, "side", sessionId, applySideTaskEvent);
+}
+
+// One store per key, kept for later readers; a store holds no state while nobody reads it.
+function useKeyed<S extends "signIn" | "subagent" | "output" | "side">(
+	stores: Map<string, StreamStore<S>>,
+	stream: S,
+	key: StreamKey<S> & string,
+	reduce: (state: Streams[S]["snapshot"], event: Streams[S]["event"]) => Streams[S]["snapshot"],
+): Streams[S]["snapshot"] | null {
+	let store = stores.get(key);
 	if (!store) {
-		store = new StreamStore("signIn", id, (_state, event) => event);
-		signIns.set(id, store);
+		store = new StreamStore(stream, key, reduce);
+		stores.set(key, store);
 	}
 	return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }

@@ -124,8 +124,8 @@ test("compacts from the session menu, retries an overloaded request, and forks f
 	const { page, errors, close } = await launch({ settings: { compaction: { keepRecentTokens: 1 } } });
 	await startSession(page, "first");
 	await expect(transcript(page).getByText("Echo: first")).toBeVisible();
-	await send(page, "second");
-	await expect(transcript(page).getByText("Echo: second")).toBeVisible();
+	await send(page, "read hello.txt");
+	await expect(transcript(page).getByText("The file says: hello from the file")).toBeVisible();
 
 	await page.getByRole("button", { name: "Session menu" }).click();
 	await page.getByRole("menu", { name: "Session menu" }).getByRole("menuitem", { name: "Compact" }).click();
@@ -139,6 +139,10 @@ test("compacts from the session menu, retries an overloaded request, and forks f
 	await expect(page.getByText("Compacting context… new messages wait")).toBeHidden();
 	await transcript(page).getByRole("button", { name: "Show summary" }).click();
 	await expect(transcript(page).getByText("Try Diffra Desktop end to end.").first()).toBeVisible();
+	// The files the summarized messages read show as a list, not as the SDK's tags.
+	await expect(transcript(page).getByText("Files read · 1")).toBeVisible();
+	await expect(transcript(page).locator(".boxed .tag", { hasText: "hello.txt" })).toBeVisible();
+	await expect(transcript(page).getByText(/<read-files>/)).toHaveCount(0);
 
 	await send(page, "flaky");
 	await expect(page.getByText(/529 overloaded · retrying \(1\/3\) in \ds/)).toBeVisible();
@@ -150,7 +154,7 @@ test("compacts from the session menu, retries an overloaded request, and forks f
 	await expect(transcript(page).getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
 	await replies.first().click();
 	await expect(transcript(page).getByText("Echo: first")).toBeVisible();
-	await expect(transcript(page).getByText("Echo: second")).toBeHidden();
+	await expect(transcript(page).getByText("The file says: hello from the file")).toBeHidden();
 	await expect(sidebar(page).getByRole("button", { name: "first" })).toHaveCount(2);
 
 	await page.getByRole("button", { name: "Session menu" }).click();

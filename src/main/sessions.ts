@@ -21,7 +21,7 @@ import type { ModelRef } from "../shared/models.ts";
 import type { FileIndex } from "./file-index.ts";
 import { checkoutPullRequest, addWorktree as gitAddWorktree, readWorkspaceGit } from "./git.ts";
 import type { CatalogEntry, SessionCatalog, SessionLocation } from "./session-catalog.ts";
-import { measureMessages } from "./session-details.ts";
+import { measureEntries } from "./session-details.ts";
 import type { SessionHost } from "./session-host.ts";
 import type { DesktopStore, StoredSessionFlags, StoredWorkspace } from "./store.ts";
 import { addWorktree, requireWorkspace, toWorkspace, workspaceLocations } from "./workspaces.ts";
@@ -240,15 +240,20 @@ export class SessionDirectory {
 		return id;
 	}
 
-	/** Counts, tokens and costs of a session, open or not. */
+	/** Counts, tokens and costs of a session, open or not; cache warming only for an open one. */
 	details(id: string): SessionDetails {
 		const { host } = this.options;
 		if (host.isOpen(id)) return host.details(id);
 		const entry = this.requireEntry(id);
-		const messages = SessionManager.open(entry.path)
-			.getBranch()
-			.flatMap((item) => (item.type === "message" ? [item.message] : []));
-		return { id, title: entry.title, cwd: entry.cwd, file: entry.path, ...measureMessages(messages) };
+		const entries = SessionManager.open(entry.path).getEntries();
+		return {
+			id,
+			title: entry.title,
+			cwd: entry.cwd,
+			file: entry.path,
+			...measureEntries(entries),
+			cacheWarming: null,
+		};
 	}
 
 	/** The folder a session runs in. */

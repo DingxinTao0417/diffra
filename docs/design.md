@@ -58,12 +58,12 @@ The SDK runs in-process instead of through `diffra --mode rpc` because RPC has n
 
 Two shapes cross the preload bridge.
 
-- Request: `request(name, payload)` returns `{ kind: "ok", value } | { kind: "error", code, message }`. Main validates `payload` against the request's TypeBox schema before doing anything. Names are grouped: `app.*`, `workspace.*`, `session.*`, `models.*`, `providers.*`, `settings.*`, `auth.*`, `git.*`, `terminal.*`, `browser.*`, `files.*`.
-- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `commands` (per window: what the menu and its shortcuts ask for, and a clicked notification's session), `workspaces` (workspaces and every listed session), `models` (providers, available models, model defaults and custom providers), `settings` (the desktop's own settings windows follow, such as the transcript detail level), `session` (keyed by the SDK session id), `signIn` (one sign-in, keyed by its id: its current step; prompts are answered with `auth.answer`). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model, open decision requests and the approval mode; later also pane requests), then live events from the snapshot's sequence number on.
+- Request: `request(name, payload)` returns `{ kind: "ok", value } | { kind: "error", code, message }`. Main validates `payload` against the request's TypeBox schema before doing anything. Names are grouped: `app.*`, `workspace.*`, `session.*`, `panel.*` (open, close, toggle, seen, pop out, width), `side.*` (the side task), `models.*`, `providers.*`, `settings.*`, `auth.*`, `git.*`, `terminal.*`, `browser.*`, `files.*`.
+- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `commands` (per window: what the menu and its shortcuts ask for, and a clicked notification's session), `workspaces` (workspaces and every listed session), `models` (providers, available models, model defaults and custom providers), `settings` (the desktop's own settings windows follow, such as the transcript detail level), `session` (keyed by the SDK session id), `signIn` (one sign-in, keyed by its id: its current step; prompts are answered with `auth.answer`), `subagent` (one subagent's task, tool calls and answer), `output` (the end of one background command's output) and `side` (a session's side task). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model, open decision requests, the approval mode, its panel, extension statuses and widgets, background commands, and context use and cost), then live events from the snapshot's sequence number on.
 
-Session requests mirror the SDK: `prompt` (steers when a run goes on; text and images), `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `leavePlanMode`, `compact`, `cancelActivity` (a compaction or a retry), `undoTurn`, `openTurnFile`, `forkPoints`, `fork` (before a user message or at a reply, into a new session), `commands` (for `/` completion), `navigateTree`, `export`, `import`, `rename`, `answerDecision`, `explainDecision`, `openPlanFile`; `files.complete` lists files and folders for `@`.
+Session requests mirror the SDK: `prompt` (steers when a run goes on; text and images), `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `leavePlanMode`, `compact`, `cancelActivity` (a compaction or a retry), `undoTurn`, `openTurnFile`, `forkPoints`, `fork` (before a user message or at a reply, into a new session), `commands` (for `/` completion), `navigateTree`, `export`, `import`, `rename`, `answerDecision`, `explainDecision`, `openPlanFile` (by the plan's id), `branch`, `stopCommand` (a background command), `stopAgent` (a subagent in the background); `files.complete` lists files and folders for `@`.
 
-Session events are desktop transcript events that main maps from the SDK's `AgentSessionEvent`s: items added and changed (steps, thoughts, subagents, cards, the files a turn edited, summaries, system lines), text and thinking deltas, run state, what the session does besides runs (compacting, waiting to retry), queue, a reset after the SDK reloaded the session, and `moved` when the runtime switched to another session, which windows then follow. Assistant text streams as deltas, never the whole message per token. Main and renderer apply them with one shared reducer, so main's snapshot is what a window builds from the events. Host events: `decision_open`, `decision_closed` and `approval` (the mode, the mode plan mode returns to, and whether Full access is allowed) since S4; `status`, `widget` and `pane_open` follow in later slices.
+Session events are desktop transcript events that main maps from the SDK's `AgentSessionEvent`s: items added and changed (steps, thoughts, subagents, cards, the files a turn edited, summaries, system lines), text and thinking deltas, run state, what the session does besides runs (compacting, waiting to retry), queue, a reset after the SDK reloaded the session, and `moved` when the runtime switched to another session, which windows then follow. Assistant text streams as deltas, never the whole message per token. Main and renderer apply them with one shared reducer, so main's snapshot is what a window builds from the events. Host events: `decision_open`, `decision_closed` and `approval` (the mode, the mode plan mode returns to, and whether Full access is allowed) since S4; `panel` (the session's panel), `status` and `widget` (what extensions show, as plain text), `command` (a background command started or ended) and `usage` (context use and cost) since S6.
 
 One session can show in two windows. Both get the same stream; a decision answered in one window closes in the other.
 
@@ -75,7 +75,7 @@ SessionHost implements the SDK's `ExtensionUIContext` and binds it with `session
 |---|---|
 | `select`, `confirm`, `input`, `editor` | A decision request; shown in the decision area; `timeout` shows a countdown. |
 | `notify` | Toast in the window; system notification when the window is not focused. |
-| `setStatus`, `setWidget` (string lines) | Monitor pane rows. |
+| `setStatus`, `setWidget` (string lines) | Monitor pane rows, without the terminal colors. The goal extension's status is Monitor's Goal; the approval mode's status and the agents widget are left out, as the composer and Monitor's Subagents show them. |
 | `setTitle`, `setEditorText`, `pasteToEditor` | Session title, composer text. |
 | `custom`, component widgets, `setEditorComponent`, `onTerminalInput`, header, footer | Not supported, as in RPC mode; the extension page lists extensions that use them. |
 
@@ -121,7 +121,7 @@ An earlier Diffra desktop app kept its data in `%APPDATA%\Diffra`. This app uses
 
 ## 8. Right panel
 
-The panel shows the open panes as tabs, one at a time, with ＋ to open more and ⧉ to pop the panel out. Each pane keeps its own width. Diffra opens panes through a desktop tool (`show_pane`): Changes after edits, Files at a line, Browser at a page it opened, Terminal for a command it ran there. The tab gets a dot until the user looks; it never takes focus from another session or window.
+The panel shows the open panes as tabs, one at a time, with ＋ to open more and ⧉ to pop the panel out. Main keeps each session's panel (its panes, the one shown, the dots, whether it shows and whether it is popped out) and sends it in the session stream, so every window that shows the session and a popped-out panel stay in step; a pane's width is kept per pane kind in the desktop store. Diffra opens panes through a desktop tool (`show_pane`): Monitor and Plan since S6, later Changes after edits, Files at a line, Browser at a page it opened, Terminal for a command it ran there. The tab gets a dot until the user looks (the pane shows in a focused window, or the user opens it); the pane shows only when the panel shows none, so it never replaces the pane the user reads, and it never takes focus from another session or window.
 
 | Pane | Source | Agent-facing tools |
 |---|---|---|
@@ -131,7 +131,7 @@ The panel shows the open panes as tabs, one at a time, with ＋ to open more and
 | Browser | BrowserService: `WebContentsView` tabs in partition `persist:browser`; console and network through the Chrome DevTools Protocol (`webContents.debugger`); dev servers from `.diffra/launch.json`; site approval per workspace; take over and hand back | `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_screenshot`, `browser_console`, `browser_network` |
 | Files | FileService: tree with git status, read-only viewer, recursive `fs.watch`; Open in editor uses the external editor setting; Reveal uses `shell.showItemInFolder` | none |
 | Plan | the plan file from `exit_plan_mode` and plan state | none |
-| Side task | a second `AgentSession` with `SessionManager.inMemory()`, same folder, read-only tools, the fast model, a read-only copy of the session's messages | none |
+| Side task | a second `AgentSession` with `SessionManager.inMemory()` from a copy of the session's branch, same folder, read-only tools (read, grep, find, ls), no extensions, the fast model without thinking, settings in memory; started by the first question, ended by Clear or closing the tab | none |
 
 The desktop tools are inline extensions registered through `DefaultResourceLoader`'s `extensionFactories`; the CLI does not have them. Browser tools never type into password fields or one-time-code fields, and stop at sign-in pages.
 
@@ -169,10 +169,10 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 | 输入框 | `session/Composer` and its menus, `session/ApprovalControl` | SessionHost |
 | 转录 | `session/Transcript`, `session/steps/*` | SessionHost |
 | 决策区 | `decision/DecisionArea`, `decision/ApprovalDock`, `decision/DialogDock`, `decision/QuestionPanel`, `session/QuestionsCard` | SessionHost, `decisions.ts` (queue), `ui-bridge.ts`, `notifications.ts` |
-| 计划模式 | `decision/PlanPanel`, `session/PlanCard`, `panel/Plan` (S6) | SessionHost |
+| 计划模式 | `decision/PlanPanel`, `session/PlanCard`, `panel/PlanPane` | SessionHost |
 | Changes 面板 | `panel/Changes`, `dialogs/Commit` | GitService |
-| 右侧面板 | `panel/Panel`, `panel/Terminal`, `panel/SideTask` | TerminalService, SessionHost |
-| 子智能体视图 · Monitor | `session/SubagentView`, `panel/Monitor` | SessionHost |
+| 右侧面板 | `panel/Panel`, `panel/panes`, `PanelWindow`, `panel/Terminal`, `panel/SideTask` | `panel.ts`, `desktop-tools.ts`, `side-task.ts`, TerminalService, SessionHost |
+| 子智能体视图 · Monitor | `session/SubagentView`, `panel/Monitor`, `panel/CommandRow` | SessionHost, `subagents.ts`, `monitor.ts`, `session-details.ts` |
 | 内置浏览器面板 | `panel/Browser` | BrowserService |
 | 文件夹面板 | `panel/Files` | FileService |
 | 搜索与会话列表 | `sidebar/Search`, `sidebar/SessionList` | WorkspaceStore, SessionManager |

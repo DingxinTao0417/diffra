@@ -207,7 +207,8 @@ export function Shell({
 			},
 		);
 
-	const session = view.kind === "session" ? workspaces?.sessions.find(({ id }) => id === view.sessionId) : undefined;
+	const shown = view.kind === "session" || view.kind === "subagent" ? view.sessionId : null;
+	const session = workspaces?.sessions.find(({ id }) => id === shown);
 	return (
 		<ActionsContext.Provider value={actions}>
 			<div className="app" lang={info.language}>
@@ -239,6 +240,7 @@ export function Shell({
 								key={session.id}
 								summary={session}
 								workspace={workspaces.workspaces.find(({ id }) => id === session.workspaceId)}
+								agentId={view.kind === "subagent" ? view.agentId : null}
 							/>
 						) : view.kind === "list" && workspaces ? (
 							<SessionList snapshot={workspaces} tab={view.tab} />
@@ -397,6 +399,8 @@ function WorkspaceMenu({
 /** The workspace a new session should start in: the one of the session on screen, or the default. */
 function currentWorkspaceId(view: View, sessions: SessionSummary[]): string | null {
 	if (view.kind === "home") return view.workspaceId;
-	if (view.kind === "session") return sessions.find(({ id }) => id === view.sessionId)?.workspaceId ?? null;
+	if (view.kind === "session" || view.kind === "subagent") {
+		return sessions.find(({ id }) => id === view.sessionId)?.workspaceId ?? null;
+	}
 	return null;
 }

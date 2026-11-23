@@ -160,7 +160,7 @@ export function PlanPanel({
 						className="btn ghost sm"
 						title={decision.planFile}
 						onClick={() =>
-							request("session.openPlanFile", { sessionId, decisionId: decision.id }).catch(actions.report)
+							request("session.openPlanFile", { sessionId, planId: decision.toolCallId }).catch(actions.report)
 						}
 					>
 						{t("plan.editFile")}

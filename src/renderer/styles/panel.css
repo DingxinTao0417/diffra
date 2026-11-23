@@ -1,0 +1,267 @@
+/* The session's body (the transcript or a subagent's view, next to the right panel), the panel's frame (tabs,
+   ＋, pop-out, the edge that resizes it), and its panes: Monitor, Plan, Side task. */
+.session-body {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+.session-main {
+	flex: 1 1 auto;
+	min-width: 360px;
+	display: flex;
+	flex-direction: column;
+}
+.titlebar-text .row {
+	gap: 4px;
+	min-width: 0;
+}
+/* A session's title row has the session menu button; a subagent's has none but keeps the height. */
+.titlebar-text > .row:first-child {
+	min-height: 26px;
+}
+.titlebar .link.ell {
+	max-width: 240px;
+}
+
+/* Panel frame */
+.pane {
+	position: relative;
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	min-width: 280px;
+	max-width: calc(100% - 360px);
+	min-height: 0;
+	border-left: 1px solid var(--border);
+	background: var(--panel);
+}
+.pane.windowed {
+	flex: 1 1 auto;
+	max-width: none;
+	border-left: 0;
+}
+.pane-edge {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: -3px;
+	z-index: 2;
+	width: 6px;
+	cursor: col-resize;
+}
+.pane-edge:hover,
+.pane-edge:focus-visible {
+	background: var(--accent-bg);
+	outline: none;
+}
+.rtabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+	padding: 6px 8px;
+	border-bottom: 1px solid var(--border);
+	overflow: hidden;
+}
+.rtabs .btn.icon {
+	width: 26px;
+	height: 26px;
+	flex: none;
+}
+.ptab {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	height: 28px;
+	border-radius: 6px;
+	color: var(--muted);
+}
+.ptab:hover {
+	background: var(--hover);
+	color: var(--text);
+}
+.ptab.on {
+	background: var(--surface2);
+	color: var(--text);
+}
+.ptab button {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 8px;
+	border: 0;
+	background: none;
+	color: inherit;
+	font-size: 12px;
+	font-weight: 540;
+	cursor: pointer;
+}
+.ptab .ptab-x {
+	padding: 0 8px 0 0;
+	font-size: 13px;
+	line-height: 1;
+	opacity: 0.55;
+}
+.ptab .ptab-x:hover {
+	opacity: 1;
+}
+.ptab .dot {
+	width: 6px;
+	height: 6px;
+}
+.pane-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+}
+.pop-check {
+	width: 12px;
+	flex: none;
+	color: var(--accent);
+}
+.winbar-title {
+	padding-left: 4px;
+	color: var(--text);
+	font-size: 12px;
+}
+
+/* Monitor and Plan */
+.mon {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 14px;
+}
+.mon-s {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.mon-i {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 26px;
+	font-size: 12.5px;
+}
+.mon-i.top {
+	align-items: flex-start;
+}
+.link-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	padding: 0 6px;
+	margin: 0 -6px;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--text);
+	font-size: 12.5px;
+	text-align: left;
+	cursor: pointer;
+}
+.link-row:hover {
+	background: var(--accent-bg);
+}
+.ficon.small {
+	width: 24px;
+	height: 24px;
+	font-size: 10px;
+}
+.agent-dot.small {
+	width: 10px;
+	height: 10px;
+}
+.mon-output,
+.mon-widget {
+	margin: 0;
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--code);
+	font-family: var(--mono);
+	font-size: 11.5px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.mon-output {
+	max-height: 260px;
+	overflow: auto;
+}
+.btn.start {
+	align-self: flex-start;
+}
+.rcard {
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--surface);
+}
+.rcard-h {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 9px 12px;
+	font-size: 12px;
+	font-weight: 620;
+}
+.rcard-b {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 0 12px 11px;
+	font-size: 12px;
+}
+.ring {
+	position: relative;
+	display: inline-block;
+	width: 16px;
+	height: 16px;
+	flex: none;
+	border-radius: 50%;
+	background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--border2) 0);
+}
+.ring::after {
+	content: "";
+	position: absolute;
+	inset: 3px;
+	border-radius: 50%;
+	background: var(--surface);
+}
+
+/* Side task */
+.side-task {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	height: 100%;
+	padding: 12px;
+}
+.side-task-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	font-size: 12.5px;
+}
+.side-task .umsg {
+	font-size: 12.5px;
+}
+.side-task .cin {
+	min-height: 44px;
+	font-size: 13px;
+}
+
+/* Subagent view */
+.umsg.task {
+	align-self: stretch;
+	max-width: none;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}

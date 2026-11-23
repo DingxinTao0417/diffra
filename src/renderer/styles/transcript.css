@@ -70,9 +70,6 @@
 	display: flex;
 	flex-direction: column;
 }
-.agent > .tli {
-	cursor: default;
-}
 .agent-dot {
 	width: 14px;
 	height: 14px;

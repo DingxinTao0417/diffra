@@ -155,6 +155,8 @@ const OTHER_LABELS: Record<string, StringKey> = {
 	tool_search: "step.toolSearch",
 	ask_user_question: "step.questions",
 	exit_plan_mode: "step.plan",
+	// Diffra Desktop's own tool.
+	show_pane: "step.showPane",
 };
 
 function fileName(path: string): string {

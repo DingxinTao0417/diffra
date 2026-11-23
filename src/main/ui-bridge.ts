@@ -1,8 +1,9 @@
 // The extension UI context desktop sessions bind (mode "desktop"). Requests that wait for the user (approvals,
 // the agent's questions, plan approvals, selects, confirms, inputs and editors) become decisions in the
 // session's decision area; this file maps each SDK request to what windows show, and each window's answer
-// back to what the SDK expects, refusing answers that do not fit the request. Terminal-only UI (custom
-// components, widgets, footer, editor components) is ignored, as in RPC mode.
+// back to what the SDK expects, refusing answers that do not fit the request. Statuses and widgets of text
+// lines go to Monitor; terminal-only UI (custom components, component widgets, footer, editor components) is
+// ignored, as in RPC mode.
 import {
 	type ApprovalRequest,
 	type ExtensionUIContext,
@@ -26,6 +27,10 @@ export interface UIBridgeTarget {
 	notify(message: string, level: NoticeLevel): void;
 	/** Whether the session's project is trusted: approving a plan into Full access needs it. */
 	trusted(): boolean;
+	/** An extension set (or, with undefined, removed) its status line, for Monitor. */
+	status(key: string, text: string | undefined): void;
+	/** An extension set (or, with undefined, removed) its widget's lines, for Monitor. */
+	widget(key: string, lines: readonly string[] | undefined): void;
 }
 
 /** Returns the UI context for one hosted session. */
@@ -70,12 +75,15 @@ export function createDesktopUIContext(target: UIBridgeTarget): ExtensionUIConte
 		approvePlan: (request, opts) => target.ask(planSpec(request, target.trusted()), opts),
 		notify: (message, type) => target.notify(message, type ?? "info"),
 		onTerminalInput: () => () => {},
-		setStatus: () => {},
+		setStatus: (key, text) => target.status(key, text),
 		setWorkingMessage: () => {},
 		setWorkingVisible: () => {},
 		setWorkingIndicator: () => {},
 		setHiddenThinkingLabel: () => {},
-		setWidget: () => {},
+		// Lines show in Monitor; component widgets are terminal-only, as in RPC mode.
+		setWidget: (key: string, content: readonly string[] | ((...args: never[]) => unknown) | undefined) => {
+			if (typeof content !== "function") target.widget(key, content);
+		},
 		setFooter: () => {},
 		setHeader: () => {},
 		setTitle: () => {},
@@ -87,7 +95,7 @@ export function createDesktopUIContext(target: UIBridgeTarget): ExtensionUIConte
 		addAutocompleteProvider: () => {},
 		setEditorComponent: () => {},
 		getEditorComponent: () => undefined,
-		// Extensions format status text with the terminal theme; the desktop ignores that text until S6.
+		// Extensions color status and widget text with the terminal theme; Monitor shows it without the colors.
 		get theme() {
 			return theme;
 		},

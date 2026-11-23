@@ -4,8 +4,8 @@
 // the file to import), deletions that remove the files instead of filling the user's system trash, browser
 // links, opened files and system notifications recorded instead of shown, and a test extension whose commands
 // ask what extensions can ask (/e2e-pick, /e2e-confirm, /e2e-input, /e2e-editor, /e2e-approval <case>,
-// /e2e-two, /e2e-later). DIFFRA_E2E_NO_MODELS leaves the faux models out, for the "no models yet" state, and
-// DIFFRA_E2E_SLOW_START slows sessions down as they start.
+// /e2e-two, /e2e-later) and sets a status and a widget for Monitor (/e2e-status). DIFFRA_E2E_NO_MODELS leaves
+// the faux models out, for the "no models yet" state, and DIFFRA_E2E_SLOW_START slows sessions down as they start.
 // electron-vite builds it only in e2e mode; it is never packaged.
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -122,16 +122,21 @@ let flakyCalls = 0;
  * Answers by the last message: "read <file>" calls the read tool (also "read @<file>"), "run <command>" the bash
  * tool, "edit <file> <old> <new>" the edit tool, "write <file>" the write tool, "ask questions" asks two
  * questions, "plan <title>" presents a plan, "steps" calls a tool of each step kind, "delegate <task>" a
- * subagent, "think <topic>" thinks before answering, "code" answers with code blocks, "flaky" fails once with an
- * overload, "slow" streams for a while, "fail" fails. A tool's result is answered with what it said, a message
+ * subagent (which does the task as a message to this model), "delegate-bg <task>" one in the background,
+ * "bg <command>" starts a background command, "show <pane>" opens a pane of the panel, "think <topic>" thinks
+ * before answering, "code" answers with code blocks, "flaky" fails once with an overload, "slow" streams for a
+ * while, "fail" fails. A tool's result is answered with what it said, a message
  * with images with how many it got. Explain's side request gets an explanation, unless the call it explains is
  * "run unexplainable", and a compaction's request gets a summary. The reminders plan mode adds after the
- * conversation are skipped.
+ * conversation, and the prompt patches after it, are skipped.
  */
 function respond(context: TranscriptContext): AssistantMessage {
 	const system = context.messages.find((message) => message.role === "system");
+	// The prompt the SDK patches when the tools change (a background command adds two) comes last too.
 	const last = context.messages.findLast(
-		(message) => message.role !== "user" || !text(message.content).startsWith("<system-reminder>"),
+		(message) =>
+			message.role !== "system" &&
+			(message.role !== "user" || !text(message.content).startsWith("<system-reminder>")),
 	);
 	if (system && text(system.content).startsWith("A coding agent wants to run one tool call")) {
 		if (last?.role === "user" && text(last.content).includes("unexplainable"))
@@ -165,15 +170,19 @@ function respond(context: TranscriptContext): AssistantMessage {
 			{ stopReason: "toolUse" },
 		);
 	}
-	const delegate = /^delegate (.+)$/.exec(prompt);
-	if (delegate?.[1]) {
+	const delegate = /^delegate(-bg)? (.+)$/.exec(prompt);
+	if (delegate?.[2]) {
 		return call("agent", {
-			description: delegate[1],
-			prompt: delegate[1],
+			description: delegate[2],
+			prompt: delegate[2],
 			subagent_type: "Explore",
-			run_in_background: false,
+			run_in_background: delegate[1] !== undefined,
 		});
 	}
+	const background = /^bg (.+)$/s.exec(prompt);
+	if (background?.[1]) return call("bash", { command: background[1], run_in_background: true });
+	const show = /^show (\S+)$/.exec(prompt);
+	if (show?.[1]) return call("show_pane", { pane: show[1] });
 	const think = /^think (.+)$/.exec(prompt);
 	if (think?.[1]) {
 		return fauxAssistantMessage([
@@ -425,6 +434,12 @@ const e2eDialogs: InlineExtension = {
 			handler: async (args, ctx) => {
 				const answer = await ctx.ui.approve?.(approvalCase(args.trim()));
 				ctx.ui.notify(`Answered ${answer?.kind ?? "nothing"}`, "info");
+			},
+		});
+		diffra.registerCommand("e2e-status", {
+			handler: async (_args, ctx) => {
+				ctx.ui.setStatus("e2e-deploy", ctx.ui.theme.fg("accent", "deploy: staging is up"));
+				ctx.ui.setWidget("e2e-checks", ["Checks", ctx.ui.theme.fg("success", "✓ lint"), "○ e2e"]);
 			},
 		});
 		diffra.registerCommand("e2e-two", {
