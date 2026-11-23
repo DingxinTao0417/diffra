@@ -1044,14 +1044,15 @@ describe("SessionHost terminal", () => {
 		host.setApprovalMode(id, "default");
 		host.prompt(id, "run it in the terminal");
 		const decision = await opened(view);
-		// Until the SDK knows the tool runs a shell command (C28), it asks as for any other tool.
+		// Until the SDK knows the tool runs a shell command (C28), it asks as for any other tool, without "always",
+		// which would allow every later command.
 		expect(decision).toMatchObject({
 			kind: "approval",
 			approval: {
 				kind: "tool-call",
 				toolName: "terminal_run",
 				subject: { kind: "tool", input: expect.stringContaining("echo hello from the tab") },
-				remember: { kind: "tool", name: "terminal_run" },
+				remember: null,
 			},
 		});
 		expect(view.current().terminals.tabs).toEqual([]);

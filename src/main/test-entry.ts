@@ -10,7 +10,8 @@
 // answers sign-in status, `pr create`, `pr view` (a pull request with one failing check) and `pr merge`, and
 // DIFFRA_E2E_GH (or `diffraE2eGh.mode` at run time) makes it missing or signed out. Terminal tabs run real shells
 // with a home folder of their own in the test's folder (no shell reads the user's profile), and the gh sign-in
-// terminal runs a fake gh script there instead of gh.
+// terminal runs a fake gh script there instead of gh. The browser reaches no site off this machine: `*.test` hosts
+// resolve to 127.0.0.1, where the tests serve their pages, and every other name but localhost fails to resolve.
 // electron-vite builds it only in e2e mode; it is never packaged.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -30,6 +31,7 @@ import {
 	type TranscriptContext,
 } from "@diffra-ai/ai";
 import type { ApprovalRequest, InlineExtension, ToolCallApproval } from "@diffra-ai/cli";
+import { app } from "electron";
 import { startApp } from "./app.ts";
 import { COMMIT_MESSAGE_PROMPT } from "./commit-message.ts";
 import type { Notice } from "./notifications.ts";
@@ -41,6 +43,11 @@ const agentDir = process.env.DIFFRA_CODING_AGENT_DIR;
 if (!agentDir) throw new Error("Set DIFFRA_CODING_AGENT_DIR to a temporary folder.");
 // No catalog refreshes over the network.
 process.env.DIFFRA_OFFLINE = "1";
+// The Browser pane's pages: `*.test` sites are the tests' own server on 127.0.0.1; no other name resolves.
+app.commandLine.appendSwitch(
+	"host-resolver-rules",
+	"MAP *.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1]",
+);
 
 // Sessions start with the faux model unless a test picks another; a relaunch keeps what the last run set.
 if (!existsSync(join(agentDir, "settings.json"))) makeFauxTheDefault(agentDir);
@@ -137,7 +144,9 @@ let flakyCalls = 0;
  * questions, "plan <title>" presents a plan, "steps" calls a tool of each step kind, "delegate <task>" a
  * subagent (which does the task as a message to this model), "delegate-bg <task>" one in the background,
  * "bg <command>" starts a background command, "show <pane>" opens a pane of the panel, "term-run <command>" runs a
- * command in a new terminal tab, "term-read <tab>" reads a tab and "term-list" lists them, "think <topic>" thinks
+ * command in a new terminal tab, "term-read <tab>" reads a tab and "term-list" lists them, "browse <address>" opens a
+ * page in the Browser pane ("browse-new" in a new tab, "browse-server <name>" a dev server), "page" reads it,
+ * "click <ref>" and "type <ref> <text>" act on it, "shot", "console" and "network" read it, "think <topic>" thinks
  * before answering, "code" answers with code blocks, "flaky" fails once with an overload, "slow" streams for a
  * while, "fail" fails. A tool's result is answered with what it said (slowly when the message ends in
  * "slowly"), a message with images with how many it got. Explain's side request gets an explanation, unless the
@@ -206,6 +215,19 @@ function respond(context: TranscriptContext): AssistantMessage {
 	const termRead = /^term-read (.+)$/.exec(prompt);
 	if (termRead?.[1]) return call("terminal_read", { tab: termRead[1], lines: 20 });
 	if (prompt === "term-list") return call("terminal_read", {});
+	const browse = /^browse(-new|-server)? (\S+)/.exec(prompt);
+	if (browse?.[2]) {
+		if (browse[1] === "-server") return call("browser_open", { server: browse[2] });
+		return call("browser_open", browse[1] ? { url: browse[2], new_tab: true } : { url: browse[2] });
+	}
+	if (prompt.startsWith("page")) return call("browser_read", {});
+	const click = /^click (\S+)/.exec(prompt);
+	if (click?.[1]) return call("browser_click", { ref: click[1] });
+	const typing = /^type (\S+) (\S+)/.exec(prompt);
+	if (typing?.[1] && typing[2]) return call("browser_type", { ref: typing[1], text: typing[2] });
+	if (prompt.startsWith("shot")) return call("browser_screenshot", {});
+	if (prompt.startsWith("console")) return call("browser_console", {});
+	if (prompt.startsWith("network")) return call("browser_network", {});
 	const think = /^think (.+)$/.exec(prompt);
 	if (think?.[1]) {
 		return fauxAssistantMessage([

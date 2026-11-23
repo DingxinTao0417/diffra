@@ -1,7 +1,7 @@
 // How a tool step reads in its row: a label ("Read", "Command") instead of the tool's name, the files it works
 // on as tags, the rest of its arguments as one faint line, and what its result adds: the lines an edit
 // changed, how a command ended, why a call failed.
-import type { TranscriptItem } from "../../../shared/session.ts";
+import type { BrowserAction, TranscriptItem } from "../../../shared/session.ts";
 import type { StringKey } from "../../../shared/strings.ts";
 import { duration } from "../../time.ts";
 
@@ -114,6 +114,16 @@ export function stepText(tool: ToolItem, t: Translate): StepText {
 			text.tags = step.tab === null ? [] : [t("step.inTab", { tab: step.tab })];
 			text.arg = firstLine(step.command);
 			break;
+		case "browser":
+			text.label = t("step.browser");
+			text.arg = t(BROWSER_ARGS[step.action], { target: step.target ?? "", text: firstLine(step.text ?? "") });
+			break;
+		case "dev-server":
+			text.label = t("step.devServer");
+			text.tags = [step.name];
+			text.arg =
+				step.command === null ? "" : t("step.devServerReady", { command: step.command, port: String(step.port) });
+			break;
 		case "other": {
 			const key = OTHER_LABELS[step.name];
 			text.label = key ? t(key) : step.name;
@@ -148,9 +158,27 @@ const TOOL_LABELS: Record<string, StringKey> = {
 	codemode: "step.script",
 	todo_write: "step.tasks",
 	lsp: "step.code",
-	// Diffra Desktop's own terminal tools.
+	// Diffra Desktop's own terminal and browser tools.
 	terminal_read: "step.readTerminal",
 	terminal_run: "step.command",
+	browser_open: "step.browser",
+	browser_read: "step.browser",
+	browser_click: "step.browser",
+	browser_type: "step.browser",
+	browser_screenshot: "step.browser",
+	browser_console: "step.browser",
+	browser_network: "step.browser",
+};
+
+// What a browser step says it did, by its action.
+const BROWSER_ARGS: Record<BrowserAction, StringKey> = {
+	open: "step.browserOpen",
+	read: "step.browserRead",
+	click: "step.browserClick",
+	type: "step.browserType",
+	screenshot: "step.browserScreenshot",
+	console: "step.browserConsole",
+	network: "step.browserNetwork",
 };
 
 // Tools of the CLI's built-in extensions that have no step of their own, by tool name.

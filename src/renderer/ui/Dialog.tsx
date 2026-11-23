@@ -2,6 +2,7 @@
 // cancel, and focus returns to where it was when the dialog closes.
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
+import { useOverlay } from "./overlay.ts";
 
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select, textarea, [tabindex]:not([tabindex='-1'])";
 
@@ -26,6 +27,7 @@ export function Dialog({
 	const titleId = useId();
 	const box = useRef<HTMLDivElement>(null);
 	const scrim = useRef<HTMLDivElement>(null);
+	useOverlay();
 
 	// A press on the scrim itself, outside the dialog, cancels it.
 	useEffect(() => {

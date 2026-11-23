@@ -9,10 +9,18 @@ const POWERSHELL: Shell = {
 	kind: "powershell",
 	file: "pwsh.exe",
 	args: ["-NoLogo"],
+	commandArgs: ["-NoLogo", "-Command"],
 	name: "PowerShell",
 	label: "pwsh",
 };
-const BASH: Shell = { kind: "bash", file: "bash.exe", args: ["--login", "-i"], name: "Git Bash", label: "bash" };
+const BASH: Shell = {
+	kind: "bash",
+	file: "bash.exe",
+	args: ["--login", "-i"],
+	commandArgs: ["--login", "-c"],
+	name: "Git Bash",
+	label: "bash",
+};
 const PS_PROMPT = "PS C:\\project> ";
 // Git Bash's prompt: a blank line, user@host and the folder, then `$ ` on a line of its own.
 const BASH_PROMPT = "\r\n\x1b[32mme@host \x1b[35mMINGW64 \x1b[33m/c/project\x1b[0m\r\n$ ";
@@ -268,6 +276,41 @@ describe("TerminalService", () => {
 		shellOf(3).exit(0);
 		terminals.dispose();
 		expect([shellOf(0).killed, shellOf(3).killed]).toEqual([true, false]);
+	});
+
+	it("runs a dev server's command in a tab named after it, says how it ended, and stops one with Ctrl C", async () => {
+		const { terminals, spawned, shellOf } = service({ prompt: "" });
+		const tab = terminals.openCommand("web", "npm run dev", "user");
+		expect(tab).toMatchObject({ id: "t1", name: "web", shell: "powershell", openedBy: "user" });
+		expect(spawned[0]?.shell).toMatchObject({ file: "pwsh.exe", args: ["-NoLogo", "-Command", "npm run dev"] });
+		shellOf(0).emit("VITE ready in 312 ms\r\nError: port 5173 is in use\r\n\r\n");
+		const exited = terminals.whenExited("t1");
+		shellOf(0).exit(1);
+		await expect(exited).resolves.toBe(1);
+		await expect(terminals.whenExited("t1")).resolves.toBe(1);
+		// The line above the one saying how the shell ended.
+		await expect(terminals.lastLines("t1", 5)).resolves.toEqual([
+			"VITE ready in 312 ms",
+			"Error: port 5173 is in use",
+		]);
+
+		const api = terminals.openCommand("api", "node api.js", "diffra");
+		vi.useFakeTimers();
+		try {
+			terminals.stop(api.id);
+			expect(shellOf(1).written).toEqual(["\x03"]);
+			vi.advanceTimersByTime(2999);
+			expect(shellOf(1).killed).toBe(false);
+			vi.advanceTimersByTime(1);
+			expect(shellOf(1).killed).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+		// A tab closed while its command runs tells its waiters with null.
+		const docs = terminals.openCommand("docs", "npm run docs", "user");
+		const closed = terminals.whenExited(docs.id);
+		terminals.close(docs.id);
+		await expect(closed).resolves.toBeNull();
 	});
 
 	it("clears a shell tab's screen: windows clear theirs, and a window that opens it later starts at the prompt", async () => {

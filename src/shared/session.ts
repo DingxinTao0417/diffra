@@ -1,9 +1,11 @@
 // What a window shows of a session: its transcript items, run state, queue, model and thinking level, the
 // decisions it waits for, its approval mode, what it is busy with besides runs (compacting, retrying), its
 // right panel, what Monitor shows (extension statuses and widgets, background commands, context and cost), the
-// review comments the Changes pane keeps until they are sent, and the Terminal pane's tabs.
+// review comments the Changes pane keeps until they are sent, the Terminal pane's tabs and the Browser pane's tabs
+// and dev servers.
 // Main keeps the snapshot a window starts from; main and renderer apply the same events with the same reducer.
 // A subagent's calls and a session's side task have streams of their own, with their own reducers here.
+import type { BrowserState } from "./browser.ts";
 import type { ReviewComment } from "./changes.ts";
 import type { ApprovalMode, ApprovalState, Decision, Question, QuestionAnswer } from "./decisions.ts";
 import type { DiffLines } from "./diff.ts";
@@ -63,7 +65,17 @@ export type ToolStep =
 	| { kind: "terminal-read"; tab: string | null; lines: number }
 	/** Diffra Desktop's `terminal_run`: a command typed into a tab; null until the tab is known (a new one). */
 	| { kind: "terminal-run"; tab: string | null; command: string }
+	/**
+	 * One of Diffra Desktop's browser tools: what it acts on (a URL, the element as the page names it, a field) and,
+	 * for `type`, the text; `target` is what the call's arguments name until its result names the element.
+	 */
+	| { kind: "browser"; action: BrowserAction; target: string | null; text: string | null }
+	/** `browser_open` with a dev server of launch.json: its name, then its command and port once it answered. */
+	| { kind: "dev-server"; name: string; command: string | null; port: number | null }
 	| { kind: "other"; name: string; summary: string };
+
+/** What a browser tool does with a tab. */
+export type BrowserAction = "open" | "read" | "click" | "type" | "screenshot" | "console" | "network";
 
 /** Where a subagent stands; `background` runs on after its call returned. */
 export type AgentStatus = "running" | "background" | "done" | "failed" | "cancelled";
@@ -224,13 +236,15 @@ export interface SessionSnapshot {
 	/** Review comments on the Changes pane's diffs, oldest first, sent or not. */
 	comments: ReviewComment[];
 	terminals: TerminalsState;
+	browser: BrowserState;
 }
 
 /**
  * A change to a session's snapshot. `text_delta` streams into a text or thinking item. `reset` replaces the
  * snapshot, after the SDK replaced the session in place; `moved` says the runtime now runs another session,
  * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command;
- * `comments` is the new list of review comments and `terminals` the Terminal pane's new tabs.
+ * `comments` is the new list of review comments, `terminals` the Terminal pane's new tabs and `browser` the Browser
+ * pane's new tabs and dev servers.
  */
 export type SessionEvent =
 	| { kind: "item_added"; item: TranscriptItem }
@@ -251,7 +265,8 @@ export type SessionEvent =
 	| { kind: "command"; command: BackgroundCommandSummary }
 	| { kind: "usage"; usage: SessionUsage | null }
 	| { kind: "comments"; comments: ReviewComment[] }
-	| { kind: "terminals"; terminals: TerminalsState };
+	| { kind: "terminals"; terminals: TerminalsState }
+	| { kind: "browser"; browser: BrowserState };
 
 /** The events that change transcript items, which side tasks stream too. */
 export type ItemEvent = Extract<SessionEvent, { kind: "item_added" | "item_changed" | "text_delta" }>;
@@ -303,6 +318,8 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return { ...snapshot, comments: event.comments };
 		case "terminals":
 			return { ...snapshot, terminals: event.terminals };
+		case "browser":
+			return { ...snapshot, browser: event.browser };
 	}
 }
 

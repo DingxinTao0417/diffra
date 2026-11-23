@@ -1,6 +1,7 @@
 // The contract between renderer and main: request names with parameter schemas and result types,
 // and the streams main pushes to windows (a snapshot first, then events numbered in order).
 import { type Static, Type } from "typebox";
+import type { BrowserLog, BrowserLogEvent } from "./browser.ts";
 import {
 	type ChangesRead,
 	type CommitMade,
@@ -124,6 +125,15 @@ const RepoPath = Type.String({ minLength: 1, maxLength: 4096 });
 const HunkId = Type.Union([Type.String({ pattern: "^[0-9a-f]{16}$" }), Type.Null()]);
 const LineNumber = Type.Integer({ minimum: 0 });
 const TerminalTab = Type.Object({ sessionId: Id, tabId: Id });
+const BrowserTabRef = Type.Object({ sessionId: Id, tabId: Id });
+const DevServerRef = Type.Object({ sessionId: Id, name: Type.String({ minLength: 1, maxLength: 100 }) });
+// The pane's page area in CSS pixels; null takes the tab off the window (another pane, a menu over it).
+const PageBoundsSchema = Type.Object({
+	x: Type.Number({ minimum: -20_000, maximum: 20_000 }),
+	y: Type.Number({ minimum: -20_000, maximum: 20_000 }),
+	width: Type.Number({ minimum: 0, maximum: 20_000 }),
+	height: Type.Number({ minimum: 0, maximum: 20_000 }),
+});
 
 /** A window's answer to an open decision; `dismiss` gives the default answer (Esc: deny, keep planning). */
 export const DecisionAnswerSchema = Type.Union([
@@ -160,6 +170,10 @@ export const DecisionAnswerSchema = Type.Union([
 			}),
 			Type.Object({ kind: Type.Literal("keep-planning"), feedback: Type.Union([AnswerText, Type.Null()]) }),
 		]),
+	}),
+	Type.Object({
+		kind: Type.Literal("site"),
+		choice: Type.Union([Type.Literal("once"), Type.Literal("always"), Type.Literal("deny")]),
 	}),
 	Type.Object({ kind: Type.Literal("select"), value: Type.String() }),
 	Type.Object({ kind: Type.Literal("confirm"), confirmed: Type.Boolean() }),
@@ -303,6 +317,40 @@ export const requestSchemas = {
 	"terminal.clear": TerminalTab,
 	/** Opens the Terminal pane at a background command's read-only tab. */
 	"terminal.showCommand": Type.Object({ sessionId: Id, commandId: Id }),
+	/** Places the shown browser tab over the pane's page area in the window that asks, or takes it off with null. */
+	"browser.place": Type.Object({ sessionId: Id, bounds: Type.Union([PageBoundsSchema, Type.Null()]) }),
+	/** Opens a new tab at its start page and shows it. */
+	"browser.newTab": SessionId,
+	"browser.select": BrowserTabRef,
+	"browser.close": BrowserTabRef,
+	/** Opens what the address bar holds in a tab: a web address, with or without `http://`. */
+	"browser.navigate": Type.Object({
+		sessionId: Id,
+		tabId: Id,
+		address: Type.String({ minLength: 1, maxLength: 8192 }),
+	}),
+	"browser.go": Type.Object({
+		sessionId: Id,
+		tabId: Id,
+		action: Type.Union([Type.Literal("back"), Type.Literal("forward"), Type.Literal("reload")]),
+	}),
+	/** Opens a tab's page in the system browser. */
+	"browser.openOutside": BrowserTabRef,
+	/** The user takes a tab over from Diffra, whose browser tools wait until it is handed back. */
+	"browser.takeOver": BrowserTabRef,
+	"browser.handBack": BrowserTabRef,
+	/** Reads the session folder's `.diffra/launch.json` again. */
+	"browser.servers": SessionId,
+	"browser.startServer": DevServerRef,
+	"browser.stopServer": DevServerRef,
+	/** Opens a running dev server's page in the tab shown, or in a new tab. */
+	"browser.openServer": DevServerRef,
+	/** Opens the Terminal pane at a dev server's tab. */
+	"browser.serverOutput": DevServerRef,
+	/** What the browser's profile keeps: how many sites have cookies, and the cache's size. */
+	"browser.data": Type.Object({}),
+	/** Clears the browser's cookies, site data and cache, for every session. */
+	"browser.clearData": Type.Object({}),
 	/** The files of a scope of the session's repository, and where the repository stands. */
 	"git.read": Type.Object({ sessionId: Id, scope: ChangeScopeSchema }),
 	/** One file's diff in a scope. */
@@ -573,6 +621,13 @@ export interface DesktopSettings {
 	paneWidths: Partial<Record<PaneKind, number>>;
 }
 
+/** What the browser's own profile keeps. */
+export interface BrowsingData {
+	/** Sites with cookies, counted by their domain without a leading `www.`. */
+	sites: number;
+	cacheBytes: number;
+}
+
 /** What each request resolves to when it succeeds. */
 export interface RequestResults {
 	"app.info": AppInfo;
@@ -642,6 +697,22 @@ export interface RequestResults {
 	"terminal.close": null;
 	"terminal.clear": null;
 	"terminal.showCommand": null;
+	"browser.place": null;
+	"browser.newTab": { tabId: string };
+	"browser.select": null;
+	"browser.close": null;
+	"browser.navigate": null;
+	"browser.go": null;
+	"browser.openOutside": null;
+	"browser.takeOver": null;
+	"browser.handBack": null;
+	"browser.servers": null;
+	"browser.startServer": null;
+	"browser.stopServer": null;
+	"browser.openServer": null;
+	"browser.serverOutput": null;
+	"browser.data": BrowsingData;
+	"browser.clearData": null;
 	"git.read": ChangesRead;
 	"git.diff": FileDiff;
 	"git.stage": null;
@@ -725,6 +796,8 @@ export interface Streams {
 	side: { key: string; snapshot: SideTaskSnapshot; event: SideTaskEvent };
 	/** A shell tab's output, keyed by `itemKey(sessionId, tabId)`: the end of what it wrote, then what it writes. */
 	terminal: { key: string; snapshot: string; event: TerminalOutput };
+	/** A browser tab's console messages and network requests, keyed by `itemKey(sessionId, tabId)`. */
+	browserLog: { key: string; snapshot: BrowserLog; event: BrowserLogEvent };
 }
 
 export type StreamName = keyof Streams;

@@ -19,6 +19,7 @@ import type { Approval, ApprovalCause, ApprovalRemember, ApprovalSubject, Questi
 import { parseUnifiedDiff } from "../shared/diff.ts";
 import type { NoticeLevel } from "../shared/session.ts";
 import type { DecisionSpec, GivenAnswer } from "./decisions.ts";
+import { TERMINAL_RUN_TOOL_NAME } from "./desktop-tools.ts";
 
 /** Where the bridge sends what extensions ask for. */
 export interface UIBridgeTarget {
@@ -139,7 +140,9 @@ function toApproval(request: ApprovalRequest): Approval {
 		toolName: request.toolName,
 		subject: toSubject(request),
 		cause: toCause(request.cause),
-		remember: toRemember(request.remember),
+		// Until the approval extension knows terminal_run runs commands (C28), "always" would allow every later
+		// command for the rest of the session, not the programs of this one: it is not offered.
+		remember: request.toolName === TERMINAL_RUN_TOOL_NAME ? null : toRemember(request.remember),
 	};
 }
 

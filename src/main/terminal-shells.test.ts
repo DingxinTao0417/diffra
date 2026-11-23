@@ -9,7 +9,9 @@ describe("findShells", () => {
 	it("runs the user's login shell on macOS, as a login shell", () => {
 		vi.stubEnv("SHELL", "/bin/zsh");
 		const shells = findShells("darwin", undefined);
-		expect(shells).toEqual([{ kind: "login", file: "/bin/zsh", args: ["-l"], name: "zsh", label: "zsh" }]);
+		expect(shells).toEqual([
+			{ kind: "login", file: "/bin/zsh", args: ["-l"], commandArgs: ["-l", "-c"], name: "zsh", label: "zsh" },
+		]);
 	});
 
 	it.runIf(process.platform === "win32")("finds Git Bash as the bash tool does, then PowerShell, on Windows", () => {
@@ -17,6 +19,7 @@ describe("findShells", () => {
 		expect(shells.length).toBeGreaterThan(0);
 		for (const shell of shells) {
 			expect(shell.args).toEqual(shell.kind === "bash" ? ["--login", "-i"] : ["-NoLogo"]);
+			expect(shell.commandArgs).toEqual(shell.kind === "bash" ? ["--login", "-c"] : ["-NoLogo", "-Command"]);
 			expect(shell.file).toMatch(/\.exe$/i);
 		}
 		// Git Bash comes first when it is installed: the session's commands run in it.

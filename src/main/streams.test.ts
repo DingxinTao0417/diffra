@@ -106,6 +106,7 @@ describe("Stream", () => {
 			usage: null,
 			comments: [],
 			terminals: { tabs: [], active: null, unseen: [] },
+			browser: { tabs: [], active: null, servers: [], launch: { kind: "missing" as const } },
 		};
 		const stream = new Stream("session", "s-1", () => snapshot);
 		const a = target(1);

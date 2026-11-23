@@ -335,3 +335,97 @@
 	flex-direction: column;
 	gap: 2px;
 }
+
+/* Browser */
+.browser-pane {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+.bnav {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	padding: 6px 8px;
+	border-bottom: 1px solid var(--border);
+}
+.bnav .input {
+	height: 30px;
+	min-width: 0;
+	font-size: 12.5px;
+}
+.bbanner {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	padding: 6px 12px;
+	background: var(--accent-bg);
+	font-size: 12px;
+}
+.bnote {
+	flex: none;
+	align-items: center;
+	gap: 10px;
+	margin: 8px 8px 0;
+}
+/* Main draws the page over this area; it shows only while the page loads or a menu is open over it. */
+.bpage {
+	flex: 1 1 auto;
+	min-height: 120px;
+	background: var(--surface);
+}
+.btools {
+	border-top: 1px solid var(--border);
+}
+.blog {
+	flex: none;
+	height: 128px;
+	padding: 8px 12px;
+	overflow-y: auto;
+	background: var(--code);
+	font-family: var(--mono);
+	font-size: 12px;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.bstart {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: 16px;
+	overflow-y: auto;
+}
+.bstart > p {
+	margin: 0;
+}
+.bcard {
+	flex: none;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--surface);
+}
+.bcard-h {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 16px;
+	border-bottom: 1px solid var(--border);
+}
+.bcard-b {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 16px;
+}
+.bcard-b p {
+	margin: 0;
+}
+.bcard .li:last-child {
+	border-bottom: 0;
+}

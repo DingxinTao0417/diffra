@@ -33,6 +33,8 @@ const Workspace = Type.Object({
 	color: Type.Optional(Type.String({ minLength: 1 })),
 	/** Worktree folders sessions of this workspace ran in, so their sessions are listed with it. */
 	worktrees: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+	/** Sites Diffra's browser tools open in this workspace's sessions without asking ("Always for github.com"). */
+	sites: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 });
 
 const SessionFlags = Type.Object({

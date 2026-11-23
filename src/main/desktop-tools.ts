@@ -3,10 +3,12 @@
 // such as Changes after Diffra edited files; it only changes what the user sees, so it needs no approval, and it
 // never takes focus from another session or window (see panel.ts). `terminal_read` reads a tab of the Terminal
 // pane (or lists them) and needs no approval either; `terminal_run` types a command into a tab, so the session's
-// approval mode decides about it like about any tool that changes things (see terminal-service.ts).
+// approval mode decides about it like about any tool that changes things (see terminal-service.ts). The browser
+// tools are in browser-tools.ts.
 import { defineTool, type InlineExtension } from "@diffra-ai/cli";
 import { Type } from "typebox";
 import { AGENT_PANES, type AgentPane } from "../shared/panes.ts";
+import { type BrowserToolsHost, registerBrowserTools } from "./browser-tools.ts";
 import type { RunEnd, RunResult } from "./terminal-service.ts";
 
 /** The `show_pane` tool's name. */
@@ -19,7 +21,7 @@ export const TERMINAL_READ_LINES = 40;
 const RUN_TIMEOUT_SECONDS = 30;
 
 /** What the extension does in the session whose tool ran, by the session's id. */
-export interface DesktopToolsHost {
+export interface DesktopToolsHost extends BrowserToolsHost {
 	showPane(sessionId: string, pane: AgentPane): void;
 	/** A tab's last lines, or the list of tabs when `tab` is undefined. */
 	readTerminal(sessionId: string, tab: string | undefined, lines: number): Promise<string>;
@@ -37,6 +39,7 @@ const PANE_TEXT: Record<AgentPane, string> = {
 	changes:
 		"Changes (the uncommitted changes as diffs, to review, comment on, stage and commit; show it after editing files)",
 	terminal: "Terminal (the session's terminal tabs; terminal_run shows it by itself)",
+	browser: "Browser (the session's browser tabs; browser_open shows it by itself)",
 	plan: "Plan (the latest plan and its steps)",
 };
 
@@ -136,6 +139,7 @@ export function desktopTools(host: DesktopToolsHost): InlineExtension {
 					},
 				}),
 			);
+			registerBrowserTools(diffra, host);
 		},
 	};
 }

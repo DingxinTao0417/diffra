@@ -19,6 +19,7 @@ const empty: SessionSnapshot = {
 	usage: null,
 	comments: [],
 	terminals: { tabs: [], active: null, unseen: [] },
+	browser: { tabs: [], active: null, servers: [], launch: { kind: "missing" } },
 };
 
 const model: ModelSummary = {

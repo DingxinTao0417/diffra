@@ -1,6 +1,7 @@
 // Stores fed by main's streams, read in components with useSyncExternalStore. A store follows its stream
 // while some component reads it and stops when the last one unmounts; it holds no state while stopped.
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { applyBrowserLogEvent, type BrowserLog } from "../shared/browser.ts";
 import type { AppCommand, DesktopSettings, StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
 import type { ModelsSnapshot, SignInState } from "../shared/models.ts";
 import {
@@ -124,8 +125,15 @@ export function useSideTask(sessionId: string): SideTaskSnapshot | null {
 	return useKeyed(sideTasks, "side", sessionId, applySideTaskEvent);
 }
 
+const browserLogs = new Map<string, StreamStore<"browserLog">>();
+
+/** A browser tab's console messages and requests since its page loaded; null until main has sent them. */
+export function useBrowserLog(sessionId: string, tabId: string): BrowserLog | null {
+	return useKeyed(browserLogs, "browserLog", itemKey(sessionId, tabId), applyBrowserLogEvent);
+}
+
 // One store per key, kept for later readers; a store holds no state while nobody reads it.
-function useKeyed<S extends "signIn" | "subagent" | "side">(
+function useKeyed<S extends "signIn" | "subagent" | "side" | "browserLog">(
 	stores: Map<string, StreamStore<S>>,
 	stream: S,
 	key: StreamKey<S> & string,

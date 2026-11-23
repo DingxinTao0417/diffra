@@ -2,8 +2,8 @@
 // versions add, disabled), ⧉ to move it into a window of its own, and the pane itself. Its left edge drags to
 // resize it; each pane keeps its own width. A pane Diffra opened has a dot on its tab until the user looks at it
 // in a focused window. Main keeps the panel's state per session, so a popped-out panel and the session's window
-// stay in step. The panes' shortcuts (Ctrl Shift D for Changes, Ctrl ` for Terminal) open them in the session's
-// windows.
+// stay in step. The panes' shortcuts (Ctrl Shift D for Changes, Ctrl ` for Terminal, Ctrl Shift B for Browser) open
+// them in the session's windows.
 import { type KeyboardEvent, type PointerEvent, useEffect, useState } from "react";
 import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
 import {
@@ -20,6 +20,7 @@ import { request } from "../request.ts";
 import { useDesktopSettings } from "../streams.ts";
 import { Menu } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
+import { BrowserPane } from "./Browser.tsx";
 import { ChangesPane } from "./Changes.tsx";
 import { useChangesView } from "./changes-view.ts";
 import { Monitor } from "./Monitor.tsx";
@@ -211,6 +212,8 @@ function PaneBody({ pane, ...props }: PaneProps & { pane: BuiltPane }) {
 			return <ChangesPane {...props} />;
 		case "terminal":
 			return <TerminalPane {...props} />;
+		case "browser":
+			return <BrowserPane {...props} />;
 		case "plan":
 			return <PlanPane {...props} />;
 		case "side-task":

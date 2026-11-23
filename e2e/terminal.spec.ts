@@ -1,9 +1,9 @@
 // The Terminal pane end to end, with real shells (Git Bash or PowerShell on Windows, the login shell on macOS) in
 // the test's project folder, running only echo and a short loop: the shortcut, typing a command and seeing its
 // output, a second tab, closing a tab, Clear, the tab in a popped-out panel, a selection sent to chat, Diffra's
-// terminal_run asking in Ask mode and running in a tab of its own, terminal_read, and a background command's
-// read-only tab opened from Monitor. The shells get a home folder of their own (test-entry.ts), so they never read
-// the user's profile; the gh sign-in terminal is in changes.spec.ts.
+// terminal_run asking in Ask mode (without "Always") and running in a tab of its own, terminal_read, and a background
+// command's read-only tab opened from Monitor. The shells get a home folder of their own (test-entry.ts), so they
+// never read the user's profile; the gh sign-in terminal is in changes.spec.ts.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { launch, send, startSession, transcript } from "./helpers.ts";
 
@@ -99,7 +99,9 @@ test("terminal_run asks in Ask mode and runs in a tab Diffra opens behind the pa
 	await startSession(page, "term-run echo from-diffra");
 	const approval = page.getByRole("region", { name: "terminal_run wants to run" });
 	await expect(approval.locator(".pre")).toContainText('"command": "echo from-diffra"');
-	await expect(approval.getByRole("button", { name: "Always allow terminal_run" })).toBeVisible();
+	// "Always" would let every later command through until the approval knows terminal_run's command (C28).
+	await expect(approval.getByRole("button", { name: "Deny" })).toBeVisible();
+	await expect(approval.getByRole("button", { name: "Always allow terminal_run" })).toHaveCount(0);
 	await approval.getByRole("button", { name: "Allow once" }).click();
 	await expect(
 		transcript(page).getByText(/^Tool result: Ran in \S+ 1; the prompt is back\. Output:\s+from-diffra$/),

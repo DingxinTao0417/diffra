@@ -2,6 +2,7 @@
 // click outside it, Escape, or the window losing focus closes it.
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useOverlay } from "./overlay.ts";
 
 /** Where a popover opens: under an element, or at a point (a right click). */
 export type PopoverAnchor =
@@ -29,6 +30,7 @@ export function Popover({
 }) {
 	const box = useRef<HTMLDivElement>(null);
 	const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+	useOverlay();
 
 	// Placed again when its content grows or shrinks, such as a list that arrives after it opened.
 	useLayoutEffect(() => {

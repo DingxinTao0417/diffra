@@ -1,6 +1,7 @@
 // What a session waits for the user to decide at the composer: approvals, the agent's questions, plan
-// approvals and extension dialogs, as windows show them. Main keeps the open ones in the session snapshot,
-// one queue per session, and maps them to and from the SDK's requests and answers.
+// approvals, the sites Diffra's browser tools want to open, and extension dialogs, as windows show them. Main
+// keeps the open ones in the session snapshot, one queue per session, and maps them to and from the SDK's
+// requests and answers.
 import type { DiffLines } from "./diff.ts";
 
 /** The SDK's approval modes: read-only planning, ask, allow edits, a classifier decides, allow everything. */
@@ -85,6 +86,8 @@ export type DecisionRequest =
 			previousMode: ApprovalMode;
 			canRunAsGoal: boolean;
 	  }
+	/** Diffra wants to open a page of a site the workspace has not allowed; `site` is what "Always" allows. */
+	| { kind: "site"; url: string; site: string }
 	| { kind: "select"; title: string; options: string[] }
 	| { kind: "confirm"; title: string; message: string }
 	| { kind: "input"; title: string; placeholder: string | null }

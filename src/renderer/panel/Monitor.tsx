@@ -2,8 +2,8 @@
 // plan, the environment (what the session's turns changed, which opens Changes, where it runs, its branch with
 // Commit or push…, and the branch's pull request with its checks), the documents it
 // made, its subagents (each opens its own view; one in the background can be stopped), its background commands
-// (with their output, and Stop), the MCP servers and skills it used, the other statuses and widgets extensions
-// show, and its context use and cost.
+// (with their output, and Stop), its browser tabs (each opens the Browser pane, and says when Diffra uses it), the
+// MCP servers and skills it used, the other statuses and widgets extensions show, and its context use and cost.
 import { type CSSProperties, useEffect, useState } from "react";
 import type { ExtensionStatus, ExtensionWidget, TranscriptItem } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
@@ -12,6 +12,7 @@ import { request } from "../request.ts";
 import { outline, PlanBadge } from "../session/PlanCard.tsx";
 import { fileExtension, isOutput } from "../session/TurnFilesCard.tsx";
 import { duration, useNow } from "../time.ts";
+import { tabLabel } from "./Browser.tsx";
 import { CommandRow } from "./CommandRow.tsx";
 import { openChanges } from "./changes-view.ts";
 import type { PaneProps } from "./Panel.tsx";
@@ -44,6 +45,7 @@ export function Monitor({ sessionId, snapshot, summary, workspace, host }: PaneP
 	const now = useNow(ticking || snapshot.commands.some((command) => command.status === "running"));
 	const branch = useBranch(sessionId, snapshot.running);
 	const local = !summary || !workspace || summary.cwd === workspace.folder;
+	const pages = snapshot.browser.tabs.filter((tab) => tab.url !== null);
 
 	return (
 		<div className="mon">
@@ -153,6 +155,31 @@ export function Monitor({ sessionId, snapshot, summary, workspace, host }: PaneP
 					<span className="eyebrow">{t("monitor.commands")}</span>
 					{snapshot.commands.map((command) => (
 						<CommandRow key={command.id} sessionId={sessionId} command={command} now={now} host={host} />
+					))}
+				</section>
+			)}
+			{pages.length > 0 && (
+				<section className="mon-s" aria-label={t("monitor.browser")}>
+					<span className="eyebrow">{t("monitor.browser")}</span>
+					{pages.map((tab) => (
+						<button
+							key={tab.id}
+							type="button"
+							className="mon-i link-row"
+							onClick={() =>
+								request("browser.select", { sessionId, tabId: tab.id })
+									.then(() => request("panel.open", { sessionId, pane: "browser" }))
+									.catch(host.report)
+							}
+						>
+							<span className={tab.control.kind === "diffra" ? "dot info" : "dot hollow"} aria-hidden="true" />
+							<span className="grow ell">{tabLabel(tab, t)}</span>
+							{tab.control.kind !== "user" && (
+								<span className="faint xs">
+									{t(tab.control.kind === "diffra" ? "monitor.browserDiffra" : "monitor.browserTakenOver")}
+								</span>
+							)}
+						</button>
 					))}
 				</section>
 			)}

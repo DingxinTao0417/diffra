@@ -1,5 +1,5 @@
 // The main process: data folder, single instance, navigation rules, sessions, models and sign-in, git and gh for
-// the Changes pane, the sessions' terminal tabs, IPC, menu and windows.
+// the Changes pane, the sessions' terminal tabs, the browser's profile, IPC, menu and windows.
 import { existsSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,6 +21,8 @@ import type { DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
 import { PANES, type PanelState } from "../shared/panes.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
+import { BrowserService } from "./browser-service.ts";
+import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
 import { FileIndex } from "./file-index.ts";
 import { readWorkspaceGit } from "./git.ts";
 import { GitService } from "./git-service.ts";
@@ -48,7 +50,15 @@ import {
 	type WindowOptions,
 	windowStreams,
 } from "./windows.ts";
-import { removeWorkspace, requireWorkspace, saveWorkspace, toWorkspace, updateWorkspace } from "./workspaces.ts";
+import {
+	allowedSites,
+	allowSite,
+	removeWorkspace,
+	requireWorkspace,
+	saveWorkspace,
+	toWorkspace,
+	updateWorkspace,
+} from "./workspaces.ts";
 
 /** The system dialogs main opens; the end-to-end entry answers them itself. */
 export interface AppDialogs {
@@ -122,8 +132,10 @@ function start(options: AppOptions): void {
 		mainWindow.focus();
 	});
 
-	// App windows never navigate away or open popups; web links go to the system browser.
+	// App windows never navigate away or open popups; web links go to the system browser. The Browser pane's pages
+	// are in the browser's profile and follow its rules (browser-service.ts).
 	app.on("web-contents-created", (_event, contents) => {
+		if (contents.session === session.fromPartition(BROWSER_PARTITION)) return;
 		contents.setWindowOpenHandler(({ url }) => {
 			openIfWeb(url);
 			return { action: "deny" };
@@ -142,6 +154,7 @@ function start(options: AppOptions): void {
 	app.whenReady()
 		.then(async () => {
 			session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+			setUpBrowserProfile();
 			const store = DesktopStore.open(join(app.getPath("userData"), "desktop-state.json"));
 			if (store.opening.kind === "newer") {
 				console.warn(
@@ -199,6 +212,13 @@ function start(options: AppOptions): void {
 				registerProviders: options.registerProviders,
 				terminalEnv: options.terminalEnv,
 				ghSignIn: options.ghSignIn,
+				createBrowser: (context) =>
+					new BrowserService(context, {
+						partition: BROWSER_PARTITION,
+						openExternal: openIfWeb,
+						allowedSites: (workspaceId) => allowedSites(store, workspaceId),
+						allowSite: (workspaceId, site) => allowSite(store, workspaceId, site),
+					}),
 			});
 			// Settings live in a file each session reads once; after a change every session reads it again.
 			const settingsChanged = async () => {
@@ -491,6 +511,66 @@ function start(options: AppOptions): void {
 					host.showCommand(sessionId, commandId);
 					return null;
 				},
+				"browser.place": ({ sessionId, bounds }, window) => {
+					// A pane that goes away after its session closed (or moved to another id) has no page to take off.
+					if (bounds === null && !host.isOpen(sessionId)) return null;
+					host.browser(sessionId).place(window, bounds);
+					return null;
+				},
+				"browser.newTab": ({ sessionId }) => ({ tabId: host.browser(sessionId).newTab() }),
+				"browser.select": ({ sessionId, tabId }) => {
+					host.browser(sessionId).select(tabId);
+					return null;
+				},
+				"browser.close": ({ sessionId, tabId }) => {
+					host.browser(sessionId).close(tabId);
+					return null;
+				},
+				"browser.navigate": async ({ sessionId, tabId, address }) => {
+					await host.browser(sessionId).navigate(tabId, address);
+					return null;
+				},
+				"browser.go": ({ sessionId, tabId, action }) => {
+					host.browser(sessionId).go(tabId, action);
+					return null;
+				},
+				"browser.openOutside": ({ sessionId, tabId }) => {
+					host.browser(sessionId).openOutside(tabId);
+					return null;
+				},
+				"browser.takeOver": ({ sessionId, tabId }) => {
+					host.browser(sessionId).takeOver(tabId);
+					return null;
+				},
+				"browser.handBack": ({ sessionId, tabId }) => {
+					host.browser(sessionId).handBack(tabId);
+					return null;
+				},
+				"browser.servers": async ({ sessionId }) => {
+					await host.browser(sessionId).readServers();
+					return null;
+				},
+				"browser.startServer": async ({ sessionId, name }) => {
+					await host.browser(sessionId).startServer(name);
+					return null;
+				},
+				"browser.stopServer": ({ sessionId, name }) => {
+					host.browser(sessionId).stopServer(name);
+					return null;
+				},
+				"browser.openServer": async ({ sessionId, name }) => {
+					await host.browser(sessionId).openServer(name);
+					return null;
+				},
+				"browser.serverOutput": ({ sessionId, name }) => {
+					host.browser(sessionId).serverOutput(name);
+					return null;
+				},
+				"browser.data": () => browsingData(),
+				"browser.clearData": async () => {
+					await clearBrowsingData();
+					return null;
+				},
 				"git.read": ({ sessionId, scope }) =>
 					git.read(directory.cwd(sessionId), scope, host.lastTurnFiles(sessionId)),
 				"git.diff": ({ sessionId, scope, path }) => git.diff(directory.cwd(sessionId), scope, path),
@@ -678,6 +758,7 @@ function start(options: AppOptions): void {
 				if (stream === "subagent" && item) return host.subagentStream(item.sessionId, item.id);
 				if (stream === "output" && item) return host.outputStream(item.sessionId, item.id);
 				if (stream === "terminal" && item) return host.terminalStream(item.sessionId, item.id);
+				if (stream === "browserLog" && item) return host.browserLogStream(item.sessionId, item.id);
 				return undefined;
 			};
 			ipcMain.handle(CHANNEL_SUBSCRIBE, (event, stream: unknown, key: unknown) => {

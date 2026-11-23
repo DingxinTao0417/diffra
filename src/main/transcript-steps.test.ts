@@ -104,6 +104,45 @@ describe("startStep", () => {
 		});
 	});
 
+	it("names what Diffra Desktop's browser tools open, act on and read", () => {
+		expect(startStep("browser_open", { url: "http://localhost:5173/login" }, CWD)).toEqual({
+			kind: "browser",
+			action: "open",
+			target: "localhost:5173/login",
+			text: null,
+		});
+		expect(startStep("browser_open", { server: "web" }, CWD)).toEqual({
+			kind: "dev-server",
+			name: "web",
+			command: null,
+			port: null,
+		});
+		expect(startStep("browser_click", { ref: "e4" }, CWD)).toEqual({
+			kind: "browser",
+			action: "click",
+			target: "e4",
+			text: null,
+		});
+		expect(startStep("browser_type", { ref: "e1", text: "me@example.com" }, CWD)).toMatchObject({
+			action: "type",
+			target: "e1",
+			text: "me@example.com",
+		});
+		for (const [name, action] of [
+			["browser_read", "read"],
+			["browser_screenshot", "screenshot"],
+			["browser_console", "console"],
+			["browser_network", "network"],
+		]) {
+			expect(startStep(name ?? "", { tab: "b2" }, CWD)).toEqual({
+				kind: "browser",
+				action,
+				target: null,
+				text: null,
+			});
+		}
+	});
+
 	it("reads arguments the model got wrong as empty", () => {
 		expect(startStep("read", "nonsense", CWD)).toEqual({ kind: "read", path: "", lines: null });
 		expect(startStep("todo_write", { todos: "x" }, CWD)).toEqual({
@@ -138,6 +177,25 @@ describe("endStep", () => {
 			outcome: { kind: "timed-out", seconds: 120 },
 		});
 		expect(endStep(command, undefined, "ok")).toMatchObject({ outcome: null });
+	});
+
+	it("names the element a browser tool acted on, the page it opened, and the dev server's command and port", () => {
+		const click = { kind: "browser", action: "click", target: "e4", text: null } as const;
+		expect(endStep(click, { tab: "b1", target: "“Sign in”" }, "")).toEqual({
+			...click,
+			target: "“Sign in”",
+		});
+		expect(endStep(click, { tab: "b1" }, "")).toEqual(click);
+		const open = { kind: "browser", action: "open", target: "localhost:5173", text: null } as const;
+		expect(endStep(open, { tab: "b1", url: "http://localhost:5173/" }, "")).toEqual({
+			...open,
+			target: "localhost:5173/",
+		});
+		const server = { kind: "dev-server", name: "web", command: null, port: null } as const;
+		expect(
+			endStep(server, { tab: "b1", url: "http://localhost:5173/", command: "npm run dev", port: "5173" }, ""),
+		).toEqual({ ...server, command: "npm run dev", port: 5173 });
+		expect(endStep(server, { server: "web" }, "")).toEqual(server);
 	});
 
 	it("names the new tab a terminal run opened", () => {

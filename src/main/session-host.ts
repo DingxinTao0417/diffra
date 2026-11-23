@@ -5,8 +5,8 @@
 // host makes every open session read them again. What extensions ask the user waits in each session's
 // decision queue until a window answers it. Each session also has its right panel, what Monitor shows
 // (extension statuses and widgets, background commands, context and cost), its subagents' logs, its side task,
-// the review comments of its Changes pane and its terminal tabs; sessions get the desktop's own tools
-// (`show_pane`, `terminal_read`, `terminal_run`) next to the CLI's built-in extensions.
+// the review comments of its Changes pane, its terminal tabs, and its browser tabs and dev servers; sessions get the
+// desktop's own tools (`show_pane`, the terminal and the browser tools) next to the CLI's built-in extensions.
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -24,6 +24,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@diffra-ai/cli";
+import type { BrowserState } from "../shared/browser.ts";
 import type { ReviewComment } from "../shared/changes.ts";
 import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
 import type {
@@ -48,9 +49,11 @@ import {
 } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
 import type { ShellChoice, ShellKind } from "../shared/terminals.ts";
+import type { BrowserService, BrowserSessionContext } from "./browser-service.ts";
 import { draftCommitMessage } from "./commit-message.ts";
-import { DecisionQueue } from "./decisions.ts";
+import { DecisionQueue, type DecisionSpec } from "./decisions.ts";
 import { desktopTools } from "./desktop-tools.ts";
+import { DevServers } from "./dev-servers.ts";
 import type { ChangeForMessage } from "./git-service.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
@@ -90,6 +93,8 @@ export interface SessionHostOptions {
 	spawnPty?: SpawnPty;
 	/** What the gh sign-in terminal types; the end-to-end entry runs its fake gh, so no test reaches GitHub. */
 	ghSignIn?: string;
+	/** Makes a session's browser; the app's makes WebContentsViews. Sessions have no browser without it (unit tests). */
+	createBrowser?: (context: BrowserSessionContext) => BrowserService;
 }
 
 /** An open session as the sidebar sees it. */
@@ -118,6 +123,7 @@ export class SessionHost {
 				showPane: (id, pane) => this.sessions.get(id)?.showPane(pane),
 				readTerminal: (id, tab, lines) => this.require(id).terminals.read(tab, lines),
 				runInTerminal: (id, run, signal, onOutput) => this.require(id).runInTerminal(run, signal, onOutput),
+				browser: (id) => this.browser(id),
 			}),
 		];
 		// Extensions read ctx.ui.theme; the SDK's theme must exist before the first session binds.
@@ -388,13 +394,29 @@ export class SessionHost {
 		return file;
 	}
 
-	/** The user opens a pane of a session's panel; the Terminal pane opens a shell when it has none. */
+	/**
+	 * The user opens a pane of a session's panel; the Terminal pane opens a shell when it has none, the Browser pane a
+	 * new tab.
+	 */
 	openPane(id: string, pane: BuiltPane): void {
 		const hosted = this.require(id);
 		hosted.changePanel((panel) => openPane(panel, pane));
 		if (pane === "terminal" && !hosted.terminals.state().tabs.some((tab) => tab.kind === "shell")) {
 			hosted.terminals.open(null, "user");
 		}
+		if (pane === "browser" && hosted.browser?.state().tabs.length === 0) hosted.browser.newTab();
+	}
+
+	/** A session's browser; throws for a session without one. */
+	browser(id: string): BrowserService {
+		const browser = this.require(id).browser;
+		if (!browser) throw new Error("This session has no browser.");
+		return browser;
+	}
+
+	/** The stream of a browser tab's console and network. */
+	browserLogStream(id: string, tabId: string): Stream<"browserLog"> | undefined {
+		return this.sessions.get(id)?.browserLogStream(tabId);
 	}
 
 	/** The user closes a pane, and closing the side task ends it; returns the panel. */
@@ -622,6 +644,9 @@ class HostedSession {
 	readonly decisions: DecisionQueue;
 	// Terminal tabs stay with the runtime when it runs another session, as the panel does; the shells keep running.
 	readonly terminals: TerminalService;
+	// So do browser tabs and dev servers.
+	readonly devServers: DevServers;
+	readonly browser: BrowserService | undefined;
 	subagents: SubagentLogs;
 	side: SideTask | undefined;
 	private readonly workspaceId: string;
@@ -632,6 +657,8 @@ class HostedSession {
 	private outputs = new Map<string, Stream<"output">>();
 	// The output streams of terminal tabs windows follow, by tab id.
 	private terminalOutputs = new Map<string, Stream<"terminal">>();
+	// The console and network streams of browser tabs windows follow, by tab id.
+	private browserLogs = new Map<string, Stream<"browserLog">>();
 	// The panel stays with the runtime when it runs another session: it belongs to the windows that show it.
 	private panel: PanelState = newPanel();
 	// Review comments belong to the session: they go when the runtime moves to another one.
@@ -683,6 +710,25 @@ class HostedSession {
 			watching: () => this.panel.shown && this.panel.active === "terminal",
 			onChange: (terminals) => this.publish({ kind: "terminals", terminals }),
 			onOutput: (tabId, output) => this.terminalOutputs.get(tabId)?.publish(output),
+		});
+		this.devServers = new DevServers({
+			cwd: () => this.session.sessionManager.getCwd(),
+			terminals: this.terminals,
+			onChange: () => this.publish({ kind: "browser", browser: this.browserState() }),
+		});
+		this.browser = options.createBrowser?.({
+			workspaceId,
+			t: options.t,
+			devServers: this.devServers,
+			askSite: (url, site, signal) => this.decisions.ask(siteSpec(url, site), { signal }),
+			showPane: () => this.showPane("browser"),
+			showTerminalTab: (tabId) => {
+				this.terminals.select(tabId);
+				this.changePanel((panel) => openPane(panel, "terminal"));
+			},
+			watching: () => this.panel.shown && this.panel.active === "browser",
+			onChange: (browser) => this.publish({ kind: "browser", browser }),
+			onLog: (tabId, event) => this.browserLogs.get(tabId)?.publish(event),
 		});
 		this.snapshot = this.read();
 		this.title = this.titleFromSession();
@@ -815,6 +861,20 @@ class HostedSession {
 		return stream;
 	}
 
+	/** The stream of a browser tab's console and network. */
+	browserLogStream(tabId: string): Stream<"browserLog"> | undefined {
+		const known = this.browserLogs.get(tabId);
+		if (known) return known;
+		if (this.browser?.log(tabId) === undefined) return undefined;
+		const stream = new Stream(
+			"browserLog",
+			itemKey(this.id, tabId),
+			() => this.browser?.log(tabId) ?? { console: [], network: [] },
+		);
+		this.browserLogs.set(tabId, stream);
+		return stream;
+	}
+
 	/** Runs Diffra's command in a terminal tab (the one named, or a new one) and shows the Terminal pane. */
 	runInTerminal(
 		run: { command: string; tab: string | undefined; timeoutMs: number },
@@ -864,6 +924,7 @@ class HostedSession {
 		this.unsubscribe?.();
 		this.decisions.dismissAll();
 		this.side?.dispose();
+		this.browser?.dispose();
 		this.terminals.dispose();
 		await this.runtime.dispose();
 	}
@@ -890,6 +951,7 @@ class HostedSession {
 			this.subagents = new SubagentLogs(id, this.session.sessionManager.getCwd());
 			this.comments = [];
 			this.terminalOutputs = new Map();
+			this.browserLogs = new Map();
 			this.snapshot = this.read();
 			this.stream = new Stream("session", id, () => this.snapshot);
 			this.onMoved(from, id);
@@ -941,6 +1003,7 @@ class HostedSession {
 		if (event.type === "entry_appended") this.publishApproval();
 		if (event.type === "agent_start") this.setRunState("running");
 		if (event.type === "agent_settled") {
+			this.browser?.runEnded();
 			this.setRunState(this.lastRunFailed() ? "failed" : "idle");
 			if (!this.stream.hasSubscribers) this.options.onUnseenRun(this.id);
 		}
@@ -1007,7 +1070,20 @@ class HostedSession {
 			usage: sessionUsage(session),
 			comments: this.comments,
 			terminals: this.terminals.state(),
+			browser: this.browserState(),
 		};
+	}
+
+	// The browser's state; a session without a browser has its dev servers only.
+	private browserState(): BrowserState {
+		return (
+			this.browser?.state() ?? {
+				tabs: [],
+				active: null,
+				servers: this.devServers.list(),
+				launch: this.devServers.file(),
+			}
+		);
 	}
 
 	// The SDK's queue, and after it the messages that wait for a compaction to end.
@@ -1056,6 +1132,18 @@ class HostedSession {
 		this.active = Date.now();
 		this.options.onChange();
 	}
+}
+
+// Diffra wants to open a page of a site the workspace does not allow: Deny, Always for the site, or Allow once.
+function siteSpec(url: string, site: string): DecisionSpec<"once" | "always" | "deny"> {
+	return {
+		request: { kind: "site", url, site },
+		dismissed: "deny",
+		settle: (answer) => {
+			if (answer.kind !== "site") throw new Error(`This answer (${answer.kind}) does not fit the decision.`);
+			return answer.choice;
+		},
+	};
 }
 
 // The end of a background command's output, as much as the output view keeps.

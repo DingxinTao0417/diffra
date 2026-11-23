@@ -5,7 +5,16 @@
 import { basename, dirname, isAbsolute, relative } from "node:path";
 import { formatReadLineRange } from "@diffra-ai/cli";
 import { parseUnifiedDiff } from "../shared/diff.ts";
-import type { CommandOutcome, EditDiff, ToolStep } from "../shared/session.ts";
+import type { BrowserAction, CommandOutcome, EditDiff, ToolStep } from "../shared/session.ts";
+import {
+	BROWSER_CLICK_TOOL_NAME,
+	BROWSER_CONSOLE_TOOL_NAME,
+	BROWSER_NETWORK_TOOL_NAME,
+	BROWSER_OPEN_TOOL_NAME,
+	BROWSER_READ_TOOL_NAME,
+	BROWSER_SCREENSHOT_TOOL_NAME,
+	BROWSER_TYPE_TOOL_NAME,
+} from "./browser-tools.ts";
 import { TERMINAL_READ_LINES, TERMINAL_READ_TOOL_NAME, TERMINAL_RUN_TOOL_NAME } from "./desktop-tools.ts";
 
 /** The step a call to `name` with `args` starts as; paths inside `cwd` become relative to it. */
@@ -56,7 +65,18 @@ export function startStep(name: string, args: unknown, cwd: string): ToolStep {
 		}
 		case TERMINAL_RUN_TOOL_NAME:
 			return { kind: "terminal-run", tab: stringField(args, "tab") ?? null, command: value("command") };
+		case BROWSER_OPEN_TOOL_NAME: {
+			const server = stringField(args, "server");
+			if (server !== undefined) return { kind: "dev-server", name: server, command: null, port: null };
+			return { kind: "browser", action: "open", target: pageAddress(value("url")), text: null };
+		}
+		case BROWSER_CLICK_TOOL_NAME:
+			return { kind: "browser", action: "click", target: value("ref"), text: null };
+		case BROWSER_TYPE_TOOL_NAME:
+			return { kind: "browser", action: "type", target: value("ref"), text: value("text") };
 	}
+	const action = BROWSER_ACTIONS[name];
+	if (action) return { kind: "browser", action, target: null, text: null };
 	// MCP tools are registered as mcp__<server>__<tool>.
 	const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
 	if (mcp?.[1] && mcp[2]) return { kind: "mcp", server: mcp[1], tool: mcp[2], input: inputText(args) };
@@ -68,7 +88,29 @@ export function endStep(step: ToolStep, details: unknown, output: string): ToolS
 	if (step.kind === "edit") return { ...step, change: editChange(details) };
 	if (step.kind === "command") return { ...step, outcome: commandOutcome(output) };
 	if (step.kind === "terminal-run") return { ...step, tab: stringField(details, "tab") ?? step.tab };
+	if (step.kind === "browser") {
+		const url = stringField(details, "url");
+		const target = stringField(details, "target") ?? (step.action === "open" && url ? pageAddress(url) : null);
+		return target ? { ...step, target } : step;
+	}
+	if (step.kind === "dev-server") {
+		const port = Number(stringField(details, "port"));
+		return { ...step, command: stringField(details, "command") ?? null, port: Number.isInteger(port) ? port : null };
+	}
 	return step;
+}
+
+// The browser tools whose step names only what they do, by tool name.
+const BROWSER_ACTIONS: Record<string, BrowserAction> = {
+	[BROWSER_READ_TOOL_NAME]: "read",
+	[BROWSER_SCREENSHOT_TOOL_NAME]: "screenshot",
+	[BROWSER_CONSOLE_TOOL_NAME]: "console",
+	[BROWSER_NETWORK_TOOL_NAME]: "network",
+};
+
+// A page's address as a step names it: without the scheme.
+function pageAddress(url: string): string {
+	return url.replace(/^https?:\/\//, "");
 }
 
 // One line for a call's arguments: the argument that best names what it works on.

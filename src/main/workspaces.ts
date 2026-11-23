@@ -1,5 +1,5 @@
 // Workspaces in the desktop store: folders sessions run in, with the name, icon and color the sidebar
-// shows, and the worktrees their sessions ran in.
+// shows, the worktrees their sessions ran in, and the sites Diffra's browser tools may open without asking.
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -64,6 +64,23 @@ export function addWorktree(store: DesktopStore, workspaceId: string, path: stri
 		...state,
 		workspaces: state.workspaces.map((entry) =>
 			entry.id === workspaceId ? { ...entry, worktrees: [...(entry.worktrees ?? []), path] } : entry,
+		),
+	}));
+}
+
+/** The sites the user allowed Diffra's browser tools to open always in a workspace's sessions. */
+export function allowedSites(store: DesktopStore, workspaceId: string): string[] {
+	return store.state.workspaces.find(({ id }) => id === workspaceId)?.sites ?? [];
+}
+
+/** Allows Diffra's browser tools to open a site always in a workspace's sessions. */
+export function allowSite(store: DesktopStore, workspaceId: string, site: string): void {
+	const workspace = requireWorkspace(store, workspaceId);
+	if (workspace.sites?.includes(site)) return;
+	store.update((state) => ({
+		...state,
+		workspaces: state.workspaces.map((entry) =>
+			entry.id === workspaceId ? { ...entry, sites: [...(entry.sites ?? []), site] } : entry,
 		),
 	}));
 }

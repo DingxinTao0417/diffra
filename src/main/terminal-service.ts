@@ -2,8 +2,8 @@
 // (ConPTY on Windows) opened in the session's folder, each with the end of its output kept for windows that open
 // it later and a screen main reads, and the read-only tabs of the session's background commands. It carries out
 // Diffra's terminal tools: `terminal_run` types a command into a tab and waits until the shell's prompt is back,
-// `terminal_read` reads a tab's last lines or lists the tabs. Tabs end with the session: `dispose` ends every
-// shell's process.
+// `terminal_read` reads a tab's last lines or lists the tabs. A dev server runs in a tab of its own, named after it,
+// whose shell exits with the server. Tabs end with the session: `dispose` ends every shell's process.
 import { spawn } from "node-pty";
 import { plainOutput } from "../shared/plain-text.ts";
 import type { BackgroundCommandSummary } from "../shared/session.ts";
@@ -89,6 +89,8 @@ interface ShellProcess {
 	promptLines: string[] | null;
 	/** Called after every chunk of output and when the shell exits. */
 	listeners: Set<() => void>;
+	/** Called with the exit code when the shell exits, or with null when its tab closes first. */
+	exitWaiters: Set<(code: number | null) => void>;
 }
 
 // Shells start at this size; the pane fits them to its width once it shows them.
@@ -104,6 +106,8 @@ const ECHO_CHARS = 16;
 // What `run` and `read` give Diffra of a long output: its end.
 const RESULT_LINES = 200;
 const RESULT_CHARS = 20_000;
+// How long a stopped tab's process has to end after Ctrl C before it is ended outright.
+const STOP_GRACE_MS = 3000;
 
 /** The terminal tabs of one session. */
 export class TerminalService {
@@ -138,15 +142,30 @@ export class TerminalService {
 		const shell = kind === null ? shells[0] : shells.find((candidate) => candidate.kind === kind);
 		if (!shell) throw new Error(kind === null ? "No shell was found for a terminal." : `No ${kind} shell was found.`);
 		this.opened += 1;
+		return this.start(shell, shell.args, `${shell.label} ${this.opened}`, openedBy);
+	}
+
+	/** Opens a tab named `name` whose shell (the session's) runs `command` and exits with it, such as a dev server. */
+	openCommand(name: string, command: string, openedBy: "user" | "diffra"): ShellTab {
+		const shell = this.availableShells()[0];
+		if (!shell) throw new Error("No shell was found for a terminal.");
+		this.opened += 1;
+		return this.start(shell, [...shell.commandArgs, command], name, openedBy);
+	}
+
+	private start(shell: Shell, args: string[], name: string, openedBy: "user" | "diffra"): ShellTab {
 		const tab: ShellTab = {
 			kind: "shell",
 			id: `t${this.opened}`,
-			name: `${shell.label} ${this.opened}`,
+			name,
 			shell: shell.kind,
 			status: { kind: "running" },
 			openedBy,
 		};
-		const pty = this.options.spawn(shell, { cwd: this.options.cwd(), cols: COLS, rows: ROWS, env: this.options.env });
+		const pty = this.options.spawn(
+			{ ...shell, args },
+			{ cwd: this.options.cwd(), cols: COLS, rows: ROWS, env: this.options.env },
+		);
 		const term: ShellProcess = {
 			tab,
 			pty,
@@ -155,6 +174,7 @@ export class TerminalService {
 			typed: false,
 			promptLines: null,
 			listeners: new Set(),
+			exitWaiters: new Set(),
 		};
 		this.shells.set(tab.id, term);
 		pty.onData((data) => this.received(term, data));
@@ -216,6 +236,36 @@ export class TerminalService {
 		if (this.active === tabId) this.active = (this.tabs[index] ?? this.tabs[index - 1])?.id ?? null;
 		this.unseen = this.unseen.filter((id) => id !== tabId);
 		this.changed();
+	}
+
+	/** Stops a shell tab's process as Ctrl C does, and ends it outright when it still runs a moment later. */
+	stop(tabId: string): void {
+		const term = this.require(tabId);
+		if (term.tab.status.kind !== "running") return;
+		term.pty.write("\x03");
+		setTimeout(() => {
+			if (this.shells.get(tabId) === term && term.tab.status.kind === "running") term.pty.kill();
+		}, STOP_GRACE_MS);
+	}
+
+	/** Resolves with a shell tab's exit code once its process exits, or with null when the tab closes first. */
+	whenExited(tabId: string): Promise<number | null> {
+		const term = this.require(tabId);
+		const status = term.tab.status;
+		if (status.kind === "exited") return Promise.resolve(status.code);
+		return new Promise((resolve) => term.exitWaiters.add(resolve));
+	}
+
+	/** The last `count` lines a shell tab shows that are not blank, above the line saying how its shell ended. */
+	async lastLines(tabId: string, count: number): Promise<string[]> {
+		const term = this.require(tabId);
+		await term.screen.settled();
+		const lines = term.screen.tail(count + 1);
+		if (term.tab.status.kind === "exited") lines.pop();
+		return lines
+			.map((line) => line.trim())
+			.filter((line) => line !== "")
+			.slice(-count);
 	}
 
 	/** Clears a shell tab's screen; windows clear theirs, and one that opens the tab later starts from the prompt. */
@@ -437,6 +487,8 @@ export class TerminalService {
 		this.tabs = this.tabs.map((tab) => (tab.id === term.tab.id ? term.tab : tab));
 		// The tab stays, with a faint last line saying how the shell ended.
 		this.received(term, `\r\n\x1b[2m${this.options.t("terminal.exited", { code: String(code) })}\x1b[0m\r\n`);
+		for (const waiter of term.exitWaiters) waiter(code);
+		term.exitWaiters.clear();
 		this.changed();
 	}
 
@@ -483,6 +535,8 @@ function commandTab(command: BackgroundCommandSummary): TerminalTab {
 
 function end(term: ShellProcess): void {
 	if (term.tab.status.kind === "running") term.pty.kill();
+	for (const waiter of term.exitWaiters) waiter(null);
+	term.exitWaiters.clear();
 	term.listeners.clear();
 	term.screen.dispose();
 }

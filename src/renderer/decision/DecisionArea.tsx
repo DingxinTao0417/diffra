@@ -1,5 +1,5 @@
-// The decision area: the first open decision of a session, at the composer. Approvals and extension dialogs
-// dock above the message box; questions and plan approvals take its place. It takes the focus when a new
+// The decision area: the first open decision of a session, at the composer. Approvals, site approvals and extension
+// dialogs dock above the message box; questions and plan approvals take its place. It takes the focus when a new
 // decision arrives, and Esc answers No (deny, dismiss, keep planning) unless a menu or a dialog is open.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Decision } from "../../shared/decisions.ts";
@@ -12,6 +12,7 @@ import { ApprovalDock } from "./ApprovalDock.tsx";
 import { DialogDock } from "./DialogDock.tsx";
 import { PlanPanel } from "./PlanPanel.tsx";
 import { QuestionPanel } from "./QuestionPanel.tsx";
+import { SiteDock } from "./SiteDock.tsx";
 
 /** What every decision view gets: its answer callback and the badges for its header. */
 export interface DecisionProps<D extends Decision> {
@@ -83,6 +84,8 @@ export function DecisionArea({
 				<QuestionPanel key={decision.id} {...props} decision={decision} />
 			) : decision.kind === "plan" ? (
 				<PlanPanel key={decision.id} {...props} decision={decision} model={model} />
+			) : decision.kind === "site" ? (
+				<SiteDock key={decision.id} {...props} decision={decision} />
 			) : (
 				<DialogDock key={decision.id} {...props} decision={decision} />
 			)}

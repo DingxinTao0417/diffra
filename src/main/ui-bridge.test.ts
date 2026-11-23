@@ -89,6 +89,23 @@ describe("approvals", () => {
 		expect(() => answer({ kind: "approval", answer: { kind: "always" } })).toThrow("does not fit");
 	});
 
+	it("offers no always for terminal_run, which would allow every later command (C28), but does for other tools", () => {
+		const { ui, open, answer } = bridge();
+		const tool = (toolName: string) =>
+			toolCall({
+				toolName,
+				input: { command: "git push" },
+				subject: { kind: "tool" },
+				remember: { kind: "tool", name: toolName },
+			});
+		ui.approve?.(tool("terminal_run"));
+		expect(open()).toMatchObject({ approval: { toolName: "terminal_run", remember: null } });
+		expect(() => answer({ kind: "approval", answer: { kind: "always" } })).toThrow("does not fit");
+		answer({ kind: "dismiss" });
+		ui.approve?.(tool("browser_click"));
+		expect(open()).toMatchObject({ approval: { remember: { kind: "tool", name: "browser_click" } } });
+	});
+
 	it("shows an edit's diff as numbered lines, a hook's reason, and another tool's arguments", () => {
 		const { ui, open, answer } = bridge();
 		const diff = "--- a.ts\n+++ a.ts\n@@ -19,1 +19,1 @@\n-<div>\n+<div class>\n";
