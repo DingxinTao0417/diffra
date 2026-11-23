@@ -9,6 +9,7 @@
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { splitCommand } from "../shared/command-line.ts";
 import type { ShellKind } from "../shared/terminals.ts";
 
 /** What Open in editor starts. */
@@ -29,29 +30,6 @@ export function editorLaunch(command: string, file: string, line: number | null)
 	const placed = line === null ? { args: [], target: file } : lineOption(name, file, line);
 	if (runsInTerminal(name, own)) return { kind: "terminal", name, command: command.trim(), ...placed };
 	return { kind: "gui", program, args: [...own, ...placed.args], target: placed.target };
-}
-
-/** Splits a command into words at spaces; quotes group words, and backslashes stay as typed (Windows paths). */
-export function splitCommand(command: string): string[] {
-	const words: string[] = [];
-	let word: string | null = null;
-	let quote: string | null = null;
-	for (const char of command) {
-		if (quote !== null) {
-			if (char === quote) quote = null;
-			else word += char;
-		} else if (char === '"' || char === "'") {
-			quote = char;
-			word ??= "";
-		} else if (/\s/.test(char)) {
-			if (word !== null) words.push(word);
-			word = null;
-		} else {
-			word = (word ?? "") + char;
-		}
-	}
-	if (word !== null) words.push(word);
-	return words;
 }
 
 /**

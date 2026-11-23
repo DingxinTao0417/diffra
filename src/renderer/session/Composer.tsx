@@ -1,8 +1,8 @@
 // The message box: Enter sends (or Ctrl Enter, as Settings › General says); while a run goes on it steers the run
 // and Alt with it queues for after it (or the other way round, as the settings say), and Stop ends it. Messages waiting to steer or follow show above the box, and an approval or an extension's
 // question docks above it while the box waits. ＋ attaches files (also Ctrl U, a paste or a drop anywhere on
-// the window) and, in a session, switches plan mode (also Shift Tab) and starts a goal, a skill or a prompt
-// template; `/` and `@` complete commands and files. Attached images get a warning when the model can't read
+// the window) and, in a session, switches plan mode (also Shift Tab), starts a goal, a skill or a prompt template,
+// and lists the session's MCP servers with what the session shows of them; `/` and `@` complete commands and files. Attached images get a warning when the model can't read
 // them. The approval control picks the tier; the model control opens the model menu, also with Ctrl L.
 import {
 	type ClipboardEvent,
@@ -13,9 +13,11 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type { McpServerInfo, McpView } from "../../shared/extensions.ts";
 import type { SessionQueue } from "../../shared/session.ts";
 import { MODE_KEYS } from "../decision/approval-text.ts";
 import { useT } from "../i18n.tsx";
+import { toolCount } from "../settings/McpPage.tsx";
 import { useDesktopSettings } from "../streams.ts";
 import { Menu, type MenuEntry } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
@@ -33,7 +35,13 @@ export interface ModelControl {
 	image: boolean;
 }
 
-type PlusMenu = { kind: "main" | "skills" | "prompts"; anchor: PopoverAnchor };
+/** The session's MCP servers for ＋ › MCP servers, and Settings › MCP servers at one of them (or at none). */
+export interface McpServersSource {
+	read: () => Promise<McpView>;
+	manage: (server: string | null) => void;
+}
+
+type PlusMenu = { kind: "main" | "skills" | "prompts" | "mcp"; anchor: PopoverAnchor };
 
 export function Composer({
 	disabled,
@@ -46,6 +54,7 @@ export function Composer({
 	replaced,
 	run,
 	completion,
+	mcp = null,
 	draft,
 	inserted = null,
 	onTyped,
@@ -68,6 +77,8 @@ export function Composer({
 	run: { onQueue: (message: Outgoing) => void; onStop: () => void } | null;
 	/** What `/` and `@` complete from; null where there is nothing to complete. */
 	completion: CompletionSource | null;
+	/** The session's MCP servers; null outside a session. */
+	mcp?: McpServersSource | null;
 	/** Text the box starts with, such as the message a fork was made before. */
 	draft: string;
 	/** Text to add to the box, such as a file the Files pane mentions; a new number adds it again. */
@@ -88,6 +99,7 @@ export function Composer({
 	const [failures, setFailures] = useState<AttachFailure[]>([]);
 	const [plus, setPlus] = useState<PlusMenu | null>(null);
 	const [commands, setCommands] = useState<CommandOption[]>([]);
+	const [servers, setServers] = useState<McpServerInfo[]>([]);
 	const control = useRef<HTMLButtonElement>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
@@ -234,6 +246,9 @@ export function Composer({
 			?.commands()
 			.then(setCommands)
 			.catch((error: unknown) => console.error("Listing the commands failed", error));
+		mcp?.read()
+			.then((view) => setServers(view.servers))
+			.catch((error: unknown) => console.error("Listing the MCP servers failed", error));
 	};
 	const insert = (command: string) => edit({ text: `/${command} ${text}`, caret: command.length + 2 });
 
@@ -411,11 +426,12 @@ export function Composer({
 					anchor={plus.anchor}
 					label={t("composer.add")}
 					onClose={() => setPlus(null)}
-					entries={plusEntries(plus, commands, t, {
+					entries={plusEntries(plus, commands, servers, t, {
 						attach: () => picker.current?.click(),
 						plan: approval ? { planning, toggle: togglePlan } : null,
 						insert,
 						open: (kind) => setPlus({ kind, anchor: plus.anchor }),
+						manage: mcp?.manage ?? null,
 					})}
 				/>
 			)}
@@ -449,22 +465,26 @@ function AttachmentChip({ attachment, onRemove }: { attachment: Attachment; onRe
 	);
 }
 
-// The ＋ menu: attach, plan mode and a goal on top; skills and prompt templates open lists of their own in
-// its place (picking closes a menu, and the list opens right after).
+// The ＋ menu: attach, plan mode and a goal on top; skills, prompt templates and MCP servers open lists of their own
+// in its place (picking closes a menu, and the list opens right after).
 function plusEntries(
 	menu: PlusMenu,
 	commands: CommandOption[],
+	servers: McpServerInfo[],
 	t: ReturnType<typeof useT>,
 	handlers: {
 		attach: () => void;
 		plan: { planning: boolean; toggle: () => void } | null;
 		insert: (command: string) => void;
-		open: (kind: "skills" | "prompts") => void;
+		open: (kind: "skills" | "prompts" | "mcp") => void;
+		manage: ((server: string | null) => void) | null;
 	},
 ): MenuEntry[] {
 	const session = commands.flatMap((option) => (option.kind === "session" ? [option.command] : []));
 	const skills = session.filter((command) => command.source === "skill");
 	const prompts = session.filter((command) => command.source === "prompt");
+	const manage = handlers.manage;
+	if (menu.kind === "mcp" && manage) return mcpEntries(servers, t, manage, handlers.insert);
 	if (menu.kind !== "main") {
 		return (menu.kind === "skills" ? skills : prompts).map((command) => ({
 			kind: "item",
@@ -507,5 +527,49 @@ function plusEntries(
 			onSelect: () => handlers.open("prompts"),
 		});
 	}
+	if (manage) {
+		const waiting = servers.filter((server) => server.enabled && server.session?.kind === "none").length;
+		entries.push({
+			kind: "item",
+			label: t("composer.mcp"),
+			detail:
+				waiting > 0
+					? t("composer.mcpWaiting", { count: String(waiting) })
+					: `${servers.length > 0 ? servers.length : ""} ▸`,
+			onSelect: () => handlers.open("mcp"),
+		});
+	}
+	return entries;
+}
+
+// ＋ › MCP servers: each server with what the session shows of it (its tools, or none yet), Sign in for a server that
+// signs in with OAuth and has no tools (it puts `/mcp login <server>` in the box), and Manage MCP servers.
+function mcpEntries(
+	servers: McpServerInfo[],
+	t: ReturnType<typeof useT>,
+	manage: (server: string | null) => void,
+	insert: (command: string) => void,
+): MenuEntry[] {
+	const entries: MenuEntry[] = servers.map((server) => ({
+		kind: "item",
+		label: server.name,
+		detail: !server.enabled
+			? t("mcp.disabled")
+			: server.session?.kind === "tools"
+				? toolCount(server.session.count, t)
+				: t("mcp.noTools"),
+		onSelect: () => manage(server.name),
+	}));
+	for (const server of servers) {
+		if (server.oauth && server.enabled && server.session?.kind !== "tools") {
+			entries.push({
+				kind: "item",
+				label: t("composer.mcpSignIn", { name: server.name }),
+				onSelect: () => insert(`mcp login ${server.name}`),
+			});
+		}
+	}
+	if (entries.length > 0) entries.push({ kind: "separator" });
+	entries.push({ kind: "item", label: t("composer.mcpManage"), onSelect: () => manage(null) });
 	return entries;
 }

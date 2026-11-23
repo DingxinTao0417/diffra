@@ -71,6 +71,15 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
 	{ page: "worktrees", id: "worktree-indicator", label: "worktrees.indicator" },
 	{ page: "worktrees", id: "lsp", label: "worktrees.lsp", help: "worktrees.lspNote" },
 	{ page: "instructions", id: "instruction-files", label: "instructions.order", help: "instructions.intro" },
+	{ page: "extensions", id: "packages", label: "extensions.packages", help: "extensions.searchPackages" },
+	{ page: "extensions", id: "builtin", label: "extensions.builtin", help: "extensions.searchBuiltin" },
+	{ page: "extensions", id: "skills", label: "extensions.skills" },
+	{ page: "extensions", id: "prompts", label: "extensions.prompts" },
+	{ page: "extensions", id: "issues", label: "extensions.issues", help: "extensions.desktopNote" },
+	{ page: "mcp", id: "mcp-servers", label: "extensions.mcp", help: "mcp.searchHelp" },
+	{ page: "mcp", id: "mcp-exposure", label: "mcp.exposure", help: "mcp.exposureHelp" },
+	{ page: "hooks", id: "hooks-list", label: "settings.hooks", help: "hooks.intro" },
+	{ page: "hooks", id: "run-hooks", label: "hooks.run", help: "hooks.runLabel" },
 ];
 
 /** The fields whose label or help, as `translate` gives them, holds `query` (any case); none for an empty query. */

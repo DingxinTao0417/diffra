@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { splitCommand } from "../shared/command-line.ts";
 import {
 	EDITOR_TARGET_VARIABLE,
 	type EditorLaunch,
@@ -9,7 +10,6 @@ import {
 	editorShellLine,
 	editorSpawn,
 	findProgram,
-	splitCommand,
 } from "./editor.ts";
 
 // A file whose name a shell would read as more than a path.

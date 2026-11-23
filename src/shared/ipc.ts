@@ -12,6 +12,20 @@ import {
 	type PullRequest,
 } from "./changes.ts";
 import { APPROVAL_MODES, APPROVAL_TIERS, type ApprovalMode } from "./decisions.ts";
+import {
+	type ExtensionsView,
+	type HooksView,
+	type InstallPlan,
+	MCP_EXPOSURES,
+	MCP_SERVER_NAME,
+	type McpLog,
+	McpServerSpecSchema,
+	type McpView,
+	type PackageTask,
+	type PackageUpdateInfo,
+	ResourceScopeSchema,
+	ResourceToggleSchema,
+} from "./extensions.ts";
 import type { FilesChange, FilesWatch, FileView, FolderListing } from "./files.ts";
 import {
 	type CatalogRefresh,
@@ -53,6 +67,15 @@ const Id = Type.String({ minLength: 1 });
 const SessionId = Type.Object({ sessionId: Id });
 // The folder a settings page shows its project settings for; null without a project.
 const ProjectFolder = Type.Object({ folder: Type.Union([Id, Type.Null()]) });
+// A package source as `diffra install` takes it, its scope, and the page's project.
+const PackageRef = Type.Object({
+	source: Type.String({ minLength: 1, maxLength: 4096 }),
+	scope: ResourceScopeSchema,
+	folder: Type.Union([Id, Type.Null()]),
+});
+const McpServerName = Type.String({ pattern: MCP_SERVER_NAME });
+// The mcp.json a server is written to: the user's (global) or the project's.
+const McpScope = Type.Union([Type.Literal("global"), Type.Literal("project")]);
 
 /** The detail levels of the transcript: thinking hidden, thinking shown, or every step open. */
 export const TRANSCRIPT_DETAILS = ["normal", "thinking", "verbose"] as const;
@@ -500,6 +523,67 @@ export const requestSchemas = {
 	"settings.worktrees": Type.Object({ folder: Id }),
 	/** Removes a worktree no session uses; git refuses one with changes. */
 	"settings.removeWorktree": Type.Object({ folder: Id, path: Id }),
+	/** What Settings › Extensions shows: the user's packages and resources, or with a folder the project's. */
+	"extensions.read": ProjectFolder,
+	/** Where a source would land and which settings file would declare it, shown before it runs. */
+	"extensions.plan": PackageRef,
+	/** Installs a package and declares it in its scope; the window follows it on the `packages` stream. */
+	"extensions.install": PackageRef,
+	/** Updates a package; offline it checks nothing, as the CLI. */
+	"extensions.update": PackageRef,
+	/** Removes a package and its declaration. */
+	"extensions.remove": PackageRef,
+	/** Forgets the task that ended, such as a failed install. */
+	"extensions.dismissTask": Type.Object({}),
+	/** The packages with a newer version or commit, from the registry and the remotes. */
+	"extensions.checkUpdates": ProjectFolder,
+	/** Turns a resource (a package's file, a skill, a prompt template, a built-in extension) on or off in a scope. */
+	"extensions.toggle": Type.Object({
+		change: ResourceToggleSchema,
+		scope: ResourceScopeSchema,
+		folder: Type.Union([Id, Type.Null()]),
+	}),
+	/** Sets which files of a package load. */
+	"extensions.choose": Type.Object({
+		source: Type.String({ minLength: 1, maxLength: 4096 }),
+		scope: ResourceScopeSchema,
+		folder: Type.Union([Id, Type.Null()]),
+		choices: Type.Array(ResourceToggleSchema, { maxItems: 1000 }),
+	}),
+	/** Loads the idle open sessions' resources again (of a folder, or all), as `/reload` does. */
+	"extensions.reloadSessions": ProjectFolder,
+	/** The MCP servers of the user's and the project's mcp.json, with what `sessionId` (or a session there) shows. */
+	"mcp.read": Type.Object({ folder: Type.Union([Id, Type.Null()]), sessionId: Type.Union([Id, Type.Null()]) }),
+	/** Adds a server to an mcp.json, or changes the transport of the server of that name there. */
+	"mcp.save": Type.Object({
+		folder: Type.Union([Id, Type.Null()]),
+		scope: McpScope,
+		name: McpServerName,
+		spec: McpServerSpecSchema,
+	}),
+	"mcp.remove": Type.Object({ folder: Type.Union([Id, Type.Null()]), scope: McpScope, name: McpServerName }),
+	/** Turns a server on or off in the file that defines it, or in the project's file as an override. */
+	"mcp.setEnabled": Type.Object({
+		folder: Type.Union([Id, Type.Null()]),
+		name: McpServerName,
+		enabled: Type.Boolean(),
+		where: Type.Union([Type.Literal("server"), Type.Literal("project")]),
+	}),
+	"mcp.setExposure": Type.Object({
+		folder: Type.Union([Id, Type.Null()]),
+		name: McpServerName,
+		exposure: Type.Enum([...MCP_EXPOSURES]),
+	}),
+	/** The end of what one server wrote to mcp.log. */
+	"mcp.log": Type.Object({ name: McpServerName }),
+	/** Runs `/mcp login`, `logout` or `reconnect` for a server in an open session, which asks in its decision area. */
+	"mcp.command": Type.Object({
+		sessionId: Id,
+		name: McpServerName,
+		action: Type.Union([Type.Literal("login"), Type.Literal("logout"), Type.Literal("reconnect")]),
+	}),
+	/** The hooks of the user's settings, and with a folder the project's. */
+	"hooks.read": ProjectFolder,
 	/** Starts a sign-in; the window follows it on the `signIn` stream. */
 	"auth.signIn": Type.Object({
 		providerId: Id,
@@ -857,6 +941,24 @@ export interface RequestResults {
 	"settings.subagents": SubagentFiles;
 	"settings.worktrees": WorktreeList;
 	"settings.removeWorktree": null;
+	"extensions.read": ExtensionsView;
+	"extensions.plan": InstallPlan;
+	"extensions.install": null;
+	"extensions.update": null;
+	"extensions.remove": null;
+	"extensions.dismissTask": null;
+	"extensions.checkUpdates": PackageUpdateInfo[];
+	"extensions.toggle": null;
+	"extensions.choose": null;
+	"extensions.reloadSessions": { reloaded: number; busy: number };
+	"mcp.read": McpView;
+	"mcp.save": null;
+	"mcp.remove": null;
+	"mcp.setEnabled": null;
+	"mcp.setExposure": null;
+	"mcp.log": McpLog;
+	"mcp.command": null;
+	"hooks.read": HooksView;
 	"auth.signIn": { signInId: string };
 	"auth.answer": null;
 	"auth.end": null;
@@ -914,6 +1016,8 @@ export interface Streams {
 	browserLog: { key: string; snapshot: BrowserLog; event: BrowserLogEvent };
 	/** The changes on disk in a session's folder, keyed by the session id; main watches it while windows follow. */
 	files: { key: string; snapshot: FilesWatch; event: FilesChange };
+	/** The package install, update or removal that runs or ran last; each event is its new state. */
+	packages: { key: null; snapshot: PackageTask; event: PackageTask };
 }
 
 export type StreamName = keyof Streams;

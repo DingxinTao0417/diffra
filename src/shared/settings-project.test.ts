@@ -36,6 +36,7 @@ describe("settingsProject", () => {
 			folder: "/other/.diffra/worktrees/feature",
 			name: "ws-other",
 			source: "session",
+			sessionId: "s1",
 		});
 	});
 
@@ -44,6 +45,7 @@ describe("settingsProject", () => {
 			folder: "/other",
 			name: "ws-other",
 			source: "workspace",
+			sessionId: null,
 		});
 		expect(settingsProject({ kind: "workspace", workspaceId: null }, snapshot)?.folder).toBe("/recent");
 		expect(settingsProject({ kind: "session", sessionId: "unknown" }, snapshot)?.folder).toBe("/recent");

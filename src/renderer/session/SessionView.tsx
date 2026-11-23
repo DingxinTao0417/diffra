@@ -19,7 +19,7 @@ import type { PopoverAnchor } from "../ui/Popover.tsx";
 import type { ApprovalControls } from "./ApprovalControl.tsx";
 import type { Outgoing } from "./attachments.ts";
 import type { CompletionSource } from "./Completion.tsx";
-import { Composer } from "./Composer.tsx";
+import { Composer, type McpServersSource } from "./Composer.tsx";
 import { DESKTOP_COMMANDS, desktopCommand } from "./commands.ts";
 import { takeDraft } from "./drafts.ts";
 import { FileLinks } from "./file-links.ts";
@@ -95,6 +95,13 @@ export function SessionView({
 			files: (query) => request("files.complete", { scope: { kind: "session", sessionId }, query }),
 		}),
 		[sessionId],
+	);
+	const mcp = useMemo<McpServersSource>(
+		() => ({
+			read: () => request("mcp.read", { folder: summary.cwd, sessionId }),
+			manage: (server) => actions.navigate({ kind: "settings", page: "mcp", field: server ?? undefined }),
+		}),
+		[summary.cwd, sessionId, actions],
 	);
 	const host = useMemo<PanelHost>(
 		() => ({
@@ -262,6 +269,7 @@ export function SessionView({
 									replaced={first?.kind === "questions" || first?.kind === "plan"}
 									run={snapshot?.running ? { onQueue: send("session.followUp"), onStop: stop } : null}
 									completion={completion}
+									mcp={mcp}
 									draft={typed.current}
 									inserted={inserted}
 									onTyped={keepTyped}

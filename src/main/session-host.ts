@@ -7,7 +7,8 @@
 // (extension statuses and widgets, background commands, context and cost), its subagents' logs, its side task,
 // the review comments of its Changes pane, its terminal tabs, its browser tabs and dev servers, and its Files pane's
 // folder and file; sessions get the desktop's own tools (`show_pane`, the terminal and the browser tools) next to the
-// CLI's built-in extensions.
+// CLI's built-in extensions. What a session's extensions report (load errors, conflicts, errors in their handlers, UI
+// the desktop cannot host) and the MCP tools they registered are read here for the settings pages.
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -28,6 +29,7 @@ import {
 import type { BrowserState } from "../shared/browser.ts";
 import type { ReviewComment } from "../shared/changes.ts";
 import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
+import type { ExtensionIssue } from "../shared/extensions.ts";
 import type { FilesState, LineRange } from "../shared/files.ts";
 import type {
 	DecisionAnswer,
@@ -63,6 +65,7 @@ import type { ChangeForMessage, TreeStatus } from "./git-service.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
 import { closePane, newPanel, openPane, popPanel, seePane, showPane, togglePanel } from "./panel.ts";
+import { samePath } from "./paths.ts";
 import { addComment, type NewComment, removeComment, reviewMessage } from "./review.ts";
 import { firstLine } from "./session-catalog.ts";
 import { cacheWarmingState, measureEntries, sessionUsage } from "./session-details.ts";
@@ -303,6 +306,63 @@ export class SessionHost {
 				}),
 			),
 		];
+	}
+
+	/** What the open sessions' extensions reported: of the sessions in `folder`, or of every session; each once. */
+	issues(folder: string | null): ExtensionIssue[] {
+		const inFolder = folder === null ? () => true : samePath(folder);
+		const seen = new Set<string>();
+		return [...this.sessions.values()]
+			.filter((hosted) => inFolder(hosted.session.sessionManager.getCwd()))
+			.flatMap((hosted) => hosted.issues())
+			.filter((issue) => {
+				const key = JSON.stringify(issue);
+				if (seen.has(key)) return false;
+				seen.add(key);
+				return true;
+			});
+	}
+
+	/** The open sessions in a folder, the most recently active first. */
+	sessionsIn(folder: string): OpenSession[] {
+		const inFolder = samePath(folder);
+		return this.list()
+			.filter((session) => inFolder(session.cwd))
+			.sort((a, b) => b.active - a.active);
+	}
+
+	/**
+	 * The tools a session's MCP servers registered (`mcp__<server>__...`) by namespace with their exposure, and whether
+	 * codemode or tool search is active, through which tools that are not declared to the model are reached.
+	 */
+	mcpState(id: string): { tools: Array<{ namespace: string | undefined; exposure: string }>; indirect: boolean } {
+		const session = this.require(id).session;
+		const active = session.getActiveToolNames();
+		return {
+			tools: session
+				.getAllTools()
+				.filter((tool) => tool.namespace?.name.startsWith("mcp__"))
+				.map((tool) => ({ namespace: tool.namespace?.name, exposure: tool.exposure })),
+			indirect: active.includes("codemode") || active.includes("tool_search"),
+		};
+	}
+
+	/** Runs the MCP extension's own `/mcp login|logout|reconnect <server>` in a session, as typing it there would. */
+	mcpCommand(id: string, action: "login" | "logout" | "reconnect", server: string): void {
+		this.require(id).send(`/mcp ${action} ${server}`, [], "steer");
+	}
+
+	/**
+	 * Loads the idle open sessions' resources again (`/reload`), of a folder or all of them, after packages, resource
+	 * switches or MCP servers changed; sessions that run or compact are left for later. Returns how many reloaded and
+	 * how many waited.
+	 */
+	async reloadResources(folder: string | null): Promise<{ reloaded: number; busy: number }> {
+		const inFolder = folder === null ? () => true : samePath(folder);
+		const sessions = [...this.sessions.values()].filter((hosted) => inFolder(hosted.session.sessionManager.getCwd()));
+		const idle = sessions.filter((hosted) => !hosted.session.isStreaming && !hosted.session.isCompacting);
+		await Promise.all(idle.map((hosted) => hosted.reload()));
+		return { reloaded: idle.length, busy: sessions.length - idle.length };
 	}
 
 	/** Stops the current run and waits until the session is idle. */
@@ -700,6 +760,8 @@ class HostedSession {
 	private readonly options: SessionHostOptions;
 	private readonly onMoved: (from: string, to: string) => void;
 	private readonly displays = new ExtensionDisplays();
+	// Errors extensions threw in their handlers and terminal-only UI they asked for, newest last, for the issues list.
+	private problems: ExtensionIssue[] = [];
 	// The output streams of background commands windows follow, by command id.
 	private outputs = new Map<string, Stream<"output">>();
 	// The output streams of terminal tabs windows follow, by tab id.
@@ -829,6 +891,7 @@ class HostedSession {
 				trusted: () => this.trusted(),
 				status: (key, text) => this.publish(this.displays.setStatus(key, text)),
 				widget: (key, lines) => this.publish(this.displays.setWidget(key, lines)),
+				unsupported: (what, key) => this.addProblem({ kind: "desktop", what, key }),
 			}),
 			mode: "desktop",
 			commandContextActions: {
@@ -841,7 +904,14 @@ class HostedSession {
 				switchSession: (sessionPath, options) => this.runtime.switchSession(sessionPath, options),
 				reload: () => this.session.reload(),
 			},
-			onError: (error) =>
+			onError: (error) => {
+				this.addProblem({
+					kind: "runtime-error",
+					path: error.extensionPath,
+					event: error.event,
+					error: error.error,
+					stack: error.stack ?? null,
+				});
 				this.notice(
 					"error",
 					this.options.t("notice.extensionError", {
@@ -849,8 +919,41 @@ class HostedSession {
 						event: error.event,
 						error: error.error,
 					}),
-				),
+				);
+			},
 		});
+	}
+
+	/**
+	 * What the session's extensions reported: extensions that failed to load and the loader's warnings, skill and
+	 * prompt template conflicts, errors in handlers and terminal-only UI they asked for.
+	 */
+	issues(): ExtensionIssue[] {
+		const loader = this.session.resourceLoader;
+		const extensions = loader.getExtensions();
+		return [
+			...extensions.errors.map(({ path, error }): ExtensionIssue => ({ kind: "load-error", path, error })),
+			...(extensions.warnings ?? []).map(
+				({ path, warning }): ExtensionIssue => ({ kind: "warning", text: `${path}: ${warning}` }),
+			),
+			...[...loader.getSkills().diagnostics, ...loader.getPrompts().diagnostics].map(
+				(diagnostic): ExtensionIssue =>
+					diagnostic.type === "collision"
+						? { kind: "conflict", text: diagnostic.message }
+						: {
+								kind: "warning",
+								text: diagnostic.path ? `${diagnostic.path}: ${diagnostic.message}` : diagnostic.message,
+							},
+			),
+			...this.problems,
+		];
+	}
+
+	/** Loads the session's resources again, as `/reload` does, and writes what that reported into the transcript. */
+	async reload(): Promise<void> {
+		this.problems = [];
+		await this.session.reload();
+		this.reportDiagnostics();
 	}
 
 	/** Tells windows the session's model or thinking level when either changed. */
@@ -1042,6 +1145,7 @@ class HostedSession {
 	private async rebind(): Promise<void> {
 		this.decisions.dismissAll();
 		this.displays.clear();
+		this.problems = [];
 		this.side?.dispose();
 		this.side = undefined;
 		this.outputs = new Map();
@@ -1074,6 +1178,13 @@ class HostedSession {
 
 	private notice(level: NoticeLevel, text: string): void {
 		this.publish(this.mapper.notice(level, text));
+	}
+
+	// The same problem twice is listed once; at most PROBLEM_LIMIT are kept.
+	private addProblem(problem: ExtensionIssue): void {
+		const key = JSON.stringify(problem);
+		if (this.problems.some((known) => JSON.stringify(known) === key)) return;
+		this.problems = [...this.problems, problem].slice(-PROBLEM_LIMIT);
 	}
 
 	private createMapper(): TranscriptMapper {
@@ -1249,6 +1360,9 @@ class HostedSession {
 		this.options.onChange();
 	}
 }
+
+// Handler errors and unsupported UI calls one session keeps for the issues list.
+const PROBLEM_LIMIT = 20;
 
 // Diffra wants to open a page of a site the workspace does not allow: Deny, Always for the site, or Allow once.
 function siteSpec(url: string, site: string): DecisionSpec<"once" | "always" | "deny"> {

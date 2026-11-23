@@ -32,8 +32,11 @@ import { mention } from "./session/mentions.ts";
 import { SessionView } from "./session/SessionView.tsx";
 import { AppearancePage } from "./settings/AppearancePage.tsx";
 import { ArchivedPage } from "./settings/ArchivedPage.tsx";
+import { ExtensionsPage } from "./settings/ExtensionsPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
+import { HooksPage } from "./settings/HooksPage.tsx";
 import { InstructionsPage } from "./settings/InstructionsPage.tsx";
+import { McpPage } from "./settings/McpPage.tsx";
 import { MemoryPage } from "./settings/MemoryPage.tsx";
 import { ModelsPage } from "./settings/ModelsPage.tsx";
 import { ModelThinkingDialog } from "./settings/ModelThinkingDialog.tsx";
@@ -355,6 +358,12 @@ function SettingsPageView({
 			return workspaces && <WorktreesPage {...props} />;
 		case "instructions":
 			return workspaces && <InstructionsPage {...props} />;
+		case "extensions":
+			return workspaces && <ExtensionsPage {...props} />;
+		case "mcp":
+			return workspaces && <McpPage {...props} />;
+		case "hooks":
+			return workspaces && <HooksPage {...props} />;
 	}
 }
 

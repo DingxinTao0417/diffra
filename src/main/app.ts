@@ -1,10 +1,16 @@
 // The main process: data folder, single instance, navigation rules, sessions, models and sign-in, git and gh for
 // the Changes pane, the sessions' terminal tabs, the browser's profile, the Files pane's editor and file manager,
-// the settings pages, IPC, menu and windows.
+// the settings pages (with Extensions, MCP servers and Hooks), IPC, menu and windows.
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { builtInExtensions, getAgentDir, type InlineExtension, type ModelRuntime } from "@diffra-ai/cli";
+import {
+	builtInExtensions,
+	createMcpExtension,
+	getAgentDir,
+	type InlineExtension,
+	type ModelRuntime,
+} from "@diffra-ai/cli";
 import {
 	app,
 	BrowserWindow,
@@ -19,6 +25,7 @@ import {
 	shell,
 } from "electron";
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
+import type { McpView } from "../shared/extensions.ts";
 import type { DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
 import { PANES, type PanelState } from "../shared/panes.ts";
@@ -28,13 +35,24 @@ import { BrowserService } from "./browser-service.ts";
 import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
 import { CliSettings, type ProjectContext } from "./cli-settings.ts";
 import { type EditorLaunch, editorLaunch, startEditor } from "./editor.ts";
+import { Extensions } from "./extensions.ts";
 import { FileIndex } from "./file-index.ts";
 import { opensInDefaultApp, resolveInside } from "./file-service.ts";
 import { readWorkspaceGit, readWorktrees, removeWorktree } from "./git.ts";
 import { GitService } from "./git-service.ts";
 import { createPullRequest, mergePullRequest, readPullRequest } from "./github.ts";
+import { readHooks } from "./hooks.ts";
 import { isInstructionFile, readInstructionFiles } from "./instructions.ts";
 import { resolveLanguage } from "./language.ts";
+import {
+	patchMcpServer,
+	projectMcpFile,
+	readMcpServers,
+	readServerLog,
+	removeMcpServer,
+	saveMcpServer,
+	sessionState,
+} from "./mcp-config.ts";
 import { buildMenu, popupMenu } from "./menu.ts";
 import { ModelCatalog, refreshCatalogs } from "./model-catalog.ts";
 import { ModelSettings } from "./model-settings.ts";
@@ -217,6 +235,14 @@ function start(options: AppOptions): void {
 			const files = new FileIndex();
 			const tools = options.runTool ?? runTool;
 			const git = new GitService(tools);
+			// The CLI's built-in extensions; the MCP extension opens a sign-in's page through the app's opener (http and
+			// https only, recorded in the end-to-end tests) instead of starting the platform's browser itself.
+			const builtIns = builtInExtensions.map(
+				(extension): InlineExtension =>
+					typeof extension !== "function" && extension.name === "mcp"
+						? { ...extension, factory: createMcpExtension({ openUrl: openIfWeb }) }
+						: extension,
+			);
 			const host: SessionHost = new SessionHost({
 				t,
 				onChange: () => publish(),
@@ -237,7 +263,7 @@ function start(options: AppOptions): void {
 					openSessionWindow: (sessionId) => createSessionWindow(windowOptions, sessionId),
 				}),
 				trusted: (cwd) => trust.trusted(cwd),
-				extensionFactories: options.extensions && [...builtInExtensions, ...options.extensions],
+				extensionFactories: [...builtIns, ...(options.extensions ?? [])],
 				registerProviders: options.registerProviders,
 				terminalEnv: options.terminalEnv,
 				ghSignIn: options.ghSignIn,
@@ -278,6 +304,17 @@ function start(options: AppOptions): void {
 				files,
 				trash: options.trash ?? ((path) => shell.trashItem(path)),
 				onChange: () => publish(),
+			});
+			const extensions = new Extensions({
+				agentDir,
+				builtins: builtIns.flatMap((extension) =>
+					typeof extension !== "function" && extension.builtin ? [extension.name] : [],
+				),
+				issues: (folder) => host.issues(folder),
+				commit: async (folder) => {
+					const result = await tools("git", { cwd: folder, args: ["rev-parse", "--short", "HEAD"] });
+					return result.kind === "ok" ? result.stdout.trim() || null : null;
+				},
 			});
 			const workspacesStream = new Stream("workspaces", null, () => directory.snapshot());
 			const publish = () => workspacesStream.publish(directory.snapshot());
@@ -341,9 +378,62 @@ function start(options: AppOptions): void {
 				requireLocation(folder);
 				return { folder, trusted: trust.trusted(folder), decided: trust.decided(folder) };
 			};
+			// The mcp.json a server goes to: the user's, or a trusted project's (the SDK reads it only then).
+			const mcpFile = (scope: "global" | "project", folder: string | null): string => {
+				if (scope === "global") return join(agentDir, "mcp.json");
+				const project = projectOf(folder);
+				if (!project?.trusted) throw new Error("The project's mcp.json loads only in a trusted project.");
+				return projectMcpFile(project.folder);
+			};
+			// The servers of a page's project, with what its session (the one named, else the latest there) shows.
+			const mcpView = (folder: string | null, sessionId: string | null): McpView => {
+				const project = projectOf(folder);
+				const { servers, errors } = readMcpServers(agentDir, project);
+				const session =
+					(sessionId !== null && host.isOpen(sessionId)
+						? host.list().find(({ id }) => id === sessionId)
+						: undefined) ?? (folder === null ? undefined : host.sessionsIn(folder)[0]);
+				const state = session && host.mcpState(session.id);
+				return {
+					userFile: join(agentDir, "mcp.json"),
+					project: project && {
+						folder: project.folder,
+						file: projectMcpFile(project.folder),
+						trusted: project.trusted,
+					},
+					servers: servers.map((server) => ({
+						...server,
+						session: state ? sessionState(server, state.tools) : null,
+					})),
+					errors,
+					session: session ? { id: session.id, title: session.title } : null,
+					logFile: join(agentDir, "mcp.log"),
+					unreachable:
+						state !== undefined &&
+						!state.indirect &&
+						state.tools.some(({ exposure }) => exposure === "codemode" || exposure === "deferred"),
+				};
+			};
+			// A server of a page's project by name, as its files define it.
+			const mcpServer = (folder: string | null, name: string) => {
+				const server = readMcpServers(agentDir, projectOf(folder)).servers.find((entry) => entry.name === name);
+				if (!server) throw new Error(`No MCP server ${name} here.`);
+				return server;
+			};
 			// The path of a file a settings page names, found again here: a window never names the path that opens.
-			const settingsFilePath = (folder: string | null, file: SettingsFile): string => {
+			const settingsFilePath = async (folder: string | null, file: SettingsFile): Promise<string> => {
 				if (file.kind === "user-settings") return join(agentDir, "settings.json");
+				if (file.kind === "mcp-log") return join(agentDir, "mcp.log");
+				if (file.kind === "mcp") return mcpFile(file.scope, folder);
+				if (file.kind === "skill" || file.kind === "prompt") {
+					// Only a skill or template the page lists for its scope opens.
+					const view = await extensions.read(projectOf(folder));
+					const listed = file.kind === "skill" ? view.skills : view.prompts;
+					if (!listed.some(({ path }) => path === file.path)) {
+						throw new Error(`${file.path} is not a ${file.kind} listed here.`);
+					}
+					return file.path;
+				}
 				if (folder === null) throw new Error("This file belongs to a project; open a session or workspace first.");
 				requireLocation(folder);
 				switch (file.kind) {
@@ -870,7 +960,7 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"settings.openFile": async ({ folder, file }) => {
-					const path = settingsFilePath(folder, file);
+					const path = await settingsFilePath(folder, file);
 					const launch = editorLaunch(cliSettings.editorCommand(projectOf(folder)), path, null);
 					if (launch.kind === "terminal") throw new Error(t("settings.terminalEditor", { editor: launch.name }));
 					await openEditor(launch, folder ?? dirname(path));
@@ -908,6 +998,75 @@ function start(options: AppOptions): void {
 					await directory.refresh();
 					return null;
 				},
+				"extensions.read": ({ folder }) => extensions.read(projectOf(folder)),
+				"extensions.plan": ({ source, scope, folder }) => extensions.plan(source, scope, projectOf(folder)),
+				"extensions.install": ({ source, scope, folder }) => {
+					extensions.install(source, scope, projectOf(folder));
+					return null;
+				},
+				"extensions.update": ({ source, scope, folder }) => {
+					extensions.update(source, scope, projectOf(folder));
+					return null;
+				},
+				"extensions.remove": ({ source, scope, folder }) => {
+					extensions.remove(source, scope, projectOf(folder));
+					return null;
+				},
+				"extensions.dismissTask": () => {
+					extensions.dismissTask();
+					return null;
+				},
+				"extensions.checkUpdates": ({ folder }) => extensions.checkUpdates(projectOf(folder)),
+				"extensions.toggle": async ({ change, scope, folder }) => {
+					await extensions.toggle(change, scope, projectOf(folder));
+					return null;
+				},
+				"extensions.choose": async ({ source, scope, folder, choices }) => {
+					await extensions.choose(source, scope, choices, projectOf(folder));
+					return null;
+				},
+				"extensions.reloadSessions": ({ folder }) => {
+					if (folder !== null) requireLocation(folder);
+					return host.reloadResources(folder);
+				},
+				"mcp.read": ({ folder, sessionId }) => mcpView(folder, sessionId),
+				"mcp.save": ({ folder, scope, name, spec }) => {
+					saveMcpServer(mcpFile(scope, folder), name, spec);
+					return null;
+				},
+				"mcp.remove": ({ folder, scope, name }) => {
+					removeMcpServer(mcpFile(scope, folder), name);
+					return null;
+				},
+				// As the CLI's /mcp: "server" writes the file that defines the server (or the project's override of it),
+				// "project" a project override of a global server.
+				"mcp.setEnabled": ({ folder, name, enabled, where }) => {
+					const server = mcpServer(folder, name);
+					if (where === "project") {
+						if (server.scope !== "global") throw new Error(`${name} is the project's own server.`);
+						patchMcpServer(mcpFile("project", folder), name, { enabled }, true);
+					} else if (server.override) {
+						patchMcpServer(mcpFile("project", folder), name, { enabled }, true);
+					} else {
+						patchMcpServer(server.file, name, { enabled }, false);
+					}
+					return null;
+				},
+				"mcp.setExposure": ({ folder, name, exposure }) => {
+					const server = mcpServer(folder, name);
+					if (server.override) patchMcpServer(mcpFile("project", folder), name, { exposure }, true);
+					else patchMcpServer(server.file, name, { exposure }, false);
+					return null;
+				},
+				"mcp.log": ({ name }) => {
+					const file = join(agentDir, "mcp.log");
+					return { file, lines: readServerLog(file, name) };
+				},
+				"mcp.command": ({ sessionId, name, action }) => {
+					host.mcpCommand(sessionId, action, name);
+					return null;
+				},
+				"hooks.read": ({ folder }) => readHooks(agentDir, projectOf(folder)),
 				"auth.signIn": ({ providerId, method }, window) => ({
 					signInId: signIns.start(providerId, method, window.webContents),
 				}),
@@ -957,6 +1116,7 @@ function start(options: AppOptions): void {
 				if (stream === "workspaces") return workspacesStream;
 				if (stream === "models") return models.stream;
 				if (stream === "settings") return settingsStream;
+				if (stream === "packages") return extensions.stream;
 				if (stream === "session" && typeof key === "string") return host.stream(key);
 				if (stream === "signIn" && typeof key === "string") return signIns.stream(key);
 				if (stream === "side" && typeof key === "string") return host.sideStream(key);

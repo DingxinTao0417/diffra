@@ -13,6 +13,7 @@ import {
 	type TranscriptContext,
 } from "@diffra-ai/ai";
 import { builtInExtensions, DEFAULT_COMPACTION_SETTINGS, type InlineExtension, ModelRuntime } from "@diffra-ai/cli";
+import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Decision } from "../shared/decisions.ts";
 import {
@@ -1346,5 +1347,87 @@ describe("SessionHost files", () => {
 		expect(command).toMatch(/^(& )?nano '\+3' (")?\$(env:)?DIFFRA_EDITOR_TARGET(")?$/);
 		expect(command).not.toContain("hello.txt");
 		expect(spawned[0]?.env.DIFFRA_EDITOR_TARGET).toBe(file);
+	});
+});
+
+describe("SessionHost extensions", () => {
+	it("lists what a session's extensions report, each once: a failed load, a handler's error and terminal-only UI", async () => {
+		const broken: InlineExtension = {
+			name: "broken",
+			factory: () => {
+				throw new Error("no luck");
+			},
+		};
+		const vimMode: InlineExtension = {
+			name: "vim-mode",
+			factory: (diffra) => {
+				diffra.registerCommand("vim", {
+					handler: async (_args, ctx) => {
+						ctx.ui.setEditorComponent(() => {
+							throw new Error("The desktop never calls it.");
+						});
+						ctx.ui.setEditorComponent(() => {
+							throw new Error("The desktop never calls it.");
+						});
+					},
+				});
+				diffra.on("before_agent_start", () => {
+					throw new Error("Cannot read properties of undefined");
+				});
+			},
+		};
+		const { host } = start([fauxAssistantMessage("Hello.")], [broken, vimMode]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "/vim");
+		host.prompt(id, "Hi");
+		await vi.waitFor(() => expect(view.current().running).toBe(false));
+		await vi.waitFor(() => expect(host.issues(null)).toHaveLength(3));
+		expect(host.issues(workspace.folder)).toEqual([
+			{ kind: "load-error", path: expect.stringContaining("broken"), error: expect.stringContaining("no luck") },
+			{ kind: "desktop", what: "editor", key: null },
+			{
+				kind: "runtime-error",
+				path: expect.stringContaining("vim-mode"),
+				event: "before_agent_start",
+				error: "Cannot read properties of undefined",
+				stack: expect.any(String),
+			},
+		]);
+		expect(host.issues(join(root, "elsewhere"))).toEqual([]);
+	});
+
+	it("reports a prompt template that two scopes name alike as a conflict", async () => {
+		for (const folder of [join(root, "agent", "prompts"), join(workspace.folder, ".diffra", "prompts")]) {
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(join(folder, "review.md"), "Review the changes.");
+		}
+		const { host } = start([]);
+		await host.create(workspace.id, workspace.folder);
+		expect(host.issues(null)).toEqual([{ kind: "conflict", text: expect.stringContaining("review") }]);
+	});
+
+	it("knows the MCP tools a session registered and whether codemode reaches them, and reloads idle sessions", async () => {
+		const server: InlineExtension = (diffra) => {
+			diffra.registerTool({
+				name: "mcp__local_echo__echo",
+				label: "echo",
+				description: "Echoes",
+				parameters: Type.Object({}),
+				exposure: "codemode",
+				namespace: { name: "mcp__local_echo", aliases: ["local-echo"] },
+				execute: async () => ({ content: [{ type: "text", text: "echo" }], details: undefined }),
+			});
+		};
+		const { host } = start([], [server]);
+		const id = await host.create(workspace.id, workspace.folder);
+		expect(host.mcpState(id)).toEqual({
+			tools: [{ namespace: "mcp__local_echo", exposure: "codemode" }],
+			indirect: false,
+		});
+		expect(host.sessionsIn(workspace.folder).map((session) => session.id)).toEqual([id]);
+		expect(await host.reloadResources(workspace.folder)).toEqual({ reloaded: 1, busy: 0 });
+		expect(await host.reloadResources(join(root, "elsewhere"))).toEqual({ reloaded: 0, busy: 0 });
+		expect(host.mcpState(id).tools).toHaveLength(1);
 	});
 });

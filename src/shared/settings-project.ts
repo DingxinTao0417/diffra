@@ -5,11 +5,12 @@ import type { WorkspacesSnapshot } from "./ipc.ts";
 /** Where the user was before opening Settings. */
 export type SettingsOrigin = { kind: "session"; sessionId: string } | { kind: "workspace"; workspaceId: string | null };
 
-/** The project the pages show, and what it comes from. */
+/** The project the pages show, and what it comes from: the session's id when it is a session's folder. */
 export interface SettingsProject {
 	folder: string;
 	name: string;
 	source: "session" | "workspace";
+	sessionId: string | null;
 }
 
 /** The session's folder, else the workspace's (the most recent when none is named); null without one. */
@@ -18,13 +19,18 @@ export function settingsProject(origin: SettingsOrigin, snapshot: WorkspacesSnap
 		const session = snapshot.sessions.find(({ id }) => id === origin.sessionId);
 		if (session) {
 			const workspace = snapshot.workspaces.find(({ id }) => id === session.workspaceId);
-			return { folder: session.cwd, name: workspace?.name ?? lastSegment(session.cwd), source: "session" };
+			return {
+				folder: session.cwd,
+				name: workspace?.name ?? lastSegment(session.cwd),
+				source: "session",
+				sessionId: session.id,
+			};
 		}
 	}
 	const named = origin.kind === "workspace" ? origin.workspaceId : null;
 	const workspace = snapshot.workspaces.find(({ id }) => id === named) ?? snapshot.workspaces[0];
 	if (!workspace || workspace.missing) return null;
-	return { folder: workspace.folder, name: workspace.name, source: "workspace" };
+	return { folder: workspace.folder, name: workspace.name, source: "workspace", sessionId: null };
 }
 
 function lastSegment(folder: string): string {

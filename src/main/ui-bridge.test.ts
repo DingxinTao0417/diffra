@@ -15,6 +15,7 @@ function bridge(trusted = true) {
 		trusted: () => trusted,
 		status: (key, text) => shown.push(`status ${key}: ${text ?? "-"}`),
 		widget: (key, lines) => shown.push(`widget ${key}: ${lines?.join("|") ?? "-"}`),
+		unsupported: (what, key) => shown.push(`unsupported ${what}${key ? ` ${key}` : ""}`),
 	});
 	const open = (): Decision => {
 		const decision = decisions.list()[0];
@@ -337,7 +338,7 @@ describe("extension dialogs", () => {
 		expect(notices).toEqual(["info: Saved", "info: Careful"]);
 	});
 
-	it("passes statuses and widgets of lines on for Monitor, and leaves component widgets out", () => {
+	it("passes statuses and widgets of lines on for Monitor, and reports component widgets as unsupported", () => {
 		const { ui, shown } = bridge();
 		ui.setStatus("deploy", "staging is up");
 		ui.setStatus("deploy", undefined);
@@ -348,7 +349,25 @@ describe("extension dialogs", () => {
 			"status deploy: staging is up",
 			"status deploy: -",
 			"widget checks: lint|e2e",
+			"unsupported widget fancy",
 			"widget checks: -",
+		]);
+	});
+
+	it("reports the terminal-only calls the desktop does not host, and nothing for clearing them", async () => {
+		const { ui, shown } = bridge();
+		const component = () => ({ render: () => [], invalidate: () => {} });
+		ui.setFooter(component);
+		ui.setFooter(undefined);
+		ui.setHeader(component);
+		ui.setEditorComponent(undefined);
+		ui.onTerminalInput(() => undefined)();
+		expect(await ui.custom(component)).toBeUndefined();
+		expect(shown).toEqual([
+			"unsupported footer",
+			"unsupported header",
+			"unsupported terminal-input",
+			"unsupported custom",
 		]);
 	});
 });

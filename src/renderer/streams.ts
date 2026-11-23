@@ -2,6 +2,7 @@
 // while some component reads it and stops when the last one unmounts; it holds no state while stopped.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { applyBrowserLogEvent, type BrowserLog } from "../shared/browser.ts";
+import type { PackageTask } from "../shared/extensions.ts";
 import type { AppCommand, DesktopSettings, StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
 import type { ModelsSnapshot, SignInState } from "../shared/models.ts";
 import {
@@ -87,6 +88,13 @@ const settings = new StreamStore("settings", null, (_state, event) => event);
 /** The desktop's own settings, such as the transcript detail level; null until main has sent them. */
 export function useDesktopSettings(): DesktopSettings | null {
 	return useSyncExternalStore(settings.subscribe, settings.getSnapshot);
+}
+
+const packages = new StreamStore("packages", null, (_state, event) => event);
+
+/** The package install, update or removal that runs or ran last; null until main has sent it. */
+export function usePackageTask(): PackageTask | null {
+	return useSyncExternalStore(packages.subscribe, packages.getSnapshot);
 }
 
 const sessions = new Map<string, StreamStore<"session">>();

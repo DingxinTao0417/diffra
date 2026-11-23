@@ -4,7 +4,7 @@
 import { type Static, type TSchema, Type } from "typebox";
 import type { Language } from "./ipc.ts";
 
-/** The settings pages, in the navigation's order; Extensions, Hooks, About and Report are not built yet. */
+/** The settings pages, in the navigation's order (MCP servers is a tab of Extensions); About and Report are not built yet. */
 export const SETTINGS_PAGES = [
 	"general",
 	"appearance",
@@ -16,6 +16,9 @@ export const SETTINGS_PAGES = [
 	"memory",
 	"worktrees",
 	"instructions",
+	"extensions",
+	"mcp",
+	"hooks",
 ] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
@@ -299,5 +302,9 @@ export const SettingsFileSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("instruction"), path: Type.String({ minLength: 1, maxLength: 4096 }) }),
 	Type.Object({ kind: Type.Literal("subagent"), path: Type.String({ minLength: 1, maxLength: 4096 }) }),
 	Type.Object({ kind: Type.Literal("lsp") }),
+	Type.Object({ kind: Type.Literal("skill"), path: Type.String({ minLength: 1, maxLength: 4096 }) }),
+	Type.Object({ kind: Type.Literal("prompt"), path: Type.String({ minLength: 1, maxLength: 4096 }) }),
+	Type.Object({ kind: Type.Literal("mcp"), scope: Type.Union([Type.Literal("global"), Type.Literal("project")]) }),
+	Type.Object({ kind: Type.Literal("mcp-log") }),
 ]);
 export type SettingsFile = Static<typeof SettingsFileSchema>;

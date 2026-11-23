@@ -314,9 +314,9 @@ test("opens Settings with Ctrl comma, lists the pages not built yet, and goes ba
 	await page.keyboard.press(`${mod}+Comma`);
 	const nav = page.getByRole("navigation", { name: "Settings" });
 	await expect(nav.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
-	await expect(nav.getByRole("button", { name: "Hooks" })).toBeDisabled();
-	await nav.getByRole("textbox", { name: "Search settings" }).fill("hook");
-	await expect(nav.getByRole("button", { name: "Hooks" })).toBeVisible();
+	await expect(nav.getByRole("button", { name: "About & updates" })).toBeDisabled();
+	await nav.getByRole("textbox", { name: "Search settings" }).fill("about");
+	await expect(nav.getByRole("button", { name: "About & updates" })).toBeVisible();
 	await expect(nav.getByRole("button", { name: "General" })).toBeHidden();
 	await nav.getByRole("button", { name: "← Back to sessions" }).click();
 	await expect(transcript(page).getByText("Echo: before settings")).toBeVisible();

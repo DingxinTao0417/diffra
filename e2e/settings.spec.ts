@@ -139,9 +139,9 @@ test("Settings opens on General, and every built page shows its board's states",
 		.click();
 	await expect.poll(async () => (await startedEditors(app))?.at(-1)?.target).toBe(join(project, "AGENTS.md"));
 
-	// Pages of S11b and S13 stay listed but disabled.
-	await expect(nav(page).getByRole("button", { name: "Extensions" })).toBeDisabled();
-	await expect(nav(page).getByRole("button", { name: "Hooks" })).toBeDisabled();
+	// Pages of S13 stay listed but disabled.
+	await expect(nav(page).getByRole("button", { name: "About & updates" })).toBeDisabled();
+	await expect(nav(page).getByRole("button", { name: "Report a problem" })).toBeDisabled();
 	expect(errors).toEqual([]);
 	await close();
 });

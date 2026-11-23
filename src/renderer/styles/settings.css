@@ -302,3 +302,116 @@
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+
+/* Settings › Extensions, MCP servers and Hooks. */
+.install-source {
+	flex: 1 1 360px;
+	width: auto;
+}
+.install-note {
+	margin: 0 16px 14px;
+}
+.dot.run {
+	background: var(--accent);
+	box-shadow: 0 0 0 3px var(--accent-bg);
+}
+/* The SDK reports no install progress, so the bar sweeps instead of filling. */
+.bar {
+	flex: none;
+	width: 160px;
+	height: 6px;
+	border-radius: 999px;
+	background: var(--surface2);
+	overflow: hidden;
+}
+.bar > i {
+	display: block;
+	height: 100%;
+	background: var(--accent);
+	border-radius: inherit;
+}
+.bar.busy > i {
+	width: 40%;
+	animation: bar-sweep 1.4s ease-in-out infinite;
+}
+@keyframes bar-sweep {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(250%);
+	}
+}
+.builtin-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: 10px 20px;
+}
+.issue {
+	align-items: stretch;
+	gap: 6px;
+}
+.issue-stack {
+	margin: 0;
+	padding: 8px 10px;
+	max-height: 240px;
+	overflow: auto;
+	border-radius: 8px;
+	background: var(--surface2);
+	white-space: pre-wrap;
+}
+.choose-group {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.choose-row {
+	cursor: pointer;
+}
+.mcp-list {
+	flex: 1 1 300px;
+	max-width: 360px;
+}
+.mcp-list .li {
+	padding: 0;
+}
+.mcp-item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 10px 16px;
+	border: 0;
+	background: none;
+	color: var(--text);
+	font-size: 13px;
+	text-align: left;
+	cursor: pointer;
+}
+.mcp-item-text {
+	gap: 2px;
+	min-width: 0;
+}
+.mcp-card {
+	flex: 2 1 460px;
+	min-width: 0;
+}
+.mcp-facts {
+	gap: 8px 24px;
+}
+.mcp-wrap {
+	overflow-wrap: anywhere;
+}
+.mcp-log {
+	margin: 0;
+	padding: 10px 12px;
+	max-height: 260px;
+	overflow: auto;
+	border-radius: 8px;
+	background: var(--surface2);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.tbl.hooks-table {
+	min-width: 700px;
+}

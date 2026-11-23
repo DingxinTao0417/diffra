@@ -21,6 +21,9 @@ export const PAGE_LABELS: Record<SettingsPage, StringKey> = {
 	memory: "settings.memory",
 	worktrees: "settings.worktrees",
 	instructions: "settings.instructions",
+	extensions: "settings.extensions",
+	mcp: "extensions.mcp",
+	hooks: "settings.hooks",
 };
 
 const GROUPS: ReadonlyArray<{
@@ -50,8 +53,8 @@ const GROUPS: ReadonlyArray<{
 		label: "settings.groupCustomize",
 		pages: [
 			{ page: "instructions", label: "settings.instructions" },
-			{ page: null, label: "settings.extensions" },
-			{ page: null, label: "settings.hooks" },
+			{ page: "extensions", label: "settings.extensions" },
+			{ page: "hooks", label: "settings.hooks" },
 		],
 	},
 	{
@@ -104,21 +107,25 @@ export function SettingsNav({ page, onBack }: { page: SettingsPage; onBack: () =
 				return (
 					<section key={group.label} className="col g4 snav-group" aria-label={t(group.label)}>
 						<div className="eyebrow">{t(group.label)}</div>
-						{pages.map((entry) => (
-							<button
-								type="button"
-								key={entry.label}
-								className={entry.page === page ? "snav-i on" : "snav-i"}
-								aria-current={entry.page === page ? "page" : undefined}
-								disabled={entry.page === null}
-								title={entry.page === null ? t("settings.notBuilt") : undefined}
-								onClick={() => {
-									if (entry.page) actions.navigate({ kind: "settings", page: entry.page });
-								}}
-							>
-								{t(entry.label)}
-							</button>
-						))}
+						{pages.map((entry) => {
+							// MCP servers is a tab of Extensions.
+							const current = entry.page === page || (entry.page === "extensions" && page === "mcp");
+							return (
+								<button
+									type="button"
+									key={entry.label}
+									className={current ? "snav-i on" : "snav-i"}
+									aria-current={current ? "page" : undefined}
+									disabled={entry.page === null}
+									title={entry.page === null ? t("settings.notBuilt") : undefined}
+									onClick={() => {
+										if (entry.page) actions.navigate({ kind: "settings", page: entry.page });
+									}}
+								>
+									{t(entry.label)}
+								</button>
+							);
+						})}
 					</section>
 				);
 			})}
