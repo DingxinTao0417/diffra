@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CHANNEL_EVENT } from "../shared/channels.ts";
 import type { WindowState } from "../shared/ipc.ts";
 import { Stream, type StreamTarget } from "./streams.ts";
@@ -22,7 +22,7 @@ function target(id: number) {
 describe("Stream", () => {
 	it("numbers events in order and sends them to every subscriber", () => {
 		let state: WindowState = { focused: true, fullscreen: false };
-		const stream = new Stream("window", () => state);
+		const stream = new Stream("window", null, () => state);
 		const a = target(1);
 		const b = target(2);
 		expect(stream.subscribe(a.value)).toEqual({ seq: 0, snapshot: state });
@@ -31,8 +31,8 @@ describe("Stream", () => {
 		stream.publish(state);
 		stream.publish({ focused: false, fullscreen: true });
 		const expected = [
-			{ stream: "window", seq: 1, event: { focused: false, fullscreen: false } },
-			{ stream: "window", seq: 2, event: { focused: false, fullscreen: true } },
+			{ stream: "window", key: null, seq: 1, event: { focused: false, fullscreen: false } },
+			{ stream: "window", key: null, seq: 2, event: { focused: false, fullscreen: true } },
 		];
 		expect(a.sent).toEqual(expected);
 		expect(b.sent).toEqual(expected);
@@ -40,7 +40,7 @@ describe("Stream", () => {
 
 	it("gives a late subscriber the current snapshot with the last event number it covers", () => {
 		let state: WindowState = { focused: true, fullscreen: false };
-		const stream = new Stream("window", () => state);
+		const stream = new Stream("window", null, () => state);
 		state = { focused: false, fullscreen: false };
 		stream.publish(state);
 		const late = target(1);
@@ -49,7 +49,7 @@ describe("Stream", () => {
 	});
 
 	it("stops sending after unsubscribe and after the target is destroyed", () => {
-		const stream = new Stream("window", () => ({ focused: true, fullscreen: false }));
+		const stream = new Stream("window", null, () => ({ focused: true, fullscreen: false }));
 		const a = target(1);
 		const b = target(2);
 		stream.subscribe(a.value);
@@ -62,11 +62,38 @@ describe("Stream", () => {
 	});
 
 	it("subscribing twice does not send events twice", () => {
-		const stream = new Stream("window", () => ({ focused: true, fullscreen: false }));
+		const stream = new Stream("window", null, () => ({ focused: true, fullscreen: false }));
 		const a = target(1);
 		stream.subscribe(a.value);
 		stream.subscribe(a.value);
 		stream.publish({ focused: false, fullscreen: false });
 		expect(a.sent).toHaveLength(1);
+	});
+
+	// React's StrictMode (and a quick remount) subscribes again before the first unsubscribe arrives.
+	it("keeps sending to a window until each of its subscriptions has ended", () => {
+		const stream = new Stream("window", null, () => ({ focused: true, fullscreen: false }));
+		const a = target(1);
+		const once = vi.spyOn(a.value, "once");
+		stream.subscribe(a.value);
+		stream.subscribe(a.value);
+		stream.unsubscribe(1);
+		stream.publish({ focused: false, fullscreen: false });
+		expect(a.sent).toHaveLength(1);
+		stream.unsubscribe(1);
+		stream.subscribe(a.value);
+		stream.unsubscribe(1);
+		stream.publish({ focused: true, fullscreen: false });
+		expect(a.sent).toHaveLength(1);
+		expect(once).toHaveBeenCalledTimes(1);
+	});
+
+	it("tags messages with the instance's key, so one renderer can follow several sessions", () => {
+		const snapshot = { items: [], running: false, queue: { steering: [], followUp: [] }, model: null };
+		const stream = new Stream("session", "s-1", () => snapshot);
+		const a = target(1);
+		stream.subscribe(a.value);
+		stream.publish({ kind: "run", running: true });
+		expect(a.sent).toEqual([{ stream: "session", key: "s-1", seq: 1, event: { kind: "run", running: true } }]);
 	});
 });

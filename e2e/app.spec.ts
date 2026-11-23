@@ -13,7 +13,11 @@ const windows = process.platform === "win32";
 async function launch(state?: string) {
 	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
 	if (state !== undefined) writeFileSync(join(dir, "desktop-state.json"), state);
-	const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`] });
+	// The agent folder points into the test's own folder, so nothing can reach the user's ~/.diffra.
+	const app = await electron.launch({
+		args: [root, `--user-data-dir=${dir}`],
+		env: { ...process.env, DIFFRA_CODING_AGENT_DIR: join(dir, "agent") },
+	});
 	const page = await app.firstWindow();
 	const errors: string[] = [];
 	page.on("console", (message) => {
@@ -39,7 +43,11 @@ test("opens the frame: window bar, sidebar and the inset card", async () => {
 	await expect(page.getByRole("button", { name: "Toggle sidebar" })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
 	await expect(page.getByText("No workspaces yet")).toBeVisible();
-	await expect(page.getByText("Version 0.0.0")).toBeVisible();
+	await expect(page.getByRole("button", { name: "Open folder" })).toBeVisible();
+	// Launched from the project folder, the app reads its version from package.json.
+	expect(await page.evaluate(() => window.diffra.request("app.info", {}))).toMatchObject({
+		value: { version: "0.0.0" },
+	});
 	if (windows) {
 		for (const label of ["File", "Edit", "View", "Help"]) {
 			await expect(page.getByRole("button", { name: label, exact: true })).toBeVisible();
@@ -104,7 +112,10 @@ test("tells the renderer when the window enters and leaves full screen", async (
 test("saves the window size when the window closes", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
 	writeFileSync(join(dir, "desktop-state.json"), english);
-	const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`] });
+	const app = await electron.launch({
+		args: [root, `--user-data-dir=${dir}`],
+		env: { ...process.env, DIFFRA_CODING_AGENT_DIR: join(dir, "agent") },
+	});
 	await app.firstWindow();
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setBounds({ width: 1200, height: 800 }));
 	await app.close();

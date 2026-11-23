@@ -102,14 +102,76 @@ button {
 	flex: none;
 	display: flex;
 	flex-direction: column;
+	min-height: 0;
+}
+.side-top {
+	display: flex;
+	flex-direction: column;
 	gap: 12px;
-	padding: 12px;
+	padding: 12px 12px 10px;
+}
+.side-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 4px 8px 12px;
 }
 .brand {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	font-weight: 600;
+}
+.grp {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+.grp-h {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 4px 4px 8px;
+	font-size: 12px;
+}
+.grp-name {
+	flex: 1 1 auto;
+	font-weight: 600;
+}
+.ws {
+	width: 18px;
+	height: 18px;
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 5px;
+	background: var(--accent-solid);
+	color: #fff;
+	font-size: 10px;
+	font-weight: 700;
+}
+.sess {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	padding: 6px 8px;
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	color: var(--text);
+	text-align: left;
+	cursor: pointer;
+}
+.sess:hover {
+	background: var(--hover);
+}
+.sess.on {
+	background: var(--accent-bg);
 }
 .logo {
 	width: 22px;
@@ -144,21 +206,4 @@ button {
 }
 .shell > .card:first-child {
 	margin-left: 4px;
-}
-.home {
-	margin: auto;
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 8px;
-	padding-bottom: 80px;
-}
-.home h1 {
-	margin: 4px 0 0;
-	font-size: 22px;
-	font-weight: 650;
-}
-.home p {
-	margin: 0;
-	color: var(--muted);
 }

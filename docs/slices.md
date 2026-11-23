@@ -21,6 +21,9 @@ These changes land in diffra-cli, are released, and the pinned `@diffra-ai/cli` 
 | C5 | Structured plan approval from `exit_plan_mode`: the plan text and file, the choices (back to the previous mode, auto-approve, run as a goal, keep planning with feedback) and the model to implement with. | S4 |
 | C6 | Per-turn file snapshots and an "undo this turn" operation, refused when a later turn changed the same files. | S5 |
 | C7 | Background mode for bash: start a command without waiting, list running ones, read their output, stop them; events for start, output and exit. | S6, S8 |
+| C8 | The SDK exports `builtInExtensions`, so hosts load what the CLI loads (approval modes, hooks, MCP, subagents, todo, memory, goals, loops), and `theme`, for hosts that implement `ExtensionUIContext`. | S1 |
+
+Released: C1 in 0.1.3, C8 in 0.1.4.
 
 ## S0 Foundation
 
@@ -34,7 +37,7 @@ Boards: the window frame of every board (window bar on Windows and macOS, inset 
 
 Carry-over:
 
-- S1: File menu items for sessions (New session, New window) and Back / Forward history in the window bar; both are disabled or absent until there is something to navigate.
+- S2 (moved from S1, which did not include it): File menu items for sessions (New session, New window) and Back / Forward history in the window bar; both are disabled or absent until there is something to navigate.
 - S11: the language setting in Settings › General (the store and the resolution already exist; only the UI is missing).
 - S13: keep running in the tray when the last window closes (S0 quits on Windows, stays open on macOS as usual), and Help › About Diffra.
 - Before S0 is done: check on the Mac that the traffic lights sit in the window bar and move out in full screen, and on Windows that the system's minimize, maximize and close buttons follow light and dark mode and that File, Edit, View and Help open their menus under the buttons.
@@ -43,14 +46,24 @@ Carry-over:
 
 Boards: 会话主界面（运行中） (sidebar with one workspace, transcript, composer), 转录 (basic).
 
-Core prerequisites: C1.
+Core prerequisites: C1, C8.
 
 - SessionHost: `createAgentSessionRuntime` per open session, extension UI bridge bound as `desktop`, runtime replacement rebinding.
 - Transcript: user and assistant messages with markdown, timeline groups (live, collapsed when done), basic tool rows.
 - Composer: send, stop, steer and queue while running, model shown.
 - End-to-end: a faux-provider session runs a turn with tool calls and stops cleanly.
 
-Carry-over: none yet.
+Built: sessions load the CLI's built-in extensions; a folder is trusted only as far as the CLI already decided (its stored decision, no project resources, or the "always" default). Opening a folder adds it as a workspace (the most recent first). Main maps SDK events to transcript events, streams assistant text as deltas, and keeps the snapshot with the same reducer the renderer uses. The e2e build (`--mode e2e`) adds `out/main/test-entry.js` with the faux model.
+
+Carry-over:
+
+- S2: sessions from earlier runs and from the CLI in the sidebar (S1 lists the sessions opened in this run); the project trust dialog; workspace name, icon and color; the missing-folder dialog.
+- S3: the model on the home page and the model menu (S1 shows the model only inside a session, read-only).
+- S4: answering extension requests. S1 cancels `select`, `confirm`, `input` and `editor` at once with a notice, so in the Ask approval mode every approval is denied until S4.
+- S5: thinking and the transcript detail setting; code highlighting with `shiki` (moved from S1); notices for compaction, retries and summaries; custom messages (bash runs, branch and compaction summaries); the elapsed time in the live group header; per-step labels and icons instead of raw tool names.
+- S6: `setStatus` and `setWidget` in the Monitor pane (S1 ignores them).
+- S13: ask before quitting while a run goes on (S1 stops every session without asking).
+- Before S1 is done: run a real session on Windows and on the Mac (open a folder, a turn with tool calls, steer, queue, stop).
 
 ## S2 Workspaces and sessions
 

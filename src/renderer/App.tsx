@@ -22,7 +22,9 @@ export function App() {
 		let stop: (() => void) | undefined;
 		let unmounted = false;
 		window.diffra
-			.subscribe("window", (update) => setWindowState(update.kind === "snapshot" ? update.snapshot : update.event))
+			.subscribe("window", null, (update) =>
+				setWindowState(update.kind === "snapshot" ? update.snapshot : update.event),
+			)
 			.then((unsubscribe) => {
 				if (unmounted) unsubscribe();
 				else stop = unsubscribe;

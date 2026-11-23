@@ -7,6 +7,11 @@ function dispatcher(overrides: Partial<Handlers<string>> = {}) {
 	const handlers: Handlers<string> = {
 		"app.info": () => info,
 		"app.menu": () => null,
+		"workspace.pickFolder": () => null,
+		"session.create": () => ({ sessionId: "s1" }),
+		"session.prompt": () => null,
+		"session.followUp": () => null,
+		"session.abort": () => null,
 		...overrides,
 	};
 	return createDispatcher(handlers);

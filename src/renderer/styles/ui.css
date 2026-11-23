@@ -1,0 +1,155 @@
+/* Shared pieces from the design canvas: buttons, badges, status marks and text helpers. */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 32px;
+	padding: 0 12px;
+	border-radius: 8px;
+	border: 1px solid var(--border2);
+	background: var(--surface);
+	color: var(--text);
+	font-weight: 520;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.btn:hover {
+	background: var(--hover);
+}
+.btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.btn.primary {
+	background: var(--accent-solid);
+	border-color: transparent;
+	color: #fff;
+}
+.btn.primary:hover:not(:disabled) {
+	filter: brightness(1.08);
+}
+.btn.ghost {
+	background: transparent;
+	border-color: transparent;
+}
+.btn.ghost:hover {
+	background: var(--hover);
+}
+.btn.danger {
+	color: var(--err);
+}
+.btn.sm {
+	height: 26px;
+	padding: 0 8px;
+	font-size: 12px;
+	border-radius: 6px;
+}
+.btn.sm.icon {
+	width: 26px;
+	padding: 0;
+}
+.btn.block {
+	width: 100%;
+}
+.link {
+	border: 0;
+	padding: 0;
+	background: none;
+	color: var(--accent);
+	font: inherit;
+	cursor: pointer;
+}
+.link:hover {
+	text-decoration: underline;
+}
+
+.badge {
+	display: inline-flex;
+	align-items: center;
+	height: 20px;
+	padding: 0 7px;
+	border-radius: 6px;
+	font-size: 11px;
+	font-weight: 620;
+	background: var(--surface2);
+	color: var(--muted);
+	white-space: nowrap;
+	flex: none;
+}
+.badge.b-acc {
+	background: var(--accent-bg);
+	color: var(--accent);
+}
+
+.dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	display: inline-block;
+	flex: none;
+	background: var(--faint);
+}
+.dot.err {
+	background: var(--err);
+}
+.dot.hollow {
+	background: transparent;
+	border: 1.5px solid var(--faint);
+}
+.spin {
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	border: 2px solid var(--accent-bg);
+	border-top-color: var(--accent);
+	display: inline-block;
+	flex: none;
+	animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.spin {
+		animation-duration: 3s;
+	}
+}
+
+.h1 {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+.h2 {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 620;
+}
+.mono {
+	font-family: var(--mono);
+}
+.muted {
+	color: var(--muted);
+}
+.faint {
+	color: var(--faint);
+}
+.xs {
+	font-size: 11px;
+}
+.ell {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.grow {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.sp {
+	flex: 1 1 auto;
+}

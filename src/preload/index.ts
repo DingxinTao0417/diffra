@@ -1,7 +1,15 @@
 // Exposes the typed bridge as `window.diffra`; the renderer never gets ipcRenderer itself.
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from "electron";
 import { CHANNEL_EVENT, CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
-import type { DiffraBridge, Platform, StreamMessage, StreamName, Streams, StreamUpdate } from "../shared/ipc.ts";
+import type {
+	DiffraBridge,
+	Platform,
+	StreamKey,
+	StreamMessage,
+	StreamName,
+	Streams,
+	StreamUpdate,
+} from "../shared/ipc.ts";
 
 /**
  * Listens before asking for the snapshot and holds events until it arrives. The subscriber then gets
@@ -9,6 +17,7 @@ import type { DiffraBridge, Platform, StreamMessage, StreamName, Streams, Stream
  */
 async function subscribe<S extends StreamName>(
 	stream: S,
+	key: StreamKey<S>,
 	onUpdate: (update: StreamUpdate<S>) => void,
 ): Promise<() => void> {
 	let last = -1;
@@ -19,12 +28,12 @@ async function subscribe<S extends StreamName>(
 		onUpdate({ kind: "event", event: message.event });
 	};
 	const listener = (_event: IpcRendererEvent, message: StreamMessage<S>) => {
-		if (message.stream !== stream) return;
+		if (message.stream !== stream || message.key !== key) return;
 		if (last < 0) held.push(message);
 		else deliver(message);
 	};
 	ipcRenderer.on(CHANNEL_EVENT, listener);
-	const { seq, snapshot } = (await ipcRenderer.invoke(CHANNEL_SUBSCRIBE, stream)) as {
+	const { seq, snapshot } = (await ipcRenderer.invoke(CHANNEL_SUBSCRIBE, stream, key)) as {
 		seq: number;
 		snapshot: Streams[S]["snapshot"];
 	};
@@ -33,7 +42,7 @@ async function subscribe<S extends StreamName>(
 	for (const message of held) deliver(message);
 	return () => {
 		ipcRenderer.removeListener(CHANNEL_EVENT, listener);
-		ipcRenderer.send(CHANNEL_UNSUBSCRIBE, stream);
+		ipcRenderer.send(CHANNEL_UNSUBSCRIBE, stream, key);
 	};
 }
 

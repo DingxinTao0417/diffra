@@ -50,7 +50,7 @@ export function createMainWindow(options: WindowOptions): BrowserWindow {
 
 	const contentsId = window.webContents.id;
 	const read = () => ({ focused: window.isFocused(), fullscreen: window.isFullScreen() });
-	const stream = new Stream("window", read);
+	const stream = new Stream("window", null, read);
 	windowStreams.set(contentsId, stream);
 	const publish = () => stream.publish(read());
 	window.on("focus", publish);

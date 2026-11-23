@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { applySessionEvent, type SessionSnapshot } from "./session.ts";
+
+const empty: SessionSnapshot = { items: [], running: false, queue: { steering: [], followUp: [] }, model: null };
+
+describe("applySessionEvent", () => {
+	it("adds items, appends text deltas and replaces changed items", () => {
+		let snapshot = applySessionEvent(empty, { kind: "item_added", item: { kind: "text", id: "a1.0", text: "" } });
+		snapshot = applySessionEvent(snapshot, { kind: "text_delta", id: "a1.0", delta: "Hel" });
+		snapshot = applySessionEvent(snapshot, { kind: "text_delta", id: "a1.0", delta: "lo" });
+		expect(snapshot.items).toEqual([{ kind: "text", id: "a1.0", text: "Hello" }]);
+		const tool = { kind: "tool", id: "t1", name: "read", summary: "a.txt", status: "running", output: "" } as const;
+		snapshot = applySessionEvent(snapshot, { kind: "item_added", item: tool });
+		snapshot = applySessionEvent(snapshot, { kind: "item_changed", item: { ...tool, status: "done", output: "x" } });
+		expect(snapshot.items[1]).toEqual({ ...tool, status: "done", output: "x" });
+	});
+
+	it("never changes the snapshot it is given, and keeps unchanged items as they were", () => {
+		const first = { kind: "user", id: "u1", text: "hi", images: 0 } as const;
+		const before = applySessionEvent(empty, { kind: "item_added", item: first });
+		const after = applySessionEvent(before, { kind: "item_added", item: { kind: "text", id: "a2.0", text: "" } });
+		expect(before.items).toHaveLength(1);
+		expect(after.items[0]).toBe(first);
+		expect(applySessionEvent(after, { kind: "text_delta", id: "a2.0", delta: "x" }).items[0]).toBe(first);
+	});
+
+	it("sets the run state and the queue, and replaces everything on reset", () => {
+		let snapshot = applySessionEvent(empty, { kind: "run", running: true });
+		snapshot = applySessionEvent(snapshot, { kind: "queue", queue: { steering: ["now"], followUp: ["later"] } });
+		expect(snapshot).toMatchObject({ running: true, queue: { steering: ["now"], followUp: ["later"] } });
+		const fresh = { ...empty, model: { provider: "p", id: "m", name: "M" } };
+		expect(applySessionEvent(snapshot, { kind: "reset", snapshot: fresh })).toBe(fresh);
+	});
+});

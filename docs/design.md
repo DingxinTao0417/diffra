@@ -31,7 +31,7 @@ Not built: Linux packages, split view, `!` shell commands in the composer, autom
 | Packaging | electron-builder 26, electron-updater 6 | Builds NSIS on Windows and dmg on macOS locally, notarizes, publishes to GitHub Releases. |
 | Agent | `@diffra-ai/cli`, exact version | The SDK: `createAgentSessionRuntime`, `SessionManager`, `SettingsManager`, `ModelRegistry`, `AuthStorage`. |
 
-Libraries proposed per slice, each approved when its slice starts: `node-pty`, `@xterm/xterm` and `@xterm/addon-fit` (S8), `react-markdown`, `remark-gfm` and `shiki` (S1, S5, S10), `lucide-react` (S0).
+Libraries proposed per slice, each approved when its slice starts: `node-pty`, `@xterm/xterm` and `@xterm/addon-fit` (S8), `react-markdown` and `remark-gfm` (S1), `shiki` (S5, S10), `lucide-react` (S0). `@diffra-ai/ai`, at the same version as the CLI, supplies the faux model to the tests.
 
 ## 3. Processes
 
@@ -58,11 +58,11 @@ The SDK runs in-process instead of through `diffra --mode rpc` because RPC has n
 Two shapes cross the preload bridge.
 
 - Request: `request(name, payload)` returns `{ kind: "ok", value } | { kind: "error", code, message }`. Main validates `payload` against the request's TypeBox schema before doing anything. Names are grouped: `app.*`, `workspace.*`, `session.*`, `settings.*`, `auth.*`, `git.*`, `terminal.*`, `browser.*`, `files.*`.
-- Stream: `subscribe(sessionId)` delivers that session's events in order, each with a sequence number. A new subscriber first gets a snapshot (messages, run state, queued messages, open decision requests, pane requests), then live events from the snapshot's sequence number on.
+- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `workspaces` (workspaces and open sessions), `session` (keyed by the session id). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model; later also open decision requests and pane requests), then live events from the snapshot's sequence number on.
 
-Session requests mirror the SDK: `prompt`, `steer`, `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `compact`, `navigateTree`, `fork`, `export`, `import`, `rename`, `answerDecision`.
+Session requests mirror the SDK: `prompt` (steers when a run goes on), `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `compact`, `navigateTree`, `fork`, `export`, `import`, `rename`, `answerDecision`.
 
-Session events are the SDK's `AgentSessionEvent`s (message updates, tool execution, queue, compaction, retry, `agent_settled`) passed through as data, plus host events: `decision_open`, `decision_closed`, `status`, `widget`, `notify`, `pane_open`.
+Session events are desktop transcript events that main maps from the SDK's `AgentSessionEvent`s: items added and changed, text deltas, run state, queue, and a reset after the SDK replaced the session. Assistant text streams as deltas, never the whole message per token. Main and renderer apply them with one shared reducer, so main's snapshot is what a window builds from the events. Host events follow in later slices: `decision_open`, `decision_closed`, `status`, `widget`, `pane_open`.
 
 One session can show in two windows. Both get the same stream; a decision answered in one window closes in the other.
 
@@ -150,7 +150,8 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 ## 10. Testing
 
 - Unit tests (Vitest): IPC validation, stores, services with fakes for git, pty and the file system.
-- End to end (Playwright `_electron`): the built app driven through its UI. The agent runs on the faux provider exported by `@diffra-ai/ai`, registered by a test-only main entry that is built for tests and never packaged. No real provider keys.
+- End to end (Playwright `_electron`): the built app driven through its UI. The agent runs on the faux provider exported by `@diffra-ai/ai`, registered by a test-only main entry (`src/main/test-entry.ts`) that only `electron-vite build --mode e2e` builds; it is never packaged. Tests point `DIFFRA_CODING_AGENT_DIR` at a temporary folder, and the test entry refuses to start without it, so tests never touch the user's `~/.diffra`. No real provider keys.
+- Unit tests of SessionHost run the real SDK on the faux provider in temporary folders.
 - Every slice adds end-to-end flows for its boards, including the edge states the boards show, and is run by hand on Windows and on the Mac before it is done.
 
 ## 11. Packaging and release

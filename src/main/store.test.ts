@@ -20,7 +20,7 @@ describe("DesktopStore", () => {
 	it("starts from defaults when the file is missing, and writes nothing until a change", () => {
 		const store = DesktopStore.open(file);
 		expect(store.opening).toEqual({ kind: "missing" });
-		expect(store.state).toEqual({ version: 1, settings: { language: "system" } });
+		expect(store.state).toEqual({ version: 2, settings: { language: "system" }, workspaces: [] });
 		expect(existsSync(file)).toBe(false);
 	});
 
@@ -42,11 +42,21 @@ describe("DesktopStore", () => {
 		expect(JSON.parse(readFileSync(file, "utf8")).window.width).toBe(1200);
 	});
 
+	it("reads a version 1 file as version 2 without workspaces, and saves it as version 2", () => {
+		const window = { x: 1, y: 2, width: 1000, height: 700, maximized: true };
+		writeFileSync(file, JSON.stringify({ version: 1, settings: { language: "en" }, window }));
+		const store = DesktopStore.open(file);
+		expect(store.opening).toEqual({ kind: "loaded" });
+		expect(store.state).toEqual({ version: 2, settings: { language: "en" }, window, workspaces: [] });
+		store.update((state) => ({ ...state, workspaces: [{ id: "w1", folder: dir }] }));
+		expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ version: 2, workspaces: [{ id: "w1" }] });
+	});
+
 	it("never writes to a file from a newer version", () => {
-		const newer = `${JSON.stringify({ version: 2, settings: { language: "en", theme: "dark" } })}\n`;
+		const newer = `${JSON.stringify({ version: 3, settings: { language: "en", theme: "dark" } })}\n`;
 		writeFileSync(file, newer);
 		const store = DesktopStore.open(file);
-		expect(store.opening).toEqual({ kind: "newer", version: 2 });
+		expect(store.opening).toEqual({ kind: "newer", version: 3 });
 		expect(store.state.settings.language).toBe("system");
 		store.update((state) => ({ ...state, settings: { language: "zh-CN" } }));
 		expect(store.state.settings.language).toBe("zh-CN");

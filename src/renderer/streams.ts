@@ -1,0 +1,78 @@
+// Stores fed by main's streams, read in components with useSyncExternalStore. A store follows its stream
+// while some component reads it and stops when the last one unmounts; it holds no state while stopped.
+import { useSyncExternalStore } from "react";
+import type { StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
+import { applySessionEvent, type SessionSnapshot } from "../shared/session.ts";
+
+type Snapshot<S extends StreamName> = Streams[S]["snapshot"];
+
+class StreamStore<S extends StreamName> {
+	private readonly stream: S;
+	private readonly key: StreamKey<S>;
+	private readonly reduce: (state: Snapshot<S>, event: Streams[S]["event"]) => Snapshot<S>;
+	private readonly listeners = new Set<() => void>();
+	private state: Snapshot<S> | null = null;
+	// Each start gets a number, so updates and unsubscribers of an earlier start are dropped.
+	private generation = 0;
+	private stop: (() => void) | undefined;
+
+	constructor(stream: S, key: StreamKey<S>, reduce: (state: Snapshot<S>, event: Streams[S]["event"]) => Snapshot<S>) {
+		this.stream = stream;
+		this.key = key;
+		this.reduce = reduce;
+	}
+
+	readonly subscribe = (listener: () => void): (() => void) => {
+		this.listeners.add(listener);
+		if (this.listeners.size === 1) this.start();
+		return () => {
+			this.listeners.delete(listener);
+			if (this.listeners.size === 0) this.end();
+		};
+	};
+
+	readonly getSnapshot = (): Snapshot<S> | null => this.state;
+
+	private start(): void {
+		this.generation += 1;
+		const generation = this.generation;
+		window.diffra
+			.subscribe(this.stream, this.key, (update) => {
+				if (generation !== this.generation) return;
+				// The bridge delivers the snapshot before any event, so state is set when an event arrives.
+				this.state = update.kind === "snapshot" ? update.snapshot : this.reduce(this.state!, update.event);
+				for (const listener of this.listeners) listener();
+			})
+			.then((unsubscribe) => {
+				if (generation === this.generation) this.stop = unsubscribe;
+				else unsubscribe();
+			})
+			.catch((error: unknown) => console.error(`The ${this.stream} stream failed`, error));
+	}
+
+	private end(): void {
+		this.generation += 1;
+		this.stop?.();
+		this.stop = undefined;
+		this.state = null;
+	}
+}
+
+const workspaces = new StreamStore("workspaces", null, (_state, event) => event);
+
+/** The workspaces and open sessions; null until main has sent them. */
+export function useWorkspaces(): WorkspacesSnapshot | null {
+	return useSyncExternalStore(workspaces.subscribe, workspaces.getSnapshot);
+}
+
+const sessions = new Map<string, StreamStore<"session">>();
+
+/** One session's transcript, run state, queue and model; null until main has sent them. */
+export function useSession(id: string): SessionSnapshot | null {
+	let store = sessions.get(id);
+	if (!store) {
+		store = new StreamStore("session", id, applySessionEvent);
+		sessions.set(id, store);
+	}
+	return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}

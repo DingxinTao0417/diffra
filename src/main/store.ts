@@ -1,29 +1,38 @@
-// The desktop's own state (settings the CLI does not share, window layout) in one versioned JSON file.
-// Writes go to a temp file that is renamed into place, so a crash never leaves half a file.
+// The desktop's own state (settings the CLI does not share, workspaces, window layout) in one versioned
+// JSON file. Writes go to a temp file that is renamed into place, so a crash never leaves half a file.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 
-const STATE_VERSION = 1;
+const STATE_VERSION = 2;
+
+const Settings = Type.Object({
+	language: Type.Union([Type.Literal("system"), Type.Literal("zh-CN"), Type.Literal("en")]),
+});
+
+const WindowBounds = Type.Optional(
+	Type.Object({
+		x: Type.Number(),
+		y: Type.Number(),
+		width: Type.Number(),
+		height: Type.Number(),
+		maximized: Type.Boolean(),
+	}),
+);
 
 const StateSchema = Type.Object({
 	version: Type.Literal(STATE_VERSION),
-	settings: Type.Object({
-		language: Type.Union([Type.Literal("system"), Type.Literal("zh-CN"), Type.Literal("en")]),
-	}),
-	window: Type.Optional(
-		Type.Object({
-			x: Type.Number(),
-			y: Type.Number(),
-			width: Type.Number(),
-			height: Type.Number(),
-			maximized: Type.Boolean(),
-		}),
-	),
+	settings: Settings,
+	window: WindowBounds,
+	workspaces: Type.Array(Type.Object({ id: Type.String({ minLength: 1 }), folder: Type.String({ minLength: 1 }) })),
 });
+
+// Version 1 (S0) had no workspaces; it is read as version 2 with none.
+const StateV1Schema = Type.Object({ version: Type.Literal(1), settings: Settings, window: WindowBounds });
 
 export type DesktopState = Static<typeof StateSchema>;
 export type LanguageSetting = DesktopState["settings"]["language"];
+export type StoredWorkspace = DesktopState["workspaces"][number];
 
 /** How the file looked when the store opened it. */
 export type StoreOpening =
@@ -33,9 +42,10 @@ export type StoreOpening =
 	| { kind: "invalid"; movedTo: string };
 
 const validateState = Compile(StateSchema);
+const validateStateV1 = Compile(StateV1Schema);
 
 function defaults(): DesktopState {
-	return { version: STATE_VERSION, settings: { language: "system" } };
+	return { version: STATE_VERSION, settings: { language: "system" }, workspaces: [] };
 }
 
 /** Reads and writes `desktop-state.json`. */
@@ -70,6 +80,9 @@ export class DesktopStore {
 			}
 		}
 		if (validateState.Check(parsed)) return new DesktopStore(file, parsed, { kind: "loaded" });
+		if (validateStateV1.Check(parsed)) {
+			return new DesktopStore(file, { ...parsed, version: STATE_VERSION, workspaces: [] }, { kind: "loaded" });
+		}
 		const movedTo = `${file}.invalid-${now.toISOString().replace(/\D/g, "").slice(0, 14)}`;
 		renameSync(file, movedTo);
 		return new DesktopStore(file, defaults(), { kind: "invalid", movedTo });

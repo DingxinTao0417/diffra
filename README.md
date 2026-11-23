@@ -2,7 +2,7 @@
 
 Desktop app (Windows and macOS) for the [Diffra](https://github.com/DingxinTao0417/diffra-cli) coding agent. It runs Diffra sessions in-process through the `@diffra-ai/cli` SDK and gives them a desktop interface: workspaces and sessions, a transcript, a decision area for approvals and questions, and a right panel with Monitor, Changes, Terminal, Browser, Files, Plan and Side task.
 
-Status: design stage. The code starts with slice S0 in [docs/slices.md](docs/slices.md).
+Status: in development. Slices S0 (window frame) and S1 (first session: open a folder, run a session, steer, queue and stop) are built; [docs/slices.md](docs/slices.md) lists what each slice covers and what is left.
 
 ## Documents
 
@@ -26,6 +26,6 @@ Electron downloads its binary for your platform the first time it runs; `node no
 | `npm run dev` | Run the app with hot reload |
 | `npm run check` | Biome and TypeScript |
 | `npm test` | Unit tests |
-| `npm run test:e2e` | End-to-end tests against the built app |
+| `npm run test:e2e` | End-to-end tests against the built app, with the faux model |
 | `npm run dist:win` | Build the Windows installer (on Windows) |
 | `npm run dist:mac` | Build, sign and notarize the macOS app (on a Mac) |
