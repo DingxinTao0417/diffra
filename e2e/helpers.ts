@@ -57,6 +57,7 @@ export async function launch(
 		writeFileSync(join(dir, "gitconfig"), "[user]\n\tname = Diffra Test\n\temail = test@example.invalid\n");
 	}
 	mkdirSync(join(dir, "tmp"), { recursive: true });
+	mkdirSync(join(dir, "home"), { recursive: true });
 	if (options.settings) {
 		// As the test entry sets up a new agent folder (test-support.ts), with these settings added.
 		mkdirSync(join(dir, "agent"), { recursive: true });
@@ -99,13 +100,17 @@ export async function launch(
 }
 
 // The app's temporary files (the SDK writes background commands' output there) go to the test's folder and go
-// with it; git reads only the test's config, never the machine's identity, hooks or credential helpers.
+// with it; so does its home folder, where the SDK finds the user's own skills (`~/.agents/skills`); git reads only
+// the test's config, never the machine's identity, hooks or credential helpers.
 function isolated(dir: string): Record<string, string> {
 	const temp = join(dir, "tmp");
+	const home = join(dir, "home");
 	return {
 		TEMP: temp,
 		TMP: temp,
 		TMPDIR: temp,
+		HOME: home,
+		USERPROFILE: home,
 		GIT_CONFIG_GLOBAL: join(dir, "gitconfig"),
 		GIT_CONFIG_NOSYSTEM: "1",
 	};
