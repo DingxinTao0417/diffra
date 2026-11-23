@@ -15,7 +15,7 @@ export interface PaneInfo {
 
 export const PANE_INFO: Record<PaneKind, PaneInfo> = {
 	monitor: { label: "pane.monitor", detail: "pane.monitorDetail", shortcut: null, width: 320 },
-	changes: { label: "pane.changes", detail: null, shortcut: { key: "D", shift: true }, width: 600 },
+	changes: { label: "pane.changes", detail: null, shortcut: { key: "D", shift: true }, width: 640 },
 	terminal: { label: "pane.terminal", detail: null, shortcut: { key: "`", shift: false }, width: 600 },
 	browser: { label: "pane.browser", detail: null, shortcut: { key: "B", shift: true }, width: 600 },
 	files: { label: "pane.files", detail: null, shortcut: { key: "E", shift: true }, width: 600 },

@@ -4,8 +4,9 @@
 // runtime keeps its own copy of credentials, models.json and settings: after the app changes them, the
 // host makes every open session read them again. What extensions ask the user waits in each session's
 // decision queue until a window answers it. Each session also has its right panel, what Monitor shows
-// (extension statuses and widgets, background commands, context and cost), its subagents' logs and its
-// side task; sessions get the desktop's own tools (`show_pane`) next to the CLI's built-in extensions.
+// (extension statuses and widgets, background commands, context and cost), its subagents' logs, its side task
+// and the review comments of its Changes pane; sessions get the desktop's own tools (`show_pane`) next to the
+// CLI's built-in extensions.
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -23,6 +24,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@diffra-ai/cli";
+import type { ReviewComment } from "../shared/changes.ts";
 import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
 import type {
 	DecisionAnswer,
@@ -45,14 +47,17 @@ import {
 	type SessionSnapshot,
 } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
+import { draftCommitMessage } from "./commit-message.ts";
 import { DecisionQueue } from "./decisions.ts";
 import { desktopTools } from "./desktop-tools.ts";
+import type { ChangeForMessage } from "./git-service.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
 import { closePane, newPanel, openPane, popPanel, seePane, showPane, togglePanel } from "./panel.ts";
+import { addComment, type NewComment, removeComment, reviewMessage } from "./review.ts";
 import { firstLine } from "./session-catalog.ts";
 import { cacheWarmingState, measureEntries, sessionUsage } from "./session-details.ts";
-import { SideTask } from "./side-task.ts";
+import { fastModel, SideTask } from "./side-task.ts";
 import { Stream } from "./streams.ts";
 import { SubagentLogs } from "./subagents.ts";
 import { TranscriptMapper } from "./transcript.ts";
@@ -189,6 +194,42 @@ export class SessionHost {
 			?.files.find((changed) => shortPath(changed.path, cwd) === path);
 		if (!file) throw new Error(`The turn changed no file ${path}.`);
 		return file.path;
+	}
+
+	/** The files the latest turn that changed files (and was not undone) changed, as absolute paths. */
+	lastTurnFiles(id: string): string[] {
+		const turns = this.require(id).session.getTurnFileChanges();
+		return turns.findLast((turn) => !turn.undone)?.files.map((file) => file.path) ?? [];
+	}
+
+	/** Drafts a commit message for a change with the session's fast model. */
+	draftCommitMessage(id: string, change: ChangeForMessage): Promise<string> {
+		const session = this.require(id).session;
+		const model = fastModel(session);
+		if (!model) throw new Error(this.options.t("commit.noModel"));
+		return draftCommitMessage(session.modelRuntime, model, change);
+	}
+
+	/** Adds a review comment to the session's Changes pane. */
+	addComment(id: string, comment: NewComment): void {
+		this.require(id).changeComments((comments) => addComment(comments, comment));
+	}
+
+	/** Removes a review comment. */
+	removeComment(id: string, commentId: string): void {
+		this.require(id).changeComments((comments) => removeComment(comments, commentId));
+	}
+
+	/**
+	 * Sends the review comments not sent yet as one user message, after the run that goes on or right away, and
+	 * marks them sent.
+	 */
+	sendComments(id: string): void {
+		const hosted = this.require(id);
+		const unsent = hosted.reviewComments().filter((comment) => !comment.sent);
+		if (unsent.length === 0) throw new Error("There are no comments to send.");
+		hosted.send(reviewMessage(unsent, this.options.t), [], "followUp");
+		hosted.changeComments((comments) => comments.map((comment) => ({ ...comment, sent: true })));
 	}
 
 	/** The user messages of an open session's branch, which it can be forked before. */
@@ -519,6 +560,8 @@ class HostedSession {
 	private outputs = new Map<string, Stream<"output">>();
 	// The panel stays with the runtime when it runs another session: it belongs to the windows that show it.
 	private panel: PanelState = newPanel();
+	// Review comments belong to the session: they go when the runtime moves to another one.
+	private comments: ReviewComment[] = [];
 	private mapper: TranscriptMapper;
 	private snapshot: SessionSnapshot;
 	private title: string | null;
@@ -638,6 +681,17 @@ class HostedSession {
 		return next;
 	}
 
+	/** The review comments, oldest first. */
+	reviewComments(): ReviewComment[] {
+		return this.comments;
+	}
+
+	/** Changes the review comments and tells windows. */
+	changeComments(change: (comments: ReviewComment[]) => ReviewComment[]): void {
+		this.comments = change(this.comments);
+		this.publish({ kind: "comments", comments: this.comments });
+	}
+
 	/** Diffra opened a pane with `show_pane`. */
 	showPane(pane: AgentPane): void {
 		this.changePanel((panel) => showPane(panel, pane));
@@ -726,6 +780,7 @@ class HostedSession {
 			this.id = id;
 			this.mapper = this.createMapper();
 			this.subagents = new SubagentLogs(id, this.session.sessionManager.getCwd());
+			this.comments = [];
 			this.snapshot = this.read();
 			this.stream = new Stream("session", id, () => this.snapshot);
 			this.onMoved(from, id);
@@ -838,6 +893,7 @@ class HostedSession {
 			widgets: this.displays.widgetList(),
 			commands: session.getBackgroundCommands().map(summarizeCommand),
 			usage: sessionUsage(session),
+			comments: this.comments,
 		};
 	}
 

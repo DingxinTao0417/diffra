@@ -5,7 +5,9 @@
 // environment: the folder picker with the project folder, exports save to `exports`, imports read
 // DIFFRA_E2E_IMPORT, and deletions remove files instead of using the system trash. Fake providers (Browser
 // Cloud, Device Hub, Key Works) sign in without a network; links and files the app opens and the notifications
-// it shows are recorded, not opened or shown.
+// it shows are recorded, not opened or shown. The app gets a temporary folder and a git config of its own in the
+// test's folder; gh is the test entry's fake.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -47,7 +49,9 @@ export async function launch(
 		mkdirSync(join(dir, "exports"));
 		writeFileSync(join(project, "hello.txt"), "hello from the file");
 		writeFileSync(join(dir, "desktop-state.json"), JSON.stringify({ version: 1, settings: { language: "en" } }));
+		writeFileSync(join(dir, "gitconfig"), "[user]\n\tname = Diffra Test\n\temail = test@example.invalid\n");
 	}
+	mkdirSync(join(dir, "tmp"), { recursive: true });
 	if (options.settings) {
 		// As the test entry sets up a new agent folder (test-support.ts), with these settings added.
 		mkdirSync(join(dir, "agent"), { recursive: true });
@@ -61,6 +65,7 @@ export async function launch(
 		args: [testEntry, `--user-data-dir=${dir}`],
 		env: {
 			...environment,
+			...isolated(dir),
 			DIFFRA_CODING_AGENT_DIR: join(dir, "agent"),
 			DIFFRA_E2E_FOLDER: project,
 			DIFFRA_E2E_SAVE_DIR: join(dir, "exports"),
@@ -86,6 +91,24 @@ export async function launch(
 			rmSync(dir, { recursive: true, force: true });
 		},
 	};
+}
+
+// The app's temporary files (the SDK writes background commands' output there) go to the test's folder and go
+// with it; git reads only the test's config, never the machine's identity, hooks or credential helpers.
+function isolated(dir: string): Record<string, string> {
+	const temp = join(dir, "tmp");
+	return {
+		TEMP: temp,
+		TMP: temp,
+		TMPDIR: temp,
+		GIT_CONFIG_GLOBAL: join(dir, "gitconfig"),
+		GIT_CONFIG_NOSYSTEM: "1",
+	};
+}
+
+/** Runs git in a test's folder with the config the app under test reads; returns what it printed. */
+export function git(dir: string, cwd: string, ...args: string[]): string {
+	return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...environment, ...isolated(dir) } });
 }
 
 /** Opens the project folder as a workspace through the new-workspace dialog. */

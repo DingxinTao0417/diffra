@@ -42,6 +42,7 @@ export function Transcript({
 		(item) => (item.kind === "tool" || item.kind === "agent") && item.status === "running",
 	);
 	const now = useNow(ticking || snapshot.running);
+	const latestTurn = snapshot.items.findLast((item) => item.kind === "turn_files" && !item.undone)?.id;
 	return (
 		<div className="tx" role="log" aria-label={t("transcript.label")}>
 			{blocks.map((block, index) => {
@@ -76,7 +77,9 @@ export function Transcript({
 					case "agent":
 						return <AgentRow key={item.id} sessionId={sessionId} agent={item} now={now} />;
 					case "turn_files":
-						return <TurnFilesCard key={item.id} sessionId={sessionId} item={item} />;
+						return (
+							<TurnFilesCard key={item.id} sessionId={sessionId} item={item} latest={item.id === latestTurn} />
+						);
 					default:
 						return <Item key={item.id} item={item} />;
 				}

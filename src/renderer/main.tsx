@@ -12,6 +12,7 @@ import "./styles/settings.css";
 import "./styles/models.css";
 import "./styles/decisions.css";
 import "./styles/panel.css";
+import "./styles/changes.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";

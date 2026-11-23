@@ -1,5 +1,6 @@
 // Monitor: what goes on in a session besides its transcript. The goal (the goal extension's status), the latest
-// plan, the environment (what the session's turns changed, where it runs and its branch), the documents it
+// plan, the environment (what the session's turns changed, which opens Changes, where it runs, its branch with
+// Commit or push…, and the branch's pull request with its checks), the documents it
 // made, its subagents (each opens its own view; one in the background can be stopped), its background commands
 // (with their output, and Stop), the MCP servers and skills it used, the other statuses and widgets extensions
 // show, and its context use and cost.
@@ -12,7 +13,9 @@ import { outline, PlanBadge } from "../session/PlanCard.tsx";
 import { fileExtension, isOutput } from "../session/TurnFilesCard.tsx";
 import { duration, useNow } from "../time.ts";
 import { CommandRow } from "./CommandRow.tsx";
+import { openChanges } from "./changes-view.ts";
 import type { PaneProps } from "./Panel.tsx";
+import { PullRequestCard } from "./PullRequestCard.tsx";
 
 type AgentItem = Extract<TranscriptItem, { kind: "agent" }>;
 type TurnFilesItem = Extract<TranscriptItem, { kind: "turn_files" }>;
@@ -72,13 +75,23 @@ export function Monitor({ sessionId, snapshot, summary, workspace, host }: PaneP
 			<section className="mon-s" aria-label={t("monitor.environment")}>
 				<span className="eyebrow">{t("monitor.environment")}</span>
 				{changed.files > 0 && (
-					<div className="mon-i">
+					<button
+						type="button"
+						className="mon-i link-row"
+						aria-label={t("monitor.reviewChanges", {
+							files:
+								changed.files === 1
+									? t("monitor.oneFile")
+									: t("monitor.files", { count: String(changed.files) }),
+						})}
+						onClick={() => openChanges(sessionId, { scope: { kind: "uncommitted" } }).catch(host.report)}
+					>
 						<span className="ok">+{changed.added}</span>
 						<span className="err">−{changed.removed}</span>
 						<span className="muted">
 							{changed.files === 1 ? t("monitor.oneFile") : t("monitor.files", { count: String(changed.files) })}
 						</span>
-					</div>
+					</button>
 				)}
 				<div className="mon-i">
 					<span className="muted">
@@ -91,6 +104,18 @@ export function Monitor({ sessionId, snapshot, summary, workspace, host }: PaneP
 						</>
 					)}
 				</div>
+				{branch && (
+					<>
+						<button
+							type="button"
+							className="btn sm start"
+							onClick={() => openChanges(sessionId, { commit: true }).catch(host.report)}
+						>
+							{t("monitor.commitOrPush")}
+						</button>
+						<PullRequestCard sessionId={sessionId} running={snapshot.running} host={host} />
+					</>
+				)}
 			</section>
 			{outputs.length > 0 && (
 				<section className="mon-s" aria-label={t("monitor.outputs")}>

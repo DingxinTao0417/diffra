@@ -1,6 +1,6 @@
 // The tools only Diffra Desktop gives its sessions, as an inline extension the session host adds to the CLI's
 // built-in ones; the CLI does not have them. `show_pane` opens a pane of the session's right panel for the
-// user. It only reads the user's screen, never changes files, so it needs no approval; and it never takes focus
+// user, such as Changes after Diffra edited files. It only reads the user's screen, never changes files, so it needs no approval; and it never takes focus
 // from another session or window (see panel.ts).
 import { defineTool, type InlineExtension } from "@diffra-ai/cli";
 import { Type } from "typebox";
@@ -16,6 +16,8 @@ export interface DesktopToolsHost {
 
 const PANE_TEXT: Record<AgentPane, string> = {
 	monitor: "Monitor (the goal, the plan, subagents, background commands, context and cost)",
+	changes:
+		"Changes (the uncommitted changes as diffs, to review, comment on, stage and commit; show it after editing files)",
 	plan: "Plan (the latest plan and its steps)",
 };
 

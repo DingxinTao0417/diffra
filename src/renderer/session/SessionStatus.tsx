@@ -1,8 +1,9 @@
 // What shows over a session's composer besides decisions: a compaction (new messages wait) or a retry with
-// its countdown, each with its Cancel, and while a run goes on, the files it changed so far.
+// its countdown, each with its Cancel, and while a run goes on, the files it changed so far, which open Changes.
 import type { SessionSnapshot, TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+import { openChanges } from "../panel/changes-view.ts";
 import { request } from "../request.ts";
 import { useNow } from "../time.ts";
 
@@ -18,7 +19,11 @@ export function SessionStatus({ sessionId, snapshot }: { sessionId: string; snap
 		<div className="session-status">
 			{changed && (
 				<div className="row center">
-					<output className="pill">
+					<button
+						type="button"
+						className="pill"
+						onClick={() => openChanges(sessionId, { scope: { kind: "uncommitted" } }).catch(actions.report)}
+					>
 						<span className="spin" aria-hidden="true" />
 						{changed.files === 1 ? t("status.changedOne") : t("status.changed", { count: String(changed.files) })}
 						{changed.lines && (
@@ -27,7 +32,7 @@ export function SessionStatus({ sessionId, snapshot }: { sessionId: string; snap
 								<span className="err">−{changed.lines.removed}</span>
 							</>
 						)}
-					</output>
+					</button>
 				</div>
 			)}
 			{activity.kind === "compacting" && (

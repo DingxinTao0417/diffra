@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AppInfo, WindowState } from "../shared/ipc.ts";
 import { useT } from "./i18n.tsx";
-import { Panel, type PanelHost } from "./panel/Panel.tsx";
+import { Panel, type PanelHost, usePaneShortcuts } from "./panel/Panel.tsx";
 import { PANE_INFO } from "./panel/panes.ts";
 import { useSession, useWorkspaces } from "./streams.ts";
 
@@ -46,6 +46,7 @@ export function PanelWindow({
 		}),
 		[],
 	);
+	usePaneShortcuts(shown, host.report);
 
 	const classes = ["winbar", `platform-${info.platform}`];
 	if (!windowState.focused) classes.push("unfocused");

@@ -10,7 +10,7 @@ import { useActions } from "../actions.tsx";
 import { DecisionArea } from "../decision/DecisionArea.tsx";
 import { useT } from "../i18n.tsx";
 import { modelControlText } from "../models/model-text.ts";
-import { Panel, type PanelHost } from "../panel/Panel.tsx";
+import { Panel, type PanelHost, usePaneShortcuts } from "../panel/Panel.tsx";
 import { request } from "../request.ts";
 import { useDesktopSettings, useSession } from "../streams.ts";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
@@ -52,6 +52,7 @@ export function SessionView({
 	const movedTo = snapshot?.movedTo ?? null;
 	const sessionId = summary.id;
 	const detail = settings?.transcriptDetail ?? "normal";
+	usePaneShortcuts(sessionId, actions.report);
 
 	// The runtime now runs another session (a new one, or one it switched to): show that one instead.
 	useEffect(() => {

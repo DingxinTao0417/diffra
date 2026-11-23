@@ -104,6 +104,7 @@ describe("Stream", () => {
 			widgets: [],
 			commands: [],
 			usage: null,
+			comments: [],
 		};
 		const stream = new Stream("session", "s-1", () => snapshot);
 		const a = target(1);

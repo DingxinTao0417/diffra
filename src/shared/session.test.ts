@@ -17,6 +17,7 @@ const empty: SessionSnapshot = {
 	widgets: [],
 	commands: [],
 	usage: null,
+	comments: [],
 };
 
 const model: ModelSummary = {

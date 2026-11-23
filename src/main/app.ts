@@ -1,5 +1,5 @@
-// The main process: data folder, single instance, navigation rules, sessions, models and sign-in, IPC,
-// menu and windows.
+// The main process: data folder, single instance, navigation rules, sessions, models and sign-in, git and gh for
+// the Changes pane, IPC, menu and windows.
 import { existsSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -23,6 +23,8 @@ import { PANES, type PanelState } from "../shared/panes.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { FileIndex } from "./file-index.ts";
 import { readWorkspaceGit } from "./git.ts";
+import { GitService } from "./git-service.ts";
+import { createPullRequest, mergePullRequest, readPullRequest } from "./github.ts";
 import { resolveLanguage } from "./language.ts";
 import { buildMenu, popupMenu } from "./menu.ts";
 import { ModelCatalog, refreshCatalogs } from "./model-catalog.ts";
@@ -37,6 +39,7 @@ import { previewImport, SessionDirectory } from "./sessions.ts";
 import { SignIns } from "./sign-in.ts";
 import { DesktopStore } from "./store.ts";
 import { Stream } from "./streams.ts";
+import { runTool, type ToolRunner } from "./tool-runner.ts";
 import {
 	commandStreams,
 	createMainWindow,
@@ -71,6 +74,8 @@ export interface AppOptions {
 	extensions?: InlineExtension[];
 	/** Shows a system notification; the end-to-end entry records it instead. */
 	notify?: (notice: Notice) => void;
+	/** Runs git and gh for the Changes pane; the end-to-end entry answers gh itself, so no test reaches GitHub. */
+	runTool?: ToolRunner;
 }
 
 const APP_ID = "dev.diffra.desktop";
@@ -208,6 +213,8 @@ function start(options: AppOptions): void {
 				},
 			});
 			const files = new FileIndex();
+			const tools = options.runTool ?? runTool;
+			const git = new GitService(tools);
 			const directory = new SessionDirectory({
 				store,
 				host,
@@ -403,6 +410,18 @@ function start(options: AppOptions): void {
 					host.stopAgent(sessionId, agentId);
 					return null;
 				},
+				"session.addComment": ({ sessionId, comment }) => {
+					host.addComment(sessionId, comment);
+					return null;
+				},
+				"session.removeComment": ({ sessionId, commentId }) => {
+					host.removeComment(sessionId, commentId);
+					return null;
+				},
+				"session.sendComments": ({ sessionId }) => {
+					host.sendComments(sessionId);
+					return null;
+				},
 				"panel.open": ({ sessionId, pane }) => {
 					host.openPane(sessionId, pane);
 					return null;
@@ -434,6 +453,68 @@ function start(options: AppOptions): void {
 				},
 				"side.clear": ({ sessionId }) => {
 					host.sideClear(sessionId);
+					return null;
+				},
+				"git.read": ({ sessionId, scope }) =>
+					git.read(directory.cwd(sessionId), scope, host.lastTurnFiles(sessionId)),
+				"git.diff": ({ sessionId, scope, path }) => git.diff(directory.cwd(sessionId), scope, path),
+				"git.stage": async ({ sessionId, path, hunk }) => {
+					await git.stage(directory.cwd(sessionId), path, hunk);
+					return null;
+				},
+				"git.unstage": async ({ sessionId, path, hunk }) => {
+					await git.unstage(directory.cwd(sessionId), path, hunk);
+					return null;
+				},
+				"git.revert": async ({ sessionId, scope, path, hunk }) => {
+					await git.revert(directory.cwd(sessionId), scope, path, hunk);
+					return null;
+				},
+				"git.stageAll": async ({ sessionId, scope }) => {
+					await git.stageAll(directory.cwd(sessionId), scope, host.lastTurnFiles(sessionId));
+					return null;
+				},
+				"git.unstageAll": async ({ sessionId }) => {
+					await git.unstageAll(directory.cwd(sessionId));
+					return null;
+				},
+				"git.revertAll": async ({ sessionId, scope }) => {
+					await git.revertAll(directory.cwd(sessionId), scope, host.lastTurnFiles(sessionId));
+					return null;
+				},
+				"git.commits": ({ sessionId }) => git.commits(directory.cwd(sessionId)),
+				"git.draftMessage": async ({ sessionId, includeUnstaged }) =>
+					host.draftCommitMessage(
+						sessionId,
+						await git.changeForMessage(directory.cwd(sessionId), includeUnstaged),
+					),
+				"git.commit": ({ sessionId, message, includeUnstaged }) =>
+					git.commit(directory.cwd(sessionId), message, includeUnstaged),
+				"git.push": ({ sessionId }) => git.push(directory.cwd(sessionId)),
+				"git.pullRequest": async ({ sessionId }) => {
+					const root = await git.repository(directory.cwd(sessionId));
+					return root ? readPullRequest(tools, root) : null;
+				},
+				"git.createPullRequest": async ({ sessionId }) => {
+					const { root, head, base } = await git.pullRequestBranches(directory.cwd(sessionId));
+					if (!head) return { kind: "failed", failure: { kind: "detached" } };
+					return createPullRequest(tools, root, head, base);
+				},
+				"git.mergePullRequest": async ({ sessionId, number, method }) => {
+					const root = await git.repository(directory.cwd(sessionId));
+					if (!root) return { kind: "failed", failure: { kind: "not-repo" } };
+					return mergePullRequest(tools, root, number, method);
+				},
+				"git.setIdentity": async ({ sessionId, name, email }) => {
+					await git.setIdentity(directory.cwd(sessionId), name, email);
+					return null;
+				},
+				"git.addRemote": async ({ sessionId, name, url }) => {
+					await git.addRemote(directory.cwd(sessionId), name, url);
+					return null;
+				},
+				"git.init": async ({ sessionId }) => {
+					await git.init(directory.cwd(sessionId));
 					return null;
 				},
 				"files.complete": ({ scope, query }) => {

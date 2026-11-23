@@ -1,12 +1,13 @@
 // The end of a turn that edited files: the files with the lines added and removed, "Undo this turn" (which
-// restores them as they were before it, or says why it can't), and a card for each document the turn
-// created, which opens in the system's app for it.
+// restores them as they were before it, or says why it can't), Review (the Changes pane, at the last turn for
+// the latest turn's card), and a card for each document the turn created, which opens in the system's app.
 import { memo, useState } from "react";
 import type { UndoRefusal, UndoResult } from "../../shared/ipc.ts";
 import type { TranscriptItem, TurnFile } from "../../shared/session.ts";
 import type { StringKey } from "../../shared/strings.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+import { openChanges } from "../panel/changes-view.ts";
 import { request } from "../request.ts";
 
 type TurnFilesItem = Extract<TranscriptItem, { kind: "turn_files" }>;
@@ -43,12 +44,15 @@ const REFUSALS: Record<UndoRefusal, StringKey> = {
 	"not-undoable": "turn.refused.notUndoable",
 };
 
+/** `latest` is the card of the latest turn that changed files and was not undone. */
 export const TurnFilesCard = memo(function TurnFilesCard({
 	sessionId,
 	item,
+	latest,
 }: {
 	sessionId: string;
 	item: TurnFilesItem;
+	latest: boolean;
 }) {
 	const t = useT();
 	const actions = useActions();
@@ -90,9 +94,22 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 					{item.undone ? (
 						<span className="badge">{t("turn.undone")}</span>
 					) : (
-						<button type="button" className="btn ghost sm" disabled={undoing} onClick={undo}>
-							{t("turn.undo")}
-						</button>
+						<>
+							<button type="button" className="btn ghost sm" disabled={undoing} onClick={undo}>
+								{t("turn.undo")}
+							</button>
+							<button
+								type="button"
+								className="btn sm"
+								onClick={() =>
+									openChanges(sessionId, { scope: { kind: latest ? "last-turn" : "uncommitted" } }).catch(
+										actions.report,
+									)
+								}
+							>
+								{t("turn.review")}
+							</button>
+						</>
 					)}
 				</div>
 				{refused && !item.undone && (

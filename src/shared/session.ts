@@ -1,8 +1,10 @@
 // What a window shows of a session: its transcript items, run state, queue, model and thinking level, the
 // decisions it waits for, its approval mode, what it is busy with besides runs (compacting, retrying), its
-// right panel, and what Monitor shows (extension statuses and widgets, background commands, context and cost).
+// right panel, what Monitor shows (extension statuses and widgets, background commands, context and cost), and
+// the review comments the Changes pane keeps until they are sent.
 // Main keeps the snapshot a window starts from; main and renderer apply the same events with the same reducer.
 // A subagent's calls and a session's side task have streams of their own, with their own reducers here.
+import type { ReviewComment } from "./changes.ts";
 import type { ApprovalMode, ApprovalState, Decision, Question, QuestionAnswer } from "./decisions.ts";
 import type { DiffLines } from "./diff.ts";
 import type { CacheWarming, ModelSummary, ThinkingLevel } from "./models.ts";
@@ -214,12 +216,15 @@ export interface SessionSnapshot {
 	commands: BackgroundCommandSummary[];
 	/** Null until the session has a model. */
 	usage: SessionUsage | null;
+	/** Review comments on the Changes pane's diffs, oldest first, sent or not. */
+	comments: ReviewComment[];
 }
 
 /**
  * A change to a session's snapshot. `text_delta` streams into a text or thinking item. `reset` replaces the
  * snapshot, after the SDK replaced the session in place; `moved` says the runtime now runs another session,
- * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command.
+ * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command;
+ * `comments` is the new list of review comments.
  */
 export type SessionEvent =
 	| { kind: "item_added"; item: TranscriptItem }
@@ -238,7 +243,8 @@ export type SessionEvent =
 	| { kind: "status"; key: string; text: string | null }
 	| { kind: "widget"; key: string; lines: string[] | null }
 	| { kind: "command"; command: BackgroundCommandSummary }
-	| { kind: "usage"; usage: SessionUsage | null };
+	| { kind: "usage"; usage: SessionUsage | null }
+	| { kind: "comments"; comments: ReviewComment[] };
 
 /** The events that change transcript items, which side tasks stream too. */
 export type ItemEvent = Extract<SessionEvent, { kind: "item_added" | "item_changed" | "text_delta" }>;
@@ -286,6 +292,8 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			};
 		case "usage":
 			return { ...snapshot, usage: event.usage };
+		case "comments":
+			return { ...snapshot, comments: event.comments };
 	}
 }
 

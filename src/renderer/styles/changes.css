@@ -1,0 +1,289 @@
+/* The Changes pane: the scope bar, the file list with its checkboxes, a file's hunks with review comments, the
+   notes after a commit, push or pull request, and the footer; the commit dialog's message box. */
+.chg {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+}
+.chg-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--border);
+}
+.chg-top {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	flex: none;
+	padding: 10px 12px 0;
+}
+.chg-top:empty {
+	display: none;
+}
+.chg-body {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+.chg-files {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	flex: 0 1 230px;
+	min-width: 150px;
+	padding: 8px;
+	overflow-y: auto;
+	border-right: 1px solid var(--border);
+}
+/* Without a file to show, the list (or why it is empty) takes the whole width. */
+.chg-files.only {
+	flex: 1 1 auto;
+	border-right: 0;
+}
+.chg-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.fi {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 28px;
+	padding: 4px 8px;
+	border-radius: 6px;
+	font-size: 12.5px;
+}
+.fi.on {
+	background: var(--accent-bg);
+}
+.fi-name {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--text);
+	font-family: var(--mono);
+	font-size: 12.5px;
+	text-align: left;
+	cursor: pointer;
+}
+.chg-hint {
+	margin: 0;
+	padding: 8px;
+}
+.chg-diff {
+	display: flex;
+	flex-direction: column;
+	/* Grows from nothing, so long lines never squeeze the file list below its width. */
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: auto;
+}
+.chg-file {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	padding: 8px 12px;
+	border-bottom: 1px solid var(--border);
+}
+.chg-code {
+	flex: 1 0 auto;
+	padding: 4px 0;
+	background: var(--code);
+}
+.chg-hunk {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 12px;
+	color: var(--faint);
+	font-size: 11px;
+}
+.chg-code .dl {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.dl button.n {
+	padding: 0 8px 0 0;
+	border: 0;
+	background: none;
+	color: var(--faint);
+	font: inherit;
+	text-align: right;
+	cursor: pointer;
+}
+.dl button.n:hover,
+.dl button.n:focus-visible {
+	color: var(--accent);
+	outline: none;
+}
+.dl.hl {
+	background: var(--accent-bg);
+}
+.cmt {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 4px 10px 6px 58px;
+	padding: 8px 10px;
+	border: 1px solid var(--border2);
+	border-radius: 8px;
+	background: var(--surface);
+	font-family: var(--font);
+	font-size: 12.5px;
+	white-space: normal;
+}
+.cmt .btn.icon {
+	width: 20px;
+	height: 20px;
+}
+.chg-elsewhere {
+	display: flex;
+	flex-direction: column;
+	padding: 8px 0 0 12px;
+	border-top: 1px solid var(--border);
+}
+.chg-elsewhere .cmt {
+	margin-left: 0;
+}
+.chg-partly {
+	margin: 4px 12px 8px;
+}
+.chg-empty {
+	margin: 0;
+	padding: 14px;
+	font-size: 12.5px;
+}
+.chg-state {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 20px 16px;
+}
+.chg-state p {
+	margin: 0;
+}
+.chg-notes {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	flex: none;
+	max-height: 40%;
+	overflow-y: auto;
+	padding: 10px 12px 0;
+	border-top: 1px solid var(--border);
+}
+.chg-notes .note .btn.icon {
+	width: 22px;
+	height: 22px;
+	flex: none;
+}
+.chg-note-actions:empty {
+	display: none;
+}
+.chg-note-actions {
+	margin-top: 8px;
+}
+.chg-done .col {
+	gap: 2px;
+	min-width: 0;
+}
+.nowrap {
+	flex: none;
+	white-space: nowrap;
+}
+.chg-output {
+	margin-top: 8px;
+	max-height: 140px;
+}
+.chg-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	padding: 10px 12px;
+	border-top: 1px solid var(--border);
+}
+.chg-notes + .chg-foot {
+	border-top: 0;
+}
+
+/* Checkboxes drawn like the canvas's: staged files, "Include unstaged files". */
+.checkbox {
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	flex: none;
+	border: 1.5px solid var(--border2);
+	border-radius: 4px;
+	background: var(--surface);
+	cursor: pointer;
+}
+.checkbox:checked,
+.checkbox:indeterminate {
+	border-color: var(--accent-solid);
+	background: var(--accent-solid);
+}
+.checkbox:checked::after {
+	content: "";
+	width: 8px;
+	height: 4px;
+	border-bottom: 2px solid #fff;
+	border-left: 2px solid #fff;
+	transform: rotate(-45deg) translate(1px, -1px);
+}
+.checkbox:indeterminate::after {
+	content: "";
+	width: 8px;
+	height: 2px;
+	background: #fff;
+}
+.checkbox:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.checkbox:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.check-row {
+	cursor: pointer;
+}
+.input.area {
+	height: auto;
+	padding: 8px 10px;
+	line-height: 1.5;
+	resize: vertical;
+}
+
+/* The pill over the composer opens Changes. */
+button.pill {
+	color: var(--text);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+button.pill:hover {
+	background: var(--hover);
+}
+.chip.accent {
+	border-color: transparent;
+	background: var(--accent-bg);
+	color: var(--accent);
+}

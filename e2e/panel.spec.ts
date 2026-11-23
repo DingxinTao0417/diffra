@@ -26,10 +26,11 @@ test("opens, switches, closes, resizes and pops out the panel, and Panel hides i
 	await panel(page).getByRole("button", { name: "Open a pane" }).click();
 	const menu = page.getByRole("menu", { name: "Open a pane" });
 	await expect(menu.getByRole("menuitemcheckbox", { name: "Monitor" })).toHaveAttribute("aria-checked", "true");
-	await expect(menu.getByRole("menuitemcheckbox", { name: /Changes/ })).toBeDisabled();
+	await expect(menu.getByRole("menuitemcheckbox", { name: /Changes/ })).toBeEnabled();
 	await expect(menu.getByRole("menuitemcheckbox", { name: /Changes/ })).toContainText(
 		process.platform === "darwin" ? "⌘ Shift D" : "Ctrl Shift D",
 	);
+	await expect(menu.getByRole("menuitemcheckbox", { name: /Terminal/ })).toBeDisabled();
 	await expect(menu.getByRole("menuitemcheckbox", { name: /Plan/ })).toContainText("no plan yet");
 	await menu.getByRole("menuitemcheckbox", { name: "Side task" }).click();
 	await expect(tab(page, "Side task")).toHaveAttribute("aria-selected", "true");

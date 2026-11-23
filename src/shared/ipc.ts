@@ -1,6 +1,15 @@
 // The contract between renderer and main: request names with parameter schemas and result types,
 // and the streams main pushes to windows (a snapshot first, then events numbered in order).
 import { type Static, Type } from "typebox";
+import {
+	type ChangesRead,
+	type CommitMade,
+	type CommitSummary,
+	type FileDiff,
+	type GitOutcome,
+	MERGE_METHODS,
+	type PullRequest,
+} from "./changes.ts";
 import { APPROVAL_MODES, APPROVAL_TIERS, type ApprovalMode } from "./decisions.ts";
 import {
 	type CatalogRefresh,
@@ -100,6 +109,19 @@ const ApprovalTierSchema = Type.Enum([...APPROVAL_TIERS]);
 const PaneSchema = Type.Enum([...BUILT_PANES]);
 // Feedback, own answers and editor text: long enough for a paragraph or a pasted file, bounded for IPC.
 const AnswerText = Type.String({ maxLength: 100_000 });
+const ChangeScopeSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("last-turn") }),
+	Type.Object({ kind: Type.Literal("uncommitted") }),
+	Type.Object({ kind: Type.Literal("unstaged") }),
+	Type.Object({ kind: Type.Literal("staged") }),
+	Type.Object({ kind: Type.Literal("branch") }),
+	Type.Object({ kind: Type.Literal("commit"), sha: Type.String({ pattern: "^[0-9a-f]{7,64}$" }) }),
+]);
+// A path relative to the repository's root, as the Changes pane lists it; main checks it against git's list.
+const RepoPath = Type.String({ minLength: 1, maxLength: 4096 });
+// A hunk by its id, or null for the whole file.
+const HunkId = Type.Union([Type.String({ pattern: "^[0-9a-f]{16}$" }), Type.Null()]);
+const LineNumber = Type.Integer({ minimum: 0 });
 
 /** A window's answer to an open decision; `dismiss` gives the default answer (Esc: deny, keep planning). */
 export const DecisionAnswerSchema = Type.Union([
@@ -224,6 +246,21 @@ export const requestSchemas = {
 	"session.stopCommand": Type.Object({ sessionId: Id, commandId: Id }),
 	/** Stops a subagent that runs in the background (by its `agent` call's id). */
 	"session.stopAgent": Type.Object({ sessionId: Id, agentId: Id }),
+	/** Adds a review comment on lines of a diff in the Changes pane. */
+	"session.addComment": Type.Object({
+		sessionId: Id,
+		comment: Type.Object({
+			path: RepoPath,
+			side: Type.Union([Type.Literal("old"), Type.Literal("new")]),
+			start: LineNumber,
+			end: LineNumber,
+			text: Type.String({ minLength: 1, maxLength: 10_000 }),
+			code: Type.Array(Type.String({ maxLength: 2000 }), { maxItems: 200 }),
+		}),
+	}),
+	"session.removeComment": Type.Object({ sessionId: Id, commentId: Id }),
+	/** Sends the review comments not sent yet to Diffra as one message. */
+	"session.sendComments": SessionId,
 	/** Opens a pane in the session's panel and shows it. */
 	"panel.open": Type.Object({ sessionId: Id, pane: PaneSchema }),
 	"panel.close": Type.Object({ sessionId: Id, pane: PaneSchema }),
@@ -242,6 +279,49 @@ export const requestSchemas = {
 	"side.send": Type.Object({ sessionId: Id, text: Type.String({ minLength: 1, maxLength: 100_000 }) }),
 	/** Ends the session's side task and forgets it. */
 	"side.clear": SessionId,
+	/** The files of a scope of the session's repository, and where the repository stands. */
+	"git.read": Type.Object({ sessionId: Id, scope: ChangeScopeSchema }),
+	/** One file's diff in a scope. */
+	"git.diff": Type.Object({ sessionId: Id, scope: ChangeScopeSchema, path: RepoPath }),
+	"git.stage": Type.Object({ sessionId: Id, path: RepoPath, hunk: HunkId }),
+	"git.unstage": Type.Object({ sessionId: Id, path: RepoPath, hunk: HunkId }),
+	/** Throws away a file's change or one hunk of it, as the scope shows it; the window asks first. */
+	"git.revert": Type.Object({ sessionId: Id, scope: ChangeScopeSchema, path: RepoPath, hunk: HunkId }),
+	"git.stageAll": Type.Object({ sessionId: Id, scope: ChangeScopeSchema }),
+	"git.unstageAll": SessionId,
+	"git.revertAll": Type.Object({ sessionId: Id, scope: ChangeScopeSchema }),
+	/** The branch's latest commits, for "One commit…". */
+	"git.commits": SessionId,
+	/** Drafts a commit message with the fast model from what the commit would contain. */
+	"git.draftMessage": Type.Object({ sessionId: Id, includeUnstaged: Type.Boolean() }),
+	"git.commit": Type.Object({
+		sessionId: Id,
+		message: Type.String({ minLength: 1, maxLength: 20_000 }),
+		includeUnstaged: Type.Boolean(),
+	}),
+	"git.push": SessionId,
+	/** The pull request of the session's branch, through gh. */
+	"git.pullRequest": SessionId,
+	"git.createPullRequest": SessionId,
+	"git.mergePullRequest": Type.Object({
+		sessionId: Id,
+		number: Type.Integer({ minimum: 1 }),
+		method: Type.Enum([...MERGE_METHODS]),
+	}),
+	/** Sets the author's name and email in the repository's own git config. */
+	"git.setIdentity": Type.Object({
+		sessionId: Id,
+		name: Type.String({ minLength: 1, maxLength: 200, pattern: "^[^\\r\\n<>]+$" }),
+		email: Type.String({ maxLength: 320, pattern: "^[^\\s@<>]+@[^\\s@<>]+$" }),
+	}),
+	"git.addRemote": Type.Object({
+		sessionId: Id,
+		name: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }),
+		// Never an option for git: no leading dash, no spaces.
+		url: Type.String({ minLength: 1, maxLength: 2000, pattern: "^[^-\\s]\\S*$" }),
+	}),
+	/** Makes the session's folder a git repository. */
+	"git.init": SessionId,
 	/** Files and folders whose path contains the query, for `@` in the composer. */
 	"files.complete": Type.Object({
 		scope: Type.Union([
@@ -518,6 +598,9 @@ export interface RequestResults {
 	"session.branch": string | null;
 	"session.stopCommand": null;
 	"session.stopAgent": null;
+	"session.addComment": null;
+	"session.removeComment": null;
+	"session.sendComments": null;
 	"panel.open": null;
 	"panel.close": null;
 	"panel.toggle": null;
@@ -526,6 +609,25 @@ export interface RequestResults {
 	"panel.setWidth": null;
 	"side.send": null;
 	"side.clear": null;
+	"git.read": ChangesRead;
+	"git.diff": FileDiff;
+	"git.stage": null;
+	"git.unstage": null;
+	"git.revert": null;
+	"git.stageAll": null;
+	"git.unstageAll": null;
+	"git.revertAll": null;
+	"git.commits": CommitSummary[];
+	"git.draftMessage": string;
+	"git.commit": GitOutcome<CommitMade>;
+	"git.push": GitOutcome<{ pushedTo: string }>;
+	/** Null without gh, signed out of it, or without a pull request for the branch. */
+	"git.pullRequest": PullRequest | null;
+	"git.createPullRequest": GitOutcome<PullRequest>;
+	"git.mergePullRequest": GitOutcome<null>;
+	"git.setIdentity": null;
+	"git.addRemote": null;
+	"git.init": null;
 	"files.complete": FileHit[];
 	"models.list": ModelSummary[];
 	"models.refresh": CatalogRefresh;

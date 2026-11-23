@@ -4,7 +4,8 @@ import { Popover, type PopoverAnchor } from "./Popover.tsx";
 
 /**
  * `hint` is a shortcut, shown as a key; `detail` is faint text, such as how many entries a submenu has.
- * `checked` makes the item a check item (marked when true), such as a pane that is open.
+ * `checked` makes the item a check item (marked when true), such as a pane that is open; `selected` makes it one
+ * of a set of choices, the chosen one highlighted and marked on its right, such as the Changes pane's scope.
  */
 export type MenuEntry =
 	| {
@@ -15,11 +16,13 @@ export type MenuEntry =
 			danger?: boolean;
 			disabled?: boolean;
 			checked?: boolean;
+			selected?: boolean;
 			onSelect: () => void;
 	  }
 	| { kind: "separator" };
 
-const ITEMS = "[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)";
+const ITEMS =
+	"[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled), [role=menuitemradio]:not(:disabled)";
 
 export function Menu({
 	anchor,
@@ -56,13 +59,19 @@ export function Menu({
 						// biome-ignore lint/suspicious/noArrayIndexKey: see above
 						<hr key={index} className="pop-sep" />
 					) : (
-						// biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-checked is set only on menuitemcheckbox items
+						// biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-checked is set only on check and choice items
 						<button
 							type="button"
 							key={entry.label}
-							role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-							aria-checked={entry.checked}
-							className={entry.danger ? "pop-i danger" : "pop-i"}
+							role={
+								entry.checked !== undefined
+									? "menuitemcheckbox"
+									: entry.selected !== undefined
+										? "menuitemradio"
+										: "menuitem"
+							}
+							aria-checked={entry.checked ?? entry.selected}
+							className={["pop-i", entry.danger && "danger", entry.selected && "on"].filter(Boolean).join(" ")}
 							disabled={entry.disabled}
 							onClick={() => {
 								onClose();
@@ -75,7 +84,13 @@ export function Menu({
 								</span>
 							)}
 							<span className="grow">{entry.label}</span>
-							{entry.detail && <span className="faint xs">{entry.detail}</span>}
+							{entry.selected ? (
+								<span className="accent" aria-hidden="true">
+									✓
+								</span>
+							) : (
+								entry.detail && <span className="faint xs">{entry.detail}</span>
+							)}
 							{entry.hint && <span className="kbd">{entry.hint}</span>}
 						</button>
 					),

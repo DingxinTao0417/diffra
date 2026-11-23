@@ -6,6 +6,9 @@
 // ask what extensions can ask (/e2e-pick, /e2e-confirm, /e2e-input, /e2e-editor, /e2e-approval <case>,
 // /e2e-two, /e2e-later) and sets a status and a widget for Monitor (/e2e-status). DIFFRA_E2E_NO_MODELS leaves
 // the faux models out, for the "no models yet" state, and DIFFRA_E2E_SLOW_START slows sessions down as they start.
+// git runs for real (tests make their repositories and remotes in temporary folders); gh never does: a fake gh
+// answers sign-in status, `pr create`, `pr view` (a pull request with one failing check) and `pr merge`, and
+// DIFFRA_E2E_GH (or `diffraE2eGh.mode` at run time) makes it missing or signed out.
 // electron-vite builds it only in e2e mode; it is never packaged.
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -26,8 +29,10 @@ import {
 } from "@diffra-ai/ai";
 import type { ApprovalRequest, InlineExtension, ToolCallApproval } from "@diffra-ai/cli";
 import { startApp } from "./app.ts";
+import { COMMIT_MESSAGE_PROMPT } from "./commit-message.ts";
 import type { Notice } from "./notifications.ts";
 import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
+import { runTool, type ToolResult, type ToolRun, type ToolRunner } from "./tool-runner.ts";
 
 // Sessions write to the agent folder; the tests must never touch the user's real ~/.diffra.
 const agentDir = process.env.DIFFRA_CODING_AGENT_DIR;
@@ -125,10 +130,11 @@ let flakyCalls = 0;
  * subagent (which does the task as a message to this model), "delegate-bg <task>" one in the background,
  * "bg <command>" starts a background command, "show <pane>" opens a pane of the panel, "think <topic>" thinks
  * before answering, "code" answers with code blocks, "flaky" fails once with an overload, "slow" streams for a
- * while, "fail" fails. A tool's result is answered with what it said, a message
- * with images with how many it got. Explain's side request gets an explanation, unless the call it explains is
- * "run unexplainable", and a compaction's request gets a summary. The reminders plan mode adds after the
- * conversation, and the prompt patches after it, are skipped.
+ * while, "fail" fails. A tool's result is answered with what it said (slowly when the message ends in
+ * "slowly"), a message with images with how many it got. Explain's side request gets an explanation, unless the
+ * call it explains is "run unexplainable", a compaction's request gets a summary, and a commit message draft
+ * "feat: list done todos". The reminders plan mode adds after the conversation, and the prompt patches after it,
+ * are skipped.
  */
 function respond(context: TranscriptContext): AssistantMessage {
 	const system = context.messages.find((message) => message.role === "system");
@@ -146,8 +152,11 @@ function respond(context: TranscriptContext): AssistantMessage {
 	if (system && text(system.content).startsWith("You are a context summarization assistant")) {
 		return fauxAssistantMessage(SUMMARY);
 	}
+	if (system && text(system.content) === COMMIT_MESSAGE_PROMPT) return fauxAssistantMessage("feat: list done todos");
 	if (last?.role === "toolResult") {
 		const result = text(last.content).trim();
+		const asked = context.messages.findLast((message) => message.role === "user");
+		if (asked && text(asked.content).trimEnd().endsWith(" slowly")) return fauxAssistantMessage(SLOW_ANSWER);
 		const turn = context.messages.slice(context.messages.findLastIndex((message) => message.role === "user") + 1);
 		if (turn.some((message) => message.role === "toolResult" && message.toolName === "todo_write")) {
 			return fauxAssistantMessage("Steps done.");
@@ -391,6 +400,97 @@ function approvalCase(name: string): ApprovalRequest {
 	}
 }
 
+/** A pull request the fake gh opened, for the branch it was opened from. */
+interface FakePullRequest {
+	number: number;
+	title: string;
+	branch: string;
+	state: "OPEN" | "MERGED";
+}
+
+// What the fake gh knows, for tests to read and change with app.evaluate().
+const fakeGh = {
+	mode: process.env.DIFFRA_E2E_GH ?? "signed-in",
+	pulls: [] as FakePullRequest[],
+	calls: [] as string[][],
+};
+(globalThis as { diffraE2eGh?: typeof fakeGh }).diffraE2eGh = fakeGh;
+
+// gh as the Changes pane calls it, answered here: no test reaches GitHub.
+async function answerGh({ cwd, args }: ToolRun): Promise<ToolResult> {
+	fakeGh.calls.push(args);
+	if (fakeGh.mode === "missing") return { kind: "missing" };
+	const ok = (stdout: string): ToolResult => ({ kind: "ok", stdout, stderr: "" });
+	const fail = (stderr: string): ToolResult => ({ kind: "failed", code: 1, stdout: "", stderr });
+	if (fakeGh.mode === "signed-out")
+		return fail("You are not logged into any GitHub hosts. To log in, run: gh auth login");
+	const command = args.slice(0, 2).join(" ");
+	if (command === "auth status") return ok("github.com\n  Logged in to github.com account e2e");
+	const git = async (gitArgs: string[]) => {
+		const result = await runTool("git", { cwd, args: gitArgs });
+		return result.kind === "ok" ? result.stdout.trim() : "";
+	};
+	const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
+	const pull = fakeGh.pulls.find((candidate) => candidate.branch === branch);
+	if (command === "pr create") {
+		if (pull)
+			return fail(`a pull request for branch "${branch}" into branch "main" already exists:\n${pullUrl(pull)}`);
+		const created: FakePullRequest = {
+			number: 57 + fakeGh.pulls.length,
+			title: await git(["log", "-1", "--format=%s"]),
+			branch,
+			state: "OPEN",
+		};
+		fakeGh.pulls.push(created);
+		return ok(`${pullUrl(created)}\n`);
+	}
+	if (command === "pr view") {
+		return pull ? ok(JSON.stringify(pullView(pull))) : fail(`no pull requests found for branch "${branch}"`);
+	}
+	if (command === "pr merge" && pull) {
+		pull.state = "MERGED";
+		return ok("");
+	}
+	return fail(`The fake gh does not know "gh ${args.join(" ")}".`);
+}
+
+function pullUrl(pull: FakePullRequest): string {
+	return `https://github.com/e2e/project/pull/${pull.number}`;
+}
+
+// What `gh pr view --json` prints: three checks passed, one failed with a description.
+function pullView(pull: FakePullRequest) {
+	const run = (name: string) => ({
+		__typename: "CheckRun",
+		name,
+		status: "COMPLETED",
+		conclusion: "SUCCESS",
+		detailsUrl: `${pullUrl(pull)}/checks`,
+	});
+	return {
+		number: pull.number,
+		title: pull.title,
+		url: pullUrl(pull),
+		state: pull.state,
+		isDraft: false,
+		latestReviews: [],
+		statusCheckRollup: [
+			run("lint"),
+			{
+				__typename: "StatusContext",
+				context: "check (ubuntu)",
+				state: "FAILURE",
+				description: "tsc: 'collapsible' does not exist",
+				targetUrl: `${pullUrl(pull)}/checks`,
+			},
+			run("check (macos)"),
+			run("e2e"),
+		],
+	};
+}
+
+const e2eRunTool: ToolRunner = (tool, run) => (tool === "gh" ? answerGh(run) : runTool(tool, run));
+
 const e2eDialogs: InlineExtension = {
 	name: "e2e-dialogs",
 	factory: (diffra) => {
@@ -475,4 +575,5 @@ startApp({
 	},
 	extensions: [e2eDialogs],
 	notify: (notice) => notices.push(notice),
+	runTool: e2eRunTool,
 });

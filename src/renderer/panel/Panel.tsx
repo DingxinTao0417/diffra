@@ -2,7 +2,7 @@
 // versions add, disabled), ⧉ to move it into a window of its own, and the pane itself. Its left edge drags to
 // resize it; each pane keeps its own width. A pane Diffra opened has a dot on its tab until the user looks at it
 // in a focused window. Main keeps the panel's state per session, so a popped-out panel and the session's window
-// stay in step.
+// stay in step. The panes' shortcuts (Ctrl Shift D for Changes) open them in the session's windows.
 import { type KeyboardEvent, type PointerEvent, useEffect, useState } from "react";
 import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
 import {
@@ -19,6 +19,8 @@ import { request } from "../request.ts";
 import { useDesktopSettings } from "../streams.ts";
 import { Menu } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
+import { ChangesPane } from "./Changes.tsx";
+import { useChangesView } from "./changes-view.ts";
 import { Monitor } from "./Monitor.tsx";
 import { PlanPane } from "./PlanPane.tsx";
 import { PANE_INFO, shortcutText } from "./panes.ts";
@@ -129,6 +131,7 @@ export function Panel({ placement, ...props }: PaneProps & { placement: "docked"
 						<div key={pane} className={pane === active ? "ptab on" : "ptab"}>
 							<button type="button" role="tab" aria-selected={pane === active} onClick={() => open(pane)}>
 								{label}
+								{pane === "changes" && <ChangesCount sessionId={sessionId} />}
 								{panel.unseen.includes(pane) && (
 									<span className="dot info" role="img" aria-label={t("panel.openedByDiffra")} />
 								)}
@@ -202,11 +205,40 @@ function PaneBody({ pane, ...props }: PaneProps & { pane: BuiltPane }) {
 	switch (pane) {
 		case "monitor":
 			return <Monitor {...props} />;
+		case "changes":
+			return <ChangesPane {...props} />;
 		case "plan":
 			return <PlanPane {...props} />;
 		case "side-task":
 			return <SideTaskPane {...props} />;
 	}
+}
+
+// How many files the Changes pane listed last, on its tab.
+function ChangesCount({ sessionId }: { sessionId: string }) {
+	const count = useChangesView(sessionId).count;
+	return count ? <span className="badge">{count}</span> : null;
+}
+
+/** Opens a session's panes with their shortcuts (Ctrl, or ⌘ on macOS) while the window shows the session. */
+export function usePaneShortcuts(sessionId: string, report: (error: unknown) => void): void {
+	useEffect(() => {
+		const onKey = (event: globalThis.KeyboardEvent) => {
+			const mod = window.diffra.platform === "darwin" ? event.metaKey : event.ctrlKey;
+			if (!mod || event.altKey) return;
+			const pane = BUILT_PANES.find((built) => {
+				const shortcut = PANE_INFO[built].shortcut;
+				return (
+					shortcut && shortcut.shift === event.shiftKey && shortcut.key.toLowerCase() === event.key.toLowerCase()
+				);
+			});
+			if (!pane) return;
+			event.preventDefault();
+			request("panel.open", { sessionId, pane }).catch(report);
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [sessionId, report]);
 }
 
 // The pane as one this version opens, or undefined for a pane a later version builds.

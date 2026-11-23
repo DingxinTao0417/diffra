@@ -24,6 +24,7 @@ const empty: SessionSnapshot = {
 	widgets: [],
 	commands: [],
 	usage: null,
+	comments: [],
 };
 const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 0 });
 

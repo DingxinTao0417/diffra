@@ -24,6 +24,7 @@ import {
 	type TranscriptItem,
 } from "../shared/session.ts";
 import { translate } from "../shared/strings.ts";
+import { COMMIT_MESSAGE_PROMPT } from "./commit-message.ts";
 import { ModelSettings } from "./model-settings.ts";
 import { SessionHost } from "./session-host.ts";
 import type { StreamTarget } from "./streams.ts";
@@ -993,5 +994,87 @@ describe("SessionHost panel and Monitor", () => {
 		expect(view.current().items).toHaveLength(items);
 		host.sideClear(id);
 		expect(current()).toEqual({ items: [], running: false, model: "faux-fast" });
+	});
+});
+
+describe("SessionHost changes", () => {
+	const text = (content: string | ReadonlyArray<{ type: string; text?: string }>) =>
+		typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
+
+	it("drafts a commit message on the fast model, outside the conversation, and knows the last turn's files", async () => {
+		writeFileSync(
+			join(root, "agent", "settings.json"),
+			JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1", fastModel: "faux/faux-fast" }),
+		);
+		const respond: FauxResponseFactory = (context, _options, _state, model) => {
+			const system = context.messages.find((message) => message.role === "system");
+			if (system && text(system.content) === COMMIT_MESSAGE_PROMPT) {
+				const asked = text(context.messages.findLast((message) => message.role === "user")?.content ?? "");
+				return fauxAssistantMessage(`${model.id}: ${asked.includes("todo.done") ? "fix: list done todos" : "?"}`);
+			}
+			if (context.messages.at(-1)?.role === "toolResult") return fauxAssistantMessage("Written.");
+			return fauxAssistantMessage([fauxToolCall("write", { path: "todo.txt", content: "done\n" })], {
+				stopReason: "toolUse",
+			});
+		};
+		const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-fast" }] });
+		const { host } = start(
+			Array.from({ length: 10 }, () => respond),
+			[],
+			faux,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(host.lastTurnFiles(id)).toEqual([]);
+		host.prompt(id, "write the todo file");
+		await vi.waitFor(() => expect(view.current().items.some((item) => item.kind === "turn_files")).toBe(true), {
+			timeout: 10_000,
+		});
+		expect(host.lastTurnFiles(id)).toEqual([join(workspace.folder, "todo.txt")]);
+		const items = view.current().items.length;
+		const message = await host.draftCommitMessage(id, {
+			stat: " todo.txt | 1 +",
+			diff: "+todo.done",
+			recent: [],
+		});
+		expect(message).toBe("faux-fast: fix: list done todos");
+		expect(view.current().items).toHaveLength(items);
+	});
+
+	it("keeps review comments with the session and sends the unsent ones as one message", async () => {
+		const { host } = start(Array.from({ length: 4 }, () => fauxAssistantMessage("Will do.")));
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		const comment = (path: string, line: number, said: string) => ({
+			path,
+			side: "new" as const,
+			start: line,
+			end: line,
+			text: said,
+			code: [`code at ${line}`],
+		});
+		host.addComment(id, comment("shell/Layout.tsx", 22, "Use the keybinding registry."));
+		host.addComment(id, comment("shell/Layout.tsx", 23, "Name it PanelDock."));
+		host.addComment(id, comment("theme.ts", 4, "Drop this."));
+		const third = view.current().comments[2]?.id ?? "";
+		host.removeComment(id, third);
+		expect(view.current().comments.map((saved) => [saved.end, saved.sent])).toEqual([
+			[22, false],
+			[23, false],
+		]);
+		host.sendComments(id);
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Will do." }), {
+			timeout: 10_000,
+		});
+		expect(shown(view.current()).find((item) => item.kind === "user")).toMatchObject({
+			text: [
+				"2 review comments · Layout.tsx",
+				"shell/Layout.tsx:22\n> code at 22\nUse the keybinding registry.",
+				"shell/Layout.tsx:23\n> code at 23\nName it PanelDock.",
+			].join("\n\n"),
+		});
+		expect(view.current().comments.every((saved) => saved.sent)).toBe(true);
+		expect(() => host.sendComments(id)).toThrow("no comments to send");
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
 	});
 });
