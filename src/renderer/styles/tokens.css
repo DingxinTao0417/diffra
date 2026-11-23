@@ -25,6 +25,24 @@
 	--scrim: rgba(20, 20, 32, 0.36);
 	--shadow: 0 20px 50px rgba(20, 20, 40, 0.18);
 	--logo: linear-gradient(135deg, #4fe3ff 0%, #a78bfa 55%, #ff6fb5 100%);
+	/* The terminal's 16 colors, from the tokens above where one fits. */
+	--ansi-black: var(--text);
+	--ansi-red: var(--err);
+	--ansi-green: var(--ok);
+	--ansi-yellow: var(--warn);
+	--ansi-blue: var(--info);
+	--ansi-magenta: var(--accent);
+	--ansi-cyan: #0e7490;
+	--ansi-white: var(--muted);
+	--ansi-bright-black: var(--faint);
+	--ansi-bright-red: #b91c1c;
+	--ansi-bright-green: #166534;
+	--ansi-bright-yellow: #854d0e;
+	--ansi-bright-blue: #1d4ed8;
+	--ansi-bright-magenta: var(--pink);
+	--ansi-bright-cyan: #155e75;
+	--ansi-bright-white: var(--border2);
+	--term-selection: rgba(124, 58, 237, 0.22);
 	--font: "Inter Variable", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 	--mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
 	color-scheme: light dark;
@@ -55,5 +73,14 @@
 		--code: #111218;
 		--scrim: rgba(5, 6, 10, 0.66);
 		--shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+		--ansi-black: var(--surface2);
+		--ansi-cyan: #22d3ee;
+		--ansi-bright-red: #fca5a5;
+		--ansi-bright-green: #86efac;
+		--ansi-bright-yellow: #fde68a;
+		--ansi-bright-blue: #93c5fd;
+		--ansi-bright-cyan: #67e8f9;
+		--ansi-bright-white: var(--text);
+		--term-selection: rgba(167, 139, 250, 0.32);
 	}
 }

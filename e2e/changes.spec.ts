@@ -3,7 +3,8 @@
 // from Monitor and with its shortcut; switching scopes; staging one hunk and reverting another; review
 // comments sent as one message; committing with a drafted message, committing and pushing, and committing and
 // opening a pull request with the fake gh, whose checks show in Changes and in Monitor; and the error states
-// for no repository, no author, no remote, and gh signed out or missing. No test reaches GitHub.
+// for no repository, no author, no remote, and gh signed out (with its sign-in terminal) or missing. No test
+// reaches GitHub.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
@@ -218,7 +219,11 @@ test("explains what stops a commit, a push or a pull request: no repository, no 
 	await expect(changes(page).getByText("goodbye from the file")).toBeVisible();
 	await commit(page, "goodbye", "Commit and open PR");
 	await expect(changes(page).getByRole("alert")).toContainText("gh is not signed in.");
-	await expect(changes(page).getByRole("button", { name: "Copy gh auth login" })).toBeVisible();
+	// Signing in opens a terminal that runs gh auth login: the test entry's fake gh, never the real one.
+	await changes(page).getByRole("button", { name: "Open a terminal with gh auth login" }).click();
+	const terminal = panel(page).getByRole("tabpanel", { name: "Terminal" });
+	await expect(terminal.getByRole("region", { name: /^Terminal / })).toContainText("fake gh: auth login");
+	await tab(page, "Changes").click();
 	await fakeGh(app, "missing");
 	await send(page, "edit hello.txt goodbye farewell");
 	await expect(changes(page).getByText("farewell from the file")).toBeVisible();

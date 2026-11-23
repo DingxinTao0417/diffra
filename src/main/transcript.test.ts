@@ -25,6 +25,7 @@ const empty: SessionSnapshot = {
 	commands: [],
 	usage: null,
 	comments: [],
+	terminals: { tabs: [], active: null, unseen: [] },
 };
 const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 0 });
 

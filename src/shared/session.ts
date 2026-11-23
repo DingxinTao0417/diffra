@@ -1,7 +1,7 @@
 // What a window shows of a session: its transcript items, run state, queue, model and thinking level, the
 // decisions it waits for, its approval mode, what it is busy with besides runs (compacting, retrying), its
-// right panel, what Monitor shows (extension statuses and widgets, background commands, context and cost), and
-// the review comments the Changes pane keeps until they are sent.
+// right panel, what Monitor shows (extension statuses and widgets, background commands, context and cost), the
+// review comments the Changes pane keeps until they are sent, and the Terminal pane's tabs.
 // Main keeps the snapshot a window starts from; main and renderer apply the same events with the same reducer.
 // A subagent's calls and a session's side task have streams of their own, with their own reducers here.
 import type { ReviewComment } from "./changes.ts";
@@ -9,6 +9,7 @@ import type { ApprovalMode, ApprovalState, Decision, Question, QuestionAnswer } 
 import type { DiffLines } from "./diff.ts";
 import type { CacheWarming, ModelSummary, ThinkingLevel } from "./models.ts";
 import type { PanelState } from "./panes.ts";
+import type { TerminalsState } from "./terminals.ts";
 
 /** Where a tool call stands. */
 export type ToolStatus = "running" | "done" | "failed";
@@ -58,6 +59,10 @@ export type ToolStep =
 	| { kind: "script"; summary: string }
 	| { kind: "tasks"; inProgress: number; pending: number; done: number }
 	| { kind: "code"; operation: string; subject: string }
+	/** Diffra Desktop's `terminal_read`: a tab's last lines, or the list of tabs when `tab` is null. */
+	| { kind: "terminal-read"; tab: string | null; lines: number }
+	/** Diffra Desktop's `terminal_run`: a command typed into a tab; null until the tab is known (a new one). */
+	| { kind: "terminal-run"; tab: string | null; command: string }
 	| { kind: "other"; name: string; summary: string };
 
 /** Where a subagent stands; `background` runs on after its call returned. */
@@ -218,13 +223,14 @@ export interface SessionSnapshot {
 	usage: SessionUsage | null;
 	/** Review comments on the Changes pane's diffs, oldest first, sent or not. */
 	comments: ReviewComment[];
+	terminals: TerminalsState;
 }
 
 /**
  * A change to a session's snapshot. `text_delta` streams into a text or thinking item. `reset` replaces the
  * snapshot, after the SDK replaced the session in place; `moved` says the runtime now runs another session,
  * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command;
- * `comments` is the new list of review comments.
+ * `comments` is the new list of review comments and `terminals` the Terminal pane's new tabs.
  */
 export type SessionEvent =
 	| { kind: "item_added"; item: TranscriptItem }
@@ -244,7 +250,8 @@ export type SessionEvent =
 	| { kind: "widget"; key: string; lines: string[] | null }
 	| { kind: "command"; command: BackgroundCommandSummary }
 	| { kind: "usage"; usage: SessionUsage | null }
-	| { kind: "comments"; comments: ReviewComment[] };
+	| { kind: "comments"; comments: ReviewComment[] }
+	| { kind: "terminals"; terminals: TerminalsState };
 
 /** The events that change transcript items, which side tasks stream too. */
 export type ItemEvent = Extract<SessionEvent, { kind: "item_added" | "item_changed" | "text_delta" }>;
@@ -294,6 +301,8 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return { ...snapshot, usage: event.usage };
 		case "comments":
 			return { ...snapshot, comments: event.comments };
+		case "terminals":
+			return { ...snapshot, terminals: event.terminals };
 	}
 }
 

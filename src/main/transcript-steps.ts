@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, relative } from "node:path";
 import { formatReadLineRange } from "@diffra-ai/cli";
 import { parseUnifiedDiff } from "../shared/diff.ts";
 import type { CommandOutcome, EditDiff, ToolStep } from "../shared/session.ts";
+import { TERMINAL_READ_LINES, TERMINAL_READ_TOOL_NAME, TERMINAL_RUN_TOOL_NAME } from "./desktop-tools.ts";
 
 /** The step a call to `name` with `args` starts as; paths inside `cwd` become relative to it. */
 export function startStep(name: string, args: unknown, cwd: string): ToolStep {
@@ -45,6 +46,16 @@ export function startStep(name: string, args: unknown, cwd: string): ToolStep {
 				operation: value("operation"),
 				subject: stringField(args, "query") ?? shortPath(value("filePath"), cwd),
 			};
+		case TERMINAL_READ_TOOL_NAME: {
+			const lines = field(args, "lines");
+			return {
+				kind: "terminal-read",
+				tab: stringField(args, "tab") ?? null,
+				lines: typeof lines === "number" ? lines : TERMINAL_READ_LINES,
+			};
+		}
+		case TERMINAL_RUN_TOOL_NAME:
+			return { kind: "terminal-run", tab: stringField(args, "tab") ?? null, command: value("command") };
 	}
 	// MCP tools are registered as mcp__<server>__<tool>.
 	const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
@@ -52,10 +63,11 @@ export function startStep(name: string, args: unknown, cwd: string): ToolStep {
 	return { kind: "other", name, summary: summarize(args) };
 }
 
-/** The step once its call returned: an edit adds its diff, a command how it ended. */
+/** The step once its call returned: an edit adds its diff, a command how it ended, a terminal run its tab. */
 export function endStep(step: ToolStep, details: unknown, output: string): ToolStep {
 	if (step.kind === "edit") return { ...step, change: editChange(details) };
 	if (step.kind === "command") return { ...step, outcome: commandOutcome(output) };
+	if (step.kind === "terminal-run") return { ...step, tab: stringField(details, "tab") ?? step.tab };
 	return step;
 }
 

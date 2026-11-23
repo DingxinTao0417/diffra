@@ -1,12 +1,8 @@
 // A background command in Monitor: how it stands (running for how long, exited with its code, stopped, failed),
-// its output, which follows the command while it is open, and Stop while it runs. The output shows here until
-// the Terminal pane gives background commands read-only tabs of their own.
-import { useLayoutEffect, useRef, useState } from "react";
-import { plainOutput } from "../../shared/plain-text.ts";
+// Output, which opens the command's read-only tab in the Terminal pane, and Stop while it runs.
 import type { BackgroundCommandSummary } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { useCommandOutput } from "../streams.ts";
 import { duration } from "../time.ts";
 import type { PanelHost } from "./Panel.tsx";
 
@@ -22,7 +18,6 @@ export function CommandRow({
 	host: PanelHost;
 }) {
 	const t = useT();
-	const [open, setOpen] = useState(false);
 	const line = command.command.trim().split("\n")[0] ?? "";
 	return (
 		<div className="col g4">
@@ -43,9 +38,8 @@ export function CommandRow({
 				<button
 					type="button"
 					className="btn ghost sm"
-					aria-expanded={open}
 					aria-label={t("monitor.outputOf", { command: line })}
-					onClick={() => setOpen(!open)}
+					onClick={() => request("terminal.showCommand", { sessionId, commandId: command.id }).catch(host.report)}
 				>
 					{t("monitor.output")}
 				</button>
@@ -63,7 +57,6 @@ export function CommandRow({
 				)}
 			</div>
 			{command.error && <span className="err xs">{command.error}</span>}
-			{open && <CommandOutput sessionId={sessionId} commandId={command.id} label={line} />}
 		</div>
 	);
 }
@@ -75,32 +68,5 @@ function CommandMark({ command }: { command: BackgroundCommandSummary }) {
 		<span className={ok ? "ok" : command.status === "stopped" ? "faint" : "err"} aria-hidden="true">
 			{ok ? "✓" : command.status === "stopped" ? "■" : "✕"}
 		</span>
-	);
-}
-
-// The output follows its end while the user is there.
-function CommandOutput({ sessionId, commandId, label }: { sessionId: string; commandId: string; label: string }) {
-	const t = useT();
-	const output = useCommandOutput(sessionId, commandId);
-	const box = useRef<HTMLPreElement>(null);
-	const following = useRef(true);
-	const text = output === null ? "" : plainOutput(output);
-	useLayoutEffect(() => {
-		const element = box.current;
-		if (element && following.current && text !== "") element.scrollTop = element.scrollHeight;
-	}, [text]);
-	return (
-		<pre
-			ref={box}
-			className="mon-output"
-			role="log"
-			aria-label={t("monitor.outputOf", { command: label })}
-			onScroll={(event) => {
-				const element = event.currentTarget;
-				following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
-			}}
-		>
-			{output === null ? "" : text || t("monitor.noOutput")}
-		</pre>
 	);
 }

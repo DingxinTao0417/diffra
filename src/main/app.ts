@@ -1,5 +1,5 @@
 // The main process: data folder, single instance, navigation rules, sessions, models and sign-in, git and gh for
-// the Changes pane, IPC, menu and windows.
+// the Changes pane, the sessions' terminal tabs, IPC, menu and windows.
 import { existsSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -76,6 +76,10 @@ export interface AppOptions {
 	notify?: (notice: Notice) => void;
 	/** Runs git and gh for the Changes pane; the end-to-end entry answers gh itself, so no test reaches GitHub. */
 	runTool?: ToolRunner;
+	/** Variables terminal tabs get on top of the app's environment; the end-to-end entry gives them their own home. */
+	terminalEnv?: Record<string, string>;
+	/** What the gh sign-in terminal types (`gh auth login`); the end-to-end entry runs its fake gh instead. */
+	ghSignIn?: string;
 }
 
 const APP_ID = "dev.diffra.desktop";
@@ -193,6 +197,8 @@ function start(options: AppOptions): void {
 				trusted: (cwd) => trust.trusted(cwd),
 				extensionFactories: options.extensions && [...builtInExtensions, ...options.extensions],
 				registerProviders: options.registerProviders,
+				terminalEnv: options.terminalEnv,
+				ghSignIn: options.ghSignIn,
 			});
 			// Settings live in a file each session reads once; after a change every session reads it again.
 			const settingsChanged = async () => {
@@ -455,6 +461,36 @@ function start(options: AppOptions): void {
 					host.sideClear(sessionId);
 					return null;
 				},
+				"terminal.shells": ({ sessionId }) => host.terminalShells(sessionId),
+				"terminal.open": ({ sessionId, shell }) => ({ tabId: host.openTerminal(sessionId, shell) }),
+				"terminal.signInGh": ({ sessionId }) => {
+					host.signInGh(sessionId);
+					return null;
+				},
+				"terminal.write": ({ sessionId, tabId, data }) => {
+					host.writeTerminal(sessionId, tabId, data);
+					return null;
+				},
+				"terminal.resize": ({ sessionId, tabId, cols, rows }) => {
+					host.resizeTerminal(sessionId, tabId, cols, rows);
+					return null;
+				},
+				"terminal.select": ({ sessionId, tabId }) => {
+					host.selectTerminal(sessionId, tabId);
+					return null;
+				},
+				"terminal.close": ({ sessionId, tabId }) => {
+					host.closeTerminal(sessionId, tabId);
+					return null;
+				},
+				"terminal.clear": ({ sessionId, tabId }) => {
+					host.clearTerminal(sessionId, tabId);
+					return null;
+				},
+				"terminal.showCommand": ({ sessionId, commandId }) => {
+					host.showCommand(sessionId, commandId);
+					return null;
+				},
 				"git.read": ({ sessionId, scope }) =>
 					git.read(directory.cwd(sessionId), scope, host.lastTurnFiles(sessionId)),
 				"git.diff": ({ sessionId, scope, path }) => git.diff(directory.cwd(sessionId), scope, path),
@@ -641,6 +677,7 @@ function start(options: AppOptions): void {
 				const item = itemOf(key);
 				if (stream === "subagent" && item) return host.subagentStream(item.sessionId, item.id);
 				if (stream === "output" && item) return host.outputStream(item.sessionId, item.id);
+				if (stream === "terminal" && item) return host.terminalStream(item.sessionId, item.id);
 				return undefined;
 			};
 			ipcMain.handle(CHANNEL_SUBSCRIBE, (event, stream: unknown, key: unknown) => {

@@ -104,6 +104,16 @@ export function stepText(tool: ToolItem, t: Translate): StepText {
 			text.label = t("step.code");
 			text.arg = `${step.operation} ${step.subject}`.trim();
 			break;
+		case "terminal-read":
+			text.label = t("step.readTerminal");
+			text.tags = step.tab === null ? [] : [step.tab];
+			text.arg = step.tab === null ? t("step.terminalTabs") : t("step.lastLines", { count: String(step.lines) });
+			break;
+		case "terminal-run":
+			text.label = t("step.command");
+			text.tags = step.tab === null ? [] : [t("step.inTab", { tab: step.tab })];
+			text.arg = firstLine(step.command);
+			break;
 		case "other": {
 			const key = OTHER_LABELS[step.name];
 			text.label = key ? t(key) : step.name;
@@ -138,6 +148,9 @@ const TOOL_LABELS: Record<string, StringKey> = {
 	codemode: "step.script",
 	todo_write: "step.tasks",
 	lsp: "step.code",
+	// Diffra Desktop's own terminal tools.
+	terminal_read: "step.readTerminal",
+	terminal_run: "step.command",
 };
 
 // Tools of the CLI's built-in extensions that have no step of their own, by tool name.

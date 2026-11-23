@@ -18,6 +18,7 @@ const empty: SessionSnapshot = {
 	commands: [],
 	usage: null,
 	comments: [],
+	terminals: { tabs: [], active: null, unseen: [] },
 };
 
 const model: ModelSummary = {

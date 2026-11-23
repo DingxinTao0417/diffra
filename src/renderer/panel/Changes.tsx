@@ -638,9 +638,9 @@ function FailureNote({
 					<button
 						type="button"
 						className="btn sm"
-						onClick={() => request("app.copy", { text: "gh auth login" }).catch(host.report)}
+						onClick={() => request("terminal.signInGh", { sessionId }).catch(host.report)}
 					>
-						{t("git.copyLogin")}
+						{t("git.openGhLogin")}
 					</button>
 				)}
 				{fixable && output && (

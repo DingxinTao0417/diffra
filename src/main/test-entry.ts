@@ -8,11 +8,13 @@
 // the faux models out, for the "no models yet" state, and DIFFRA_E2E_SLOW_START slows sessions down as they start.
 // git runs for real (tests make their repositories and remotes in temporary folders); gh never does: a fake gh
 // answers sign-in status, `pr create`, `pr view` (a pull request with one failing check) and `pr merge`, and
-// DIFFRA_E2E_GH (or `diffraE2eGh.mode` at run time) makes it missing or signed out.
+// DIFFRA_E2E_GH (or `diffraE2eGh.mode` at run time) makes it missing or signed out. Terminal tabs run real shells
+// with a home folder of their own in the test's folder (no shell reads the user's profile), and the gh sign-in
+// terminal runs a fake gh script there instead of gh.
 // electron-vite builds it only in e2e mode; it is never packaged.
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
 	type AssistantMessage,
@@ -42,6 +44,12 @@ process.env.DIFFRA_OFFLINE = "1";
 
 // Sessions start with the faux model unless a test picks another; a relaunch keeps what the last run set.
 if (!existsSync(join(agentDir, "settings.json"))) makeFauxTheDefault(agentDir);
+
+// Terminal tabs' home, next to the agent folder in the test's folder, with the fake gh the sign-in terminal runs.
+const terminalHome = join(dirname(agentDir), "terminal-home");
+const fakeGhScript = join(terminalHome, "fake-gh");
+mkdirSync(terminalHome, { recursive: true });
+writeFileSync(fakeGhScript, '#!/bin/sh\necho "fake gh: $*"\n', { mode: 0o755 });
 
 const SLOW_ANSWER = Array.from({ length: 60 }, (_, line) => `Line ${line + 1} of a slow answer.`).join("\n");
 
@@ -128,7 +136,8 @@ let flakyCalls = 0;
  * tool, "edit <file> <old> <new>" the edit tool, "write <file>" the write tool, "ask questions" asks two
  * questions, "plan <title>" presents a plan, "steps" calls a tool of each step kind, "delegate <task>" a
  * subagent (which does the task as a message to this model), "delegate-bg <task>" one in the background,
- * "bg <command>" starts a background command, "show <pane>" opens a pane of the panel, "think <topic>" thinks
+ * "bg <command>" starts a background command, "show <pane>" opens a pane of the panel, "term-run <command>" runs a
+ * command in a new terminal tab, "term-read <tab>" reads a tab and "term-list" lists them, "think <topic>" thinks
  * before answering, "code" answers with code blocks, "flaky" fails once with an overload, "slow" streams for a
  * while, "fail" fails. A tool's result is answered with what it said (slowly when the message ends in
  * "slowly"), a message with images with how many it got. Explain's side request gets an explanation, unless the
@@ -192,6 +201,11 @@ function respond(context: TranscriptContext): AssistantMessage {
 	if (background?.[1]) return call("bash", { command: background[1], run_in_background: true });
 	const show = /^show (\S+)$/.exec(prompt);
 	if (show?.[1]) return call("show_pane", { pane: show[1] });
+	const termRun = /^term-run (.+)$/s.exec(prompt);
+	if (termRun?.[1]) return call("terminal_run", { command: termRun[1] });
+	const termRead = /^term-read (.+)$/.exec(prompt);
+	if (termRead?.[1]) return call("terminal_read", { tab: termRead[1], lines: 20 });
+	if (prompt === "term-list") return call("terminal_read", {});
 	const think = /^think (.+)$/.exec(prompt);
 	if (think?.[1]) {
 		return fauxAssistantMessage([
@@ -576,4 +590,7 @@ startApp({
 	extensions: [e2eDialogs],
 	notify: (notice) => notices.push(notice),
 	runTool: e2eRunTool,
+	terminalEnv: { HOME: terminalHome },
+	// Quoted with forward slashes, as bash and zsh take a path; PowerShell would print it, never run a gh.
+	ghSignIn: `'${fakeGhScript.replaceAll("\\", "/")}' auth login`,
 });

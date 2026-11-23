@@ -28,6 +28,7 @@ import { COMMIT_MESSAGE_PROMPT } from "./commit-message.ts";
 import { ModelSettings } from "./model-settings.ts";
 import { SessionHost } from "./session-host.ts";
 import type { StreamTarget } from "./streams.ts";
+import type { Pty, SpawnPty } from "./terminal-service.ts";
 import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
 
 let root: string;
@@ -59,6 +60,7 @@ function start(
 	extensionFactories: InlineExtension[] = [],
 	faux?: FauxProviderHandle,
 	trusted = true,
+	spawnPty?: SpawnPty,
 ) {
 	const provider = faux ?? fauxProvider();
 	provider.setResponses(responses);
@@ -73,6 +75,7 @@ function start(
 		trusted: () => trusted,
 		extensionFactories,
 		registerProviders: (modelRuntime) => modelRuntime.registerNativeProvider(provider.provider),
+		spawnPty,
 	});
 	return { host, changes, unseen, decided };
 }
@@ -994,6 +997,169 @@ describe("SessionHost panel and Monitor", () => {
 		expect(view.current().items).toHaveLength(items);
 		host.sideClear(id);
 		expect(current()).toEqual({ items: [], running: false, model: "faux-fast" });
+	});
+});
+
+/** A shell in a pseudoterminal that prints `$ `, echoes each command line and answers `echo` commands. */
+const fakeShell: SpawnPty = () => {
+	const listeners = new Set<(data: string) => void>();
+	const emit = (data: string) => {
+		for (const listener of listeners) listener(data);
+	};
+	const pty: Pty = {
+		onData: (listener) => listeners.add(listener),
+		onExit: () => {},
+		write: (data) => {
+			if (!data.endsWith("\r")) return;
+			const command = data.slice(0, -1);
+			const said = /^echo (.+)$/.exec(command)?.[1];
+			setTimeout(() => emit(`${command}\r\n${said ? `${said}\r\n` : ""}$ `), 20);
+		},
+		resize: () => {},
+		kill: () => {},
+	};
+	setTimeout(() => emit("$ "), 10);
+	return pty;
+};
+
+describe("SessionHost terminal", () => {
+	it("asks before terminal_run in Ask mode, runs it in a new tab with the Terminal pane, and terminal_read reads it", async () => {
+		let tabName = "";
+		const call = (name: string, args: JsonObject) =>
+			fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+		const { host } = start(
+			[
+				call("terminal_run", { command: "echo hello from the tab" }),
+				fauxAssistantMessage("Ran it."),
+				() => call("terminal_read", { tab: tabName }),
+				fauxAssistantMessage("Read it."),
+			],
+			approvals,
+			undefined,
+			true,
+			fakeShell,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.setApprovalMode(id, "default");
+		host.prompt(id, "run it in the terminal");
+		const decision = await opened(view);
+		// Until the SDK knows the tool runs a shell command (C28), it asks as for any other tool.
+		expect(decision).toMatchObject({
+			kind: "approval",
+			approval: {
+				kind: "tool-call",
+				toolName: "terminal_run",
+				subject: { kind: "tool", input: expect.stringContaining("echo hello from the tab") },
+				remember: { kind: "tool", name: "terminal_run" },
+			},
+		});
+		expect(view.current().terminals.tabs).toEqual([]);
+		host.answerDecision(id, decision.id, { kind: "approval", answer: { kind: "once" } });
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Ran it." }), {
+			timeout: 10_000,
+		});
+		const { tabs, active, unseen } = view.current().terminals;
+		tabName = tabs[0]?.name ?? "";
+		expect(tabs).toEqual([
+			{
+				kind: "shell",
+				id: "t1",
+				name: expect.stringMatching(/^\S+ 1$/),
+				shell: expect.any(String),
+				status: { kind: "running" },
+				openedBy: "diffra",
+			},
+		]);
+		// The user had Monitor on screen: the Terminal pane waits behind it with a dot, at Diffra's tab.
+		expect({ active, unseen }).toEqual({ active: "t1", unseen: ["t1"] });
+		expect(view.current().panel).toMatchObject({ active: "monitor", unseen: ["terminal"] });
+		const run = shown(view.current()).find((item) => item.kind === "tool");
+		expect(run).toMatchObject({
+			step: { kind: "terminal-run", tab: tabName, command: "echo hello from the tab" },
+			status: "done",
+			output: `Ran in ${tabName}; the prompt is back. Output:\nhello from the tab`,
+		});
+
+		host.prompt(id, "read the tab");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Read it." }), {
+			timeout: 10_000,
+		});
+		// terminal_read only reads: it never asks.
+		expect(view.current().decisions).toEqual([]);
+		expect(
+			shown(view.current())
+				.filter((item) => item.kind === "tool")
+				.at(-1),
+		).toMatchObject({
+			step: { kind: "terminal-read", tab: tabName, lines: 40 },
+			status: "done",
+			output: "$ echo hello from the tab\nhello from the tab\n$",
+		});
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	});
+
+	it("opens the Terminal pane with a tab, streams a tab's output, and ends the tabs with the session", async () => {
+		const killed: string[] = [];
+		const spawn: SpawnPty = (shell, options) => {
+			const pty = fakeShell(shell, options);
+			return { ...pty, kill: () => killed.push(shell.kind) };
+		};
+		const { host } = start([], [], undefined, true, spawn);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(host.terminalShells(id).length).toBeGreaterThan(0);
+		host.openPane(id, "terminal");
+		const tab = view.current().terminals.tabs[0];
+		expect(tab).toMatchObject({ kind: "shell", id: "t1", openedBy: "user" });
+		expect(view.current().terminals).toMatchObject({ active: "t1", unseen: [] });
+		// Opening the pane again keeps its tabs.
+		host.openPane(id, "terminal");
+		expect(view.current().terminals.tabs).toHaveLength(1);
+		const stream = host.terminalStream(id, "t1");
+		if (!stream) throw new Error("No terminal stream.");
+		const received: string[] = [];
+		const window: StreamTarget = {
+			id: 3,
+			send: (_channel, message) => {
+				const output = (message as { event: { kind: string; data?: string } }).event;
+				if (output.kind === "data") received.push(output.data ?? "");
+			},
+			once: () => {},
+		};
+		await vi.waitFor(() => expect(stream.subscribe(window).snapshot).toBe("$ "));
+		host.writeTerminal(id, "t1", "echo typed\r");
+		await vi.waitFor(() => expect(received.join("")).toContain("typed\r\n$ "));
+		expect(host.terminalStream(id, "nope")).toBeUndefined();
+		host.openTerminal(id, null);
+		await host.close(id);
+		expect(killed).toHaveLength(2);
+	});
+
+	it("gives a background command a read-only tab that Output in Monitor opens again after it was closed", async () => {
+		const { host } = start([
+			fauxAssistantMessage([fauxToolCall("bash", { command: "echo started; sleep 30", run_in_background: true })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("Started."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "start it");
+		await vi.waitFor(() => expect(view.current().commands).toMatchObject([{ status: "running" }]), {
+			timeout: 10_000,
+		});
+		const commandId = view.current().commands[0]?.id ?? "";
+		const tab = { kind: "command", id: `command:${commandId}`, commandId, name: "echo started; sleep 30" };
+		expect(view.current().terminals).toEqual({ tabs: [tab], active: tab.id, unseen: [tab.id] });
+		host.closeTerminal(id, tab.id);
+		expect(view.current().terminals.tabs).toEqual([]);
+		expect(view.current().commands[0]?.status).toBe("running");
+		host.showCommand(id, commandId);
+		expect(view.current().terminals).toEqual({ tabs: [tab], active: tab.id, unseen: [] });
+		expect(view.current().panel).toMatchObject({ active: "terminal", panes: ["monitor", "terminal"] });
+		host.stopCommand(id, commandId);
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
 	});
 });
 

@@ -1,5 +1,5 @@
 /* The session's body (the transcript or a subagent's view, next to the right panel), the panel's frame (tabs,
-   ＋, pop-out, the edge that resizes it), and its panes: Monitor, Plan, Side task. */
+   ＋, pop-out, the edge that resizes it), and its panes: Monitor, Plan, Side task, Terminal. */
 .session-body {
 	display: flex;
 	flex: 1 1 auto;
@@ -175,7 +175,6 @@
 	width: 10px;
 	height: 10px;
 }
-.mon-output,
 .mon-widget {
 	margin: 0;
 	padding: 8px 10px;
@@ -186,10 +185,6 @@
 	font-size: 11.5px;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-}
-.mon-output {
-	max-height: 260px;
-	overflow: auto;
 }
 .btn.start {
 	align-self: flex-start;
@@ -255,6 +250,81 @@
 .side-task .cin {
 	min-height: 44px;
 	font-size: 13px;
+}
+
+/* Terminal */
+.term-pane {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+.sub-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+	min-width: 0;
+	padding: 4px 8px;
+	border-bottom: 1px solid var(--border);
+	background: var(--panel);
+	overflow: hidden;
+}
+.sub-tabs .ptab {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+.sub-tabs .ptab button[role="tab"] {
+	min-width: 0;
+	max-width: 180px;
+}
+.sub-tabs .btn.icon {
+	width: 26px;
+	height: 26px;
+	flex: none;
+}
+.btn.term-shell {
+	flex: none;
+	color: var(--faint);
+	font-size: 11.5px;
+}
+.term {
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: 10px 12px;
+	overflow: hidden;
+	background: var(--code);
+}
+.term .xterm {
+	height: 100%;
+}
+/* xterm.css paints the viewport black; it shows past the last row when the rows do not fill the pane exactly. */
+.term .xterm .xterm-viewport {
+	background-color: var(--code);
+}
+.term-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	color: var(--muted);
+	font-size: 12.5px;
+}
+.tool-f {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex: none;
+	padding: 6px 12px;
+	border-top: 1px solid var(--border);
+	color: var(--faint);
+	font-size: 11.5px;
+}
+.tool-f > .grow {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 /* Subagent view */

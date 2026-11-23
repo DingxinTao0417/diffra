@@ -29,6 +29,7 @@ import type {
 	SubagentEvent,
 	SubagentLog,
 } from "./session.ts";
+import { SHELL_KINDS, type ShellChoice, type TerminalOutput } from "./terminals.ts";
 
 export type Platform = "win32" | "darwin" | "linux";
 export type Language = "zh-CN" | "en";
@@ -122,6 +123,7 @@ const RepoPath = Type.String({ minLength: 1, maxLength: 4096 });
 // A hunk by its id, or null for the whole file.
 const HunkId = Type.Union([Type.String({ pattern: "^[0-9a-f]{16}$" }), Type.Null()]);
 const LineNumber = Type.Integer({ minimum: 0 });
+const TerminalTab = Type.Object({ sessionId: Id, tabId: Id });
 
 /** A window's answer to an open decision; `dismiss` gives the default answer (Esc: deny, keep planning). */
 export const DecisionAnswerSchema = Type.Union([
@@ -279,6 +281,28 @@ export const requestSchemas = {
 	"side.send": Type.Object({ sessionId: Id, text: Type.String({ minLength: 1, maxLength: 100_000 }) }),
 	/** Ends the session's side task and forgets it. */
 	"side.clear": SessionId,
+	/** The shells a terminal tab can run on this machine, the session's own first. */
+	"terminal.shells": SessionId,
+	/** Opens a terminal tab in the session's folder with a shell, or with the session's shell when null. */
+	"terminal.open": Type.Object({ sessionId: Id, shell: Type.Union([Type.Enum([...SHELL_KINDS]), Type.Null()]) }),
+	/** Opens the Terminal pane at a new tab that runs `gh auth login`. */
+	"terminal.signInGh": SessionId,
+	/** Types into a shell tab: keys and pasted text, as the terminal encodes them. */
+	"terminal.write": Type.Object({ sessionId: Id, tabId: Id, data: Type.String({ maxLength: 1_000_000 }) }),
+	"terminal.resize": Type.Object({
+		sessionId: Id,
+		tabId: Id,
+		cols: Type.Integer({ minimum: 2, maximum: 1000 }),
+		rows: Type.Integer({ minimum: 1, maximum: 500 }),
+	}),
+	/** Shows a tab in the pane; a tab Diffra started loses its dot. */
+	"terminal.select": TerminalTab,
+	/** Ends a shell tab's process, or closes a background command's tab (the command keeps running). */
+	"terminal.close": TerminalTab,
+	/** Clears a shell tab's screen and what main keeps of its output. */
+	"terminal.clear": TerminalTab,
+	/** Opens the Terminal pane at a background command's read-only tab. */
+	"terminal.showCommand": Type.Object({ sessionId: Id, commandId: Id }),
 	/** The files of a scope of the session's repository, and where the repository stands. */
 	"git.read": Type.Object({ sessionId: Id, scope: ChangeScopeSchema }),
 	/** One file's diff in a scope. */
@@ -609,6 +633,15 @@ export interface RequestResults {
 	"panel.setWidth": null;
 	"side.send": null;
 	"side.clear": null;
+	"terminal.shells": ShellChoice[];
+	"terminal.open": { tabId: string };
+	"terminal.signInGh": null;
+	"terminal.write": null;
+	"terminal.resize": null;
+	"terminal.select": null;
+	"terminal.close": null;
+	"terminal.clear": null;
+	"terminal.showCommand": null;
 	"git.read": ChangesRead;
 	"git.diff": FileDiff;
 	"git.stage": null;
@@ -690,6 +723,8 @@ export interface Streams {
 	output: { key: string; snapshot: string; event: string };
 	/** A session's side task, keyed by the session id. */
 	side: { key: string; snapshot: SideTaskSnapshot; event: SideTaskEvent };
+	/** A shell tab's output, keyed by `itemKey(sessionId, tabId)`: the end of what it wrote, then what it writes. */
+	terminal: { key: string; snapshot: string; event: TerminalOutput };
 }
 
 export type StreamName = keyof Streams;

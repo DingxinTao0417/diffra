@@ -90,6 +90,20 @@ describe("startStep", () => {
 		});
 	});
 
+	it("names the tab Diffra Desktop's terminal tools read and run in", () => {
+		expect(startStep("terminal_read", { tab: "pwsh 1", lines: 80 }, CWD)).toEqual({
+			kind: "terminal-read",
+			tab: "pwsh 1",
+			lines: 80,
+		});
+		expect(startStep("terminal_read", {}, CWD)).toEqual({ kind: "terminal-read", tab: null, lines: 40 });
+		expect(startStep("terminal_run", { command: "git push", tab: "pwsh 1" }, CWD)).toEqual({
+			kind: "terminal-run",
+			tab: "pwsh 1",
+			command: "git push",
+		});
+	});
+
 	it("reads arguments the model got wrong as empty", () => {
 		expect(startStep("read", "nonsense", CWD)).toEqual({ kind: "read", path: "", lines: null });
 		expect(startStep("todo_write", { todos: "x" }, CWD)).toEqual({
@@ -124,5 +138,11 @@ describe("endStep", () => {
 			outcome: { kind: "timed-out", seconds: 120 },
 		});
 		expect(endStep(command, undefined, "ok")).toMatchObject({ outcome: null });
+	});
+
+	it("names the new tab a terminal run opened", () => {
+		const run = { kind: "terminal-run", tab: null, command: "npm run dev" } as const;
+		expect(endStep(run, { tab: "bash 2", end: "timeout" }, "")).toEqual({ ...run, tab: "bash 2" });
+		expect(endStep(run, undefined, "")).toEqual(run);
 	});
 });

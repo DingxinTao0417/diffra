@@ -6,11 +6,17 @@ export const PANES = ["monitor", "changes", "terminal", "browser", "files", "pla
 export type PaneKind = (typeof PANES)[number];
 
 /** Panes that open; the others are listed in the ＋ menu, disabled, until their slice builds them. */
-export const BUILT_PANES = ["monitor", "changes", "plan", "side-task"] as const satisfies readonly PaneKind[];
+export const BUILT_PANES = [
+	"monitor",
+	"changes",
+	"terminal",
+	"plan",
+	"side-task",
+] as const satisfies readonly PaneKind[];
 export type BuiltPane = (typeof BUILT_PANES)[number];
 
 /** Panes Diffra can open itself. */
-export const AGENT_PANES = ["monitor", "changes", "plan"] as const satisfies readonly BuiltPane[];
+export const AGENT_PANES = ["monitor", "changes", "terminal", "plan"] as const satisfies readonly BuiltPane[];
 export type AgentPane = (typeof AGENT_PANES)[number];
 
 /** A panel is never narrower than this, in pixels. */

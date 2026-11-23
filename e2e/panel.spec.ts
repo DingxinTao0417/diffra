@@ -1,6 +1,7 @@
 // The right panel end to end: its frame (open, switch, close, resize with a width per pane, pop-out into a
 // window and back, Panel in the title bar), a pane Diffra opens with its dot, Monitor with a background
 // command, an extension's status and widget, a subagent opened in its view, the Plan pane and a side task.
+// The Terminal pane has a spec of its own (terminal.spec.ts).
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { launch, openedPaths, send, startSession, transcript } from "./helpers.ts";
@@ -30,7 +31,10 @@ test("opens, switches, closes, resizes and pops out the panel, and Panel hides i
 	await expect(menu.getByRole("menuitemcheckbox", { name: /Changes/ })).toContainText(
 		process.platform === "darwin" ? "⌘ Shift D" : "Ctrl Shift D",
 	);
-	await expect(menu.getByRole("menuitemcheckbox", { name: /Terminal/ })).toBeDisabled();
+	await expect(menu.getByRole("menuitemcheckbox", { name: /Terminal/ })).toContainText(
+		process.platform === "darwin" ? "⌘ `" : "Ctrl `",
+	);
+	await expect(menu.getByRole("menuitemcheckbox", { name: /Browser/ })).toBeDisabled();
 	await expect(menu.getByRole("menuitemcheckbox", { name: /Plan/ })).toContainText("no plan yet");
 	await menu.getByRole("menuitemcheckbox", { name: "Side task" }).click();
 	await expect(tab(page, "Side task")).toHaveAttribute("aria-selected", "true");
@@ -105,15 +109,14 @@ test("Diffra opens a pane with show_pane: a dot until the user looks, behind the
 	await close();
 });
 
-test("Monitor follows a background command (output, Stop), an extension's status and widget, and context and cost", async () => {
+test("Monitor follows a background command (Stop), an extension's status and widget, and context and cost", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "bg while true; do echo tick; sleep 0.3; done");
 	const monitor = pane(page, "Monitor");
 	const commands = monitor.getByRole("region", { name: "Background commands" });
 	await expect(commands.getByText("$ while true; do echo tick; sleep 0.3; done")).toBeVisible();
-	await commands.getByRole("button", { name: /^Output of while true/ }).click();
-	const output = commands.getByRole("log", { name: /^Output of while true/ });
-	await expect(output).toContainText("tick\ntick");
+	// Output opens the command's tab in the Terminal pane (terminal.spec.ts).
+	await expect(commands.getByRole("button", { name: /^Output of while true/ })).toBeVisible();
 	await commands.getByRole("button", { name: /^Stop while true/ }).click();
 	await expect(commands.getByText("stopped")).toBeVisible();
 	await expect(commands.getByRole("button", { name: /^Stop while true/ })).toBeHidden();

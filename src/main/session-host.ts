@@ -4,9 +4,9 @@
 // runtime keeps its own copy of credentials, models.json and settings: after the app changes them, the
 // host makes every open session read them again. What extensions ask the user waits in each session's
 // decision queue until a window answers it. Each session also has its right panel, what Monitor shows
-// (extension statuses and widgets, background commands, context and cost), its subagents' logs, its side task
-// and the review comments of its Changes pane; sessions get the desktop's own tools (`show_pane`) next to the
-// CLI's built-in extensions.
+// (extension statuses and widgets, background commands, context and cost), its subagents' logs, its side task,
+// the review comments of its Changes pane and its terminal tabs; sessions get the desktop's own tools
+// (`show_pane`, `terminal_read`, `terminal_run`) next to the CLI's built-in extensions.
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -47,6 +47,7 @@ import {
 	type SessionSnapshot,
 } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
+import type { ShellChoice, ShellKind } from "../shared/terminals.ts";
 import { draftCommitMessage } from "./commit-message.ts";
 import { DecisionQueue } from "./decisions.ts";
 import { desktopTools } from "./desktop-tools.ts";
@@ -60,6 +61,8 @@ import { cacheWarmingState, measureEntries, sessionUsage } from "./session-detai
 import { fastModel, SideTask } from "./side-task.ts";
 import { Stream } from "./streams.ts";
 import { SubagentLogs } from "./subagents.ts";
+import { type RunResult, type SpawnPty, spawnPty, TerminalService } from "./terminal-service.ts";
+import { findShells } from "./terminal-shells.ts";
 import { TranscriptMapper } from "./transcript.ts";
 import { shortPath } from "./transcript-steps.ts";
 import { createDesktopUIContext } from "./ui-bridge.ts";
@@ -81,6 +84,12 @@ export interface SessionHostOptions {
 	extensionFactories?: InlineExtension[];
 	/** Registers extra providers in each session's model runtime; the end-to-end entry adds its fake providers. */
 	registerProviders?: (modelRuntime: ModelRuntime) => void;
+	/** Variables terminal tabs get on top of the app's environment; the end-to-end entry gives them a home of their own. */
+	terminalEnv?: Record<string, string>;
+	/** Starts terminal tabs' shells; node-pty unless a test passes a fake. */
+	spawnPty?: SpawnPty;
+	/** What the gh sign-in terminal types; the end-to-end entry runs its fake gh, so no test reaches GitHub. */
+	ghSignIn?: string;
 }
 
 /** An open session as the sidebar sees it. */
@@ -105,7 +114,11 @@ export class SessionHost {
 		this.options = options;
 		this.extensionFactories = [
 			...(options.extensionFactories ?? builtInExtensions),
-			desktopTools({ showPane: (id, pane) => this.sessions.get(id)?.showPane(pane) }),
+			desktopTools({
+				showPane: (id, pane) => this.sessions.get(id)?.showPane(pane),
+				readTerminal: (id, tab, lines) => this.require(id).terminals.read(tab, lines),
+				runInTerminal: (id, run, signal, onOutput) => this.require(id).runInTerminal(run, signal, onOutput),
+			}),
 		];
 		// Extensions read ctx.ui.theme; the SDK's theme must exist before the first session binds.
 		initTheme();
@@ -375,9 +388,13 @@ export class SessionHost {
 		return file;
 	}
 
-	/** The user opens a pane of a session's panel. */
+	/** The user opens a pane of a session's panel; the Terminal pane opens a shell when it has none. */
 	openPane(id: string, pane: BuiltPane): void {
-		this.require(id).changePanel((panel) => openPane(panel, pane));
+		const hosted = this.require(id);
+		hosted.changePanel((panel) => openPane(panel, pane));
+		if (pane === "terminal" && !hosted.terminals.state().tabs.some((tab) => tab.kind === "shell")) {
+			hosted.terminals.open(null, "user");
+		}
 	}
 
 	/** The user closes a pane, and closing the side task ends it; returns the panel. */
@@ -411,6 +428,59 @@ export class SessionHost {
 	/** The stream of a background command's output. */
 	outputStream(id: string, commandId: string): Stream<"output"> | undefined {
 		return this.sessions.get(id)?.outputStream(commandId);
+	}
+
+	/** The shells a session's terminal tabs can run, its own first. */
+	terminalShells(id: string): ShellChoice[] {
+		return this.require(id).terminals.choices();
+	}
+
+	/** Opens a terminal tab in the session's folder, with a shell or the session's own, and shows it. */
+	openTerminal(id: string, shell: ShellKind | null): string {
+		return this.require(id).terminals.open(shell, "user").id;
+	}
+
+	/** Opens the Terminal pane at a new tab that signs in to gh. */
+	signInGh(id: string): void {
+		this.require(id).terminals.openWith(this.options.ghSignIn ?? "gh auth login");
+		this.openPane(id, "terminal");
+	}
+
+	/** Types into a terminal tab. */
+	writeTerminal(id: string, tabId: string, data: string): void {
+		this.require(id).terminals.write(tabId, data);
+	}
+
+	/** Gives a terminal tab the size of the window that shows it. */
+	resizeTerminal(id: string, tabId: string, cols: number, rows: number): void {
+		this.require(id).terminals.resize(tabId, cols, rows);
+	}
+
+	/** Shows a terminal tab; one Diffra started loses its dot. */
+	selectTerminal(id: string, tabId: string): void {
+		this.require(id).terminals.select(tabId);
+	}
+
+	/** Ends a terminal tab's shell, or closes a background command's tab. */
+	closeTerminal(id: string, tabId: string): void {
+		this.require(id).terminals.close(tabId);
+	}
+
+	/** Clears a terminal tab's screen. */
+	clearTerminal(id: string, tabId: string): void {
+		this.require(id).terminals.clear(tabId);
+	}
+
+	/** Opens the Terminal pane at a background command's read-only tab. */
+	showCommand(id: string, commandId: string): void {
+		const hosted = this.require(id);
+		hosted.terminals.showCommand(commandId);
+		hosted.changePanel((panel) => openPane(panel, "terminal"));
+	}
+
+	/** The stream of a terminal tab's output. */
+	terminalStream(id: string, tabId: string): Stream<"terminal"> | undefined {
+		return this.sessions.get(id)?.terminalStream(tabId);
 	}
 
 	/** The stream of a subagent's log. */
@@ -550,6 +620,8 @@ class HostedSession {
 	stream: Stream<"session">;
 	readonly runtime: AgentSessionRuntime;
 	readonly decisions: DecisionQueue;
+	// Terminal tabs stay with the runtime when it runs another session, as the panel does; the shells keep running.
+	readonly terminals: TerminalService;
 	subagents: SubagentLogs;
 	side: SideTask | undefined;
 	private readonly workspaceId: string;
@@ -558,6 +630,8 @@ class HostedSession {
 	private readonly displays = new ExtensionDisplays();
 	// The output streams of background commands windows follow, by command id.
 	private outputs = new Map<string, Stream<"output">>();
+	// The output streams of terminal tabs windows follow, by tab id.
+	private terminalOutputs = new Map<string, Stream<"terminal">>();
 	// The panel stays with the runtime when it runs another session: it belongs to the windows that show it.
 	private panel: PanelState = newPanel();
 	// Review comments belong to the session: they go when the runtime moves to another one.
@@ -598,6 +672,17 @@ class HostedSession {
 				for (const event of this.mapper.planFile(decision.toolCallId, decision.planFile)) this.publish(event);
 			}
 			this.options.onDecision(this.id, decision);
+		});
+		this.terminals = new TerminalService({
+			cwd: () => this.session.sessionManager.getCwd(),
+			shells: () => findShells(process.platform, this.session.settingsManager.getShellPath()),
+			spawn: options.spawnPty ?? spawnPty,
+			env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", ...options.terminalEnv },
+			t: options.t,
+			readCommand: (commandId) => this.session.readBackgroundOutput(commandId),
+			watching: () => this.panel.shown && this.panel.active === "terminal",
+			onChange: (terminals) => this.publish({ kind: "terminals", terminals }),
+			onOutput: (tabId, output) => this.terminalOutputs.get(tabId)?.publish(output),
 		});
 		this.snapshot = this.read();
 		this.title = this.titleFromSession();
@@ -720,6 +805,27 @@ class HostedSession {
 		return stream;
 	}
 
+	/** The stream of a shell tab's output. */
+	terminalStream(tabId: string): Stream<"terminal"> | undefined {
+		const known = this.terminalOutputs.get(tabId);
+		if (known) return known;
+		if (this.terminals.output(tabId) === undefined) return undefined;
+		const stream = new Stream("terminal", itemKey(this.id, tabId), () => this.terminals.output(tabId) ?? "");
+		this.terminalOutputs.set(tabId, stream);
+		return stream;
+	}
+
+	/** Runs Diffra's command in a terminal tab (the one named, or a new one) and shows the Terminal pane. */
+	runInTerminal(
+		run: { command: string; tab: string | undefined; timeoutMs: number },
+		signal: AbortSignal | undefined,
+		onOutput: (tab: string, output: string) => void,
+	): Promise<RunResult> {
+		const tab = this.terminals.target(run.tab);
+		this.showPane("terminal");
+		return this.terminals.run(tab.id, run.command, run.timeoutMs, signal, (output) => onOutput(tab.name, output));
+	}
+
 	/** Tells windows the session's approval mode when it, or whether Full access is allowed, changed. */
 	publishApproval(): void {
 		const approval = this.approvalState();
@@ -758,6 +864,7 @@ class HostedSession {
 		this.unsubscribe?.();
 		this.decisions.dismissAll();
 		this.side?.dispose();
+		this.terminals.dispose();
 		await this.runtime.dispose();
 	}
 
@@ -771,6 +878,7 @@ class HostedSession {
 		this.side = undefined;
 		this.outputs = new Map();
 		await this.bind();
+		this.terminals.resetCommands(this.session.getBackgroundCommands().map(summarizeCommand));
 		const id = this.session.sessionId;
 		if (id === this.id) {
 			this.publish({ kind: "reset", snapshot: this.read() });
@@ -781,6 +889,7 @@ class HostedSession {
 			this.mapper = this.createMapper();
 			this.subagents = new SubagentLogs(id, this.session.sessionManager.getCwd());
 			this.comments = [];
+			this.terminalOutputs = new Map();
 			this.snapshot = this.read();
 			this.stream = new Stream("session", id, () => this.snapshot);
 			this.onMoved(from, id);
@@ -842,9 +951,12 @@ class HostedSession {
 	private followMonitor(event: AgentSessionEvent): void {
 		switch (event.type) {
 			case "background_command_start":
-			case "background_command_end":
-				this.publish({ kind: "command", command: summarizeCommand(event.command) });
+			case "background_command_end": {
+				const command = summarizeCommand(event.command);
+				this.publish({ kind: "command", command });
+				this.terminals.followCommand(command);
 				return;
+			}
 			case "background_command_output":
 				this.outputs.get(event.id)?.publish(event.chunk);
 				return;
@@ -894,6 +1006,7 @@ class HostedSession {
 			commands: session.getBackgroundCommands().map(summarizeCommand),
 			usage: sessionUsage(session),
 			comments: this.comments,
+			terminals: this.terminals.state(),
 		};
 	}
 
