@@ -1,5 +1,6 @@
-// What a window shows of a session: its transcript items, run state, queue and model. Main keeps the
-// snapshot a window starts from; main and renderer apply the same events with the same reducer.
+// What a window shows of a session: its transcript items, run state, queue, model and thinking level.
+// Main keeps the snapshot a window starts from; main and renderer apply the same events with the same reducer.
+import type { ModelSummary, ThinkingLevel } from "./models.ts";
 
 /** Where a tool call stands. */
 export type ToolStatus = "running" | "done" | "failed";
@@ -13,12 +14,6 @@ export type TranscriptItem =
 	| { kind: "tool"; id: string; name: string; summary: string; status: ToolStatus; output: string }
 	| { kind: "notice"; id: string; level: NoticeLevel; text: string };
 
-export interface ModelInfo {
-	provider: string;
-	id: string;
-	name: string;
-}
-
 export interface SessionQueue {
 	steering: string[];
 	followUp: string[];
@@ -28,7 +23,8 @@ export interface SessionSnapshot {
 	items: TranscriptItem[];
 	running: boolean;
 	queue: SessionQueue;
-	model: ModelInfo | null;
+	model: ModelSummary | null;
+	thinking: ThinkingLevel;
 	/** The session this one became (a new session or another file opened in its runtime); windows follow it. */
 	movedTo: string | null;
 }
@@ -43,6 +39,7 @@ export type SessionEvent =
 	| { kind: "text_delta"; id: string; delta: string }
 	| { kind: "run"; running: boolean }
 	| { kind: "queue"; queue: SessionQueue }
+	| { kind: "model"; model: ModelSummary | null; thinking: ThinkingLevel }
 	| { kind: "reset"; snapshot: SessionSnapshot }
 	| { kind: "moved"; sessionId: string };
 
@@ -64,6 +61,8 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return { ...snapshot, running: event.running };
 		case "queue":
 			return { ...snapshot, queue: event.queue };
+		case "model":
+			return { ...snapshot, model: event.model, thinking: event.thinking };
 		case "reset":
 			return event.snapshot;
 		case "moved":

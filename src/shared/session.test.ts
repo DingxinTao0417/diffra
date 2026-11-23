@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ModelSummary } from "./models.ts";
 import { applySessionEvent, type SessionSnapshot } from "./session.ts";
 
 const empty: SessionSnapshot = {
@@ -6,7 +7,19 @@ const empty: SessionSnapshot = {
 	running: false,
 	queue: { steering: [], followUp: [] },
 	model: null,
+	thinking: "off",
 	movedTo: null,
+};
+
+const model: ModelSummary = {
+	provider: "p",
+	providerName: "P",
+	id: "m",
+	name: "M",
+	contextWindow: 200_000,
+	price: null,
+	thinkingLevels: ["off", "low", "high"],
+	image: false,
 };
 
 describe("applySessionEvent", () => {
@@ -30,11 +43,17 @@ describe("applySessionEvent", () => {
 		expect(applySessionEvent(after, { kind: "text_delta", id: "a2.0", delta: "x" }).items[0]).toBe(first);
 	});
 
-	it("sets the run state and the queue, and replaces everything on reset", () => {
+	it("sets the run state, the queue, the model and thinking, and replaces everything on reset", () => {
 		let snapshot = applySessionEvent(empty, { kind: "run", running: true });
 		snapshot = applySessionEvent(snapshot, { kind: "queue", queue: { steering: ["now"], followUp: ["later"] } });
-		expect(snapshot).toMatchObject({ running: true, queue: { steering: ["now"], followUp: ["later"] } });
-		const fresh = { ...empty, model: { provider: "p", id: "m", name: "M" } };
+		snapshot = applySessionEvent(snapshot, { kind: "model", model, thinking: "high" });
+		expect(snapshot).toMatchObject({
+			running: true,
+			queue: { steering: ["now"], followUp: ["later"] },
+			model,
+			thinking: "high",
+		});
+		const fresh = { ...empty, model };
 		expect(applySessionEvent(snapshot, { kind: "reset", snapshot: fresh })).toBe(fresh);
 	});
 });

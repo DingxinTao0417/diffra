@@ -1,23 +1,35 @@
 // What the sidebar, the palette and the pages can ask the window for: navigation, opening sessions, the
-// session and workspace menus, and the dialogs. The window frame provides it.
+// session and workspace menus, the model menu, and the dialogs. The window frame provides it.
 import { createContext, useContext } from "react";
 import type { RunLocation, SessionSummary, Workspace } from "../shared/ipc.ts";
+import type { ModelRef, SignInMethod } from "../shared/models.ts";
+import type { ModelMenuTarget } from "./models/ModelMenu.tsx";
 import type { PopoverAnchor } from "./ui/Popover.tsx";
 
 /** What the main card shows. A home page with a workspace id starts its session there. */
 export type View =
 	| { kind: "home"; workspaceId: string | null }
 	| { kind: "session"; sessionId: string }
-	| { kind: "list"; tab: ListTab };
+	| { kind: "list"; tab: ListTab }
+	| { kind: "settings"; page: SettingsPage };
 
 export type ListTab = "active" | "pinned" | "archived";
+
+/** The settings pages that are built; the navigation lists the others as not built yet. */
+export type SettingsPage = "models";
+
+/** A provider to sign in to right away, and how; a null method asks when the provider offers both. */
+export interface SignInStart {
+	providerId: string;
+	method: SignInMethod | null;
+}
 
 export interface Actions {
 	navigate(view: View): void;
 	/** Opens a listed session, asking where to run it when its folder is gone. */
 	openSession(id: string): void;
 	/** Starts a session with its first message, asking for trust first when the folder needs it. */
-	startSession(workspace: Workspace, location: RunLocation, text: string): Promise<void>;
+	startSession(workspace: Workspace, location: RunLocation, model: ModelRef | null, text: string): Promise<void>;
 	sessionMenu(session: SessionSummary, anchor: PopoverAnchor, lastReply?: string): void;
 	rename(session: SessionSummary): void;
 	workspaceMenu(workspace: Workspace, anchor: PopoverAnchor): void;
@@ -25,6 +37,12 @@ export interface Actions {
 	newWorkspace(): void;
 	search(): void;
 	importSession(): void;
+	/** Opens the model menu for a session, a new session or the default model. */
+	modelMenu(anchor: PopoverAnchor, target: ModelMenuTarget): void;
+	/** Opens the sign-in dialog at its provider list, or right away for one provider. */
+	signIn(start?: SignInStart): void;
+	/** Opens the dialog that sets the thinking level of each model. */
+	modelThinking(): void;
 	/** Shows a failed request in the window. */
 	report(error: unknown): void;
 }

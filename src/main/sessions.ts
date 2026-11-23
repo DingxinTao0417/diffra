@@ -14,6 +14,7 @@ import type {
 	SessionSummary,
 	WorkspacesSnapshot,
 } from "../shared/ipc.ts";
+import type { ModelRef } from "../shared/models.ts";
 import type { FileIndex } from "./file-index.ts";
 import { checkoutPullRequest, addWorktree as gitAddWorktree, readWorkspaceGit } from "./git.ts";
 import type { CatalogEntry, SessionCatalog, SessionLocation } from "./session-catalog.ts";
@@ -85,12 +86,12 @@ export class SessionDirectory {
 			.catch((error: unknown) => console.error("Failed to list the sessions", error));
 	}
 
-	/** Starts a session in a workspace, in its folder or a worktree, and returns its id. */
-	async create(workspaceId: string, location: RunLocation): Promise<string> {
+	/** Starts a session in a workspace, in its folder or a worktree, with `model` or the default, and returns its id. */
+	async create(workspaceId: string, location: RunLocation, model: ModelRef | null): Promise<string> {
 		const workspace = requireWorkspace(this.options.store, workspaceId);
 		const cwd = await locationFolder(workspace, location);
 		if (cwd !== workspace.folder) addWorktree(this.options.store, workspaceId, cwd);
-		return this.options.host.create(workspaceId, cwd);
+		return this.options.host.create(workspaceId, cwd, model);
 	}
 
 	/** Opens a listed session so a window can show it; a session whose folder is gone asks where to run first. */

@@ -89,7 +89,14 @@ describe("Stream", () => {
 	});
 
 	it("tags messages with the instance's key, so one renderer can follow several sessions", () => {
-		const snapshot = { items: [], running: false, queue: { steering: [], followUp: [] }, model: null, movedTo: null };
+		const snapshot = {
+			items: [],
+			running: false,
+			queue: { steering: [], followUp: [] },
+			model: null,
+			thinking: "off" as const,
+			movedTo: null,
+		};
 		const stream = new Stream("session", "s-1", () => snapshot);
 		const a = target(1);
 		stream.subscribe(a.value);

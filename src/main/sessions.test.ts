@@ -11,6 +11,7 @@ import { SessionCatalog } from "./session-catalog.ts";
 import { SessionHost } from "./session-host.ts";
 import { previewImport, SessionDirectory } from "./sessions.ts";
 import { DesktopStore } from "./store.ts";
+import { makeFauxTheDefault } from "./test-support.ts";
 import { saveWorkspace } from "./workspaces.ts";
 
 let root: string;
@@ -24,6 +25,7 @@ beforeEach(() => {
 	writeFileSync(join(folder, "notes.md"), "notes");
 	// Sessions, settings and credentials go to a temporary agent folder, never the user's ~/.diffra.
 	vi.stubEnv("DIFFRA_CODING_AGENT_DIR", join(root, "agent"));
+	makeFauxTheDefault(join(root, "agent"));
 });
 
 afterEach(async () => {
@@ -46,10 +48,7 @@ function setup() {
 		onUnseenRun: (id) => directory.markUnread(id),
 		trusted: () => true,
 		extensionFactories: [],
-		prepareModels: (modelRuntime) => {
-			modelRuntime.registerNativeProvider(faux.provider);
-			return faux.getModel();
-		},
+		registerProviders: (modelRuntime) => modelRuntime.registerNativeProvider(faux.provider),
 	});
 	const directory = new SessionDirectory({
 		store,
@@ -77,7 +76,7 @@ describe("SessionDirectory", () => {
 		const { directory, workspace, host } = setup();
 		const old = writeSession(folder, "Earlier work");
 		await directory.refresh();
-		const id = await directory.create(workspace.id, { kind: "local" });
+		const id = await directory.create(workspace.id, { kind: "local" }, null);
 		host.prompt(id, "Current work");
 		await vi.waitFor(() => expect(host.list()[0]?.title).toBe("Current work"), { timeout: 10_000 });
 		directory.setFlags(old.id, { pinned: true, archived: true });
@@ -100,7 +99,7 @@ describe("SessionDirectory", () => {
 
 	it("marks a session unread when its run ends unseen, and read when a window shows it", async () => {
 		const { directory, workspace, host } = setup();
-		const id = await directory.create(workspace.id, { kind: "local" });
+		const id = await directory.create(workspace.id, { kind: "local" }, null);
 		host.prompt(id, "go");
 		await vi.waitFor(() => expect(directory.snapshot().sessions[0]?.unread).toBe(true), { timeout: 10_000 });
 		directory.markRead(id);
@@ -172,7 +171,7 @@ describe("SessionDirectory", () => {
 		git("config", "user.name", "Test");
 		git("add", "notes.md");
 		git("commit", "-m", "first");
-		const id = await directory.create(workspace.id, { kind: "new-worktree", name: "feature-x" });
+		const id = await directory.create(workspace.id, { kind: "new-worktree", name: "feature-x" }, null);
 		const worktree = join(folder, ".diffra", "worktrees", "feature-x");
 		expect(host.list().find((open) => open.id === id)?.cwd).toBe(worktree);
 		expect(store.state.workspaces[0]?.worktrees).toEqual([worktree]);

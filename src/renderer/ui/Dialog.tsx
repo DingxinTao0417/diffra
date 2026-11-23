@@ -7,13 +7,16 @@ const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select, textarea
 
 export function Dialog({
 	title,
+	eyebrow,
 	subtitle,
 	footer,
 	wide,
 	onClose,
 	children,
 }: {
-	title: string;
+	title: ReactNode;
+	/** A small line above the title, such as the provider a sign-in step belongs to. */
+	eyebrow?: string;
 	subtitle?: ReactNode;
 	footer?: ReactNode;
 	wide?: boolean;
@@ -76,6 +79,7 @@ export function Dialog({
 				onKeyDown={onKeyDown}
 			>
 				<div className="dlg-h">
+					{eyebrow && <span className="xs faint">{eyebrow}</span>}
 					<h2 className="h2" id={titleId}>
 						{title}
 					</h2>

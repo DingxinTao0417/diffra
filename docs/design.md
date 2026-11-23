@@ -29,7 +29,7 @@ Not built: Linux packages, split view, `!` shell commands in the composer, autom
 | Lint and format | Biome 2.3 | Same as diffra-cli. |
 | Tests | Vitest 5 (unit), Playwright 1.65 `_electron` (end to end) | See section 10. |
 | Packaging | electron-builder 26, electron-updater 6 | Builds NSIS on Windows and dmg on macOS locally, notarizes, publishes to GitHub Releases. |
-| Agent | `@diffra-ai/cli`, exact version | The SDK: `createAgentSessionRuntime`, `SessionManager`, `SettingsManager`, `ModelRegistry`, `AuthStorage`. |
+| Agent | `@diffra-ai/cli`, exact version | The SDK: `createAgentSessionRuntime`, `SessionManager`, `SettingsManager`, `ModelRuntime` (models, credentials, sign-in). |
 
 Libraries proposed per slice, each approved when its slice starts: `node-pty`, `@xterm/xterm` and `@xterm/addon-fit` (S8), `react-markdown` and `remark-gfm` (S1), `shiki` (S5, S10), `lucide-react` (S0). `@diffra-ai/ai`, at the same version as the CLI, supplies the faux model to the tests.
 
@@ -39,6 +39,7 @@ Libraries proposed per slice, each approved when its slice starts: `node-pty`, `
 main process
   WindowManager      app windows, session windows, pane pop-outs, tray
   SessionHost        one AgentSessionRuntime per open session; extension UI bridge
+  ModelCatalog       the app's own model runtime: providers, models, sign-in, custom providers
   WorkspaceStore     workspaces, session flags, window and panel state (desktop store)
   GitService         git and gh for Changes, commit, push, PR
   TerminalService    pty processes per session tab (S8)
@@ -51,14 +52,14 @@ renderer             React app, one per window
 
 Sessions live in the main process, not in windows. Closing a window does not stop its sessions; with "keep running in the tray" they keep running with no window open. Quitting stops every session after asking when any is running.
 
-The SDK runs in-process instead of through `diffra --mode rpc` because RPC has no commands for sign-in, settings, project trust or MCP, and the desktop needs `SessionManager`, `SettingsManager`, `ModelRegistry` and `AuthStorage` directly.
+The SDK runs in-process instead of through `diffra --mode rpc` because RPC has no commands for sign-in, settings, project trust or MCP, and the desktop needs `SessionManager`, `SettingsManager` and `ModelRuntime` directly.
 
 ## 4. IPC
 
 Two shapes cross the preload bridge.
 
-- Request: `request(name, payload)` returns `{ kind: "ok", value } | { kind: "error", code, message }`. Main validates `payload` against the request's TypeBox schema before doing anything. Names are grouped: `app.*`, `workspace.*`, `session.*`, `settings.*`, `auth.*`, `git.*`, `terminal.*`, `browser.*`, `files.*`.
-- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `commands` (per window: what the menu and its shortcuts ask for), `workspaces` (workspaces and every listed session), `session` (keyed by the SDK session id). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model; later also open decision requests and pane requests), then live events from the snapshot's sequence number on.
+- Request: `request(name, payload)` returns `{ kind: "ok", value } | { kind: "error", code, message }`. Main validates `payload` against the request's TypeBox schema before doing anything. Names are grouped: `app.*`, `workspace.*`, `session.*`, `models.*`, `providers.*`, `settings.*`, `auth.*`, `git.*`, `terminal.*`, `browser.*`, `files.*`.
+- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `commands` (per window: what the menu and its shortcuts ask for), `workspaces` (workspaces and every listed session), `models` (providers, available models, model defaults and custom providers), `session` (keyed by the SDK session id), `signIn` (one sign-in, keyed by its id: its current step; prompts are answered with `auth.answer`). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model; later also open decision requests and pane requests), then live events from the snapshot's sequence number on.
 
 Session requests mirror the SDK: `prompt` (steers when a run goes on), `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `compact`, `navigateTree`, `fork`, `export`, `import`, `rename`, `answerDecision`.
 
@@ -105,8 +106,9 @@ Gaps in the core that the decision area needs (details in `docs/slices.md`, Core
 |---|---|---|
 | Sessions (JSONL, entry tree) | core `SessionManager` | `~/.diffra/agent/sessions`, shared with the CLI |
 | Settings | core `SettingsManager` | `~/.diffra/agent/settings.json` and project `.diffra/settings.json`, shared with the CLI |
-| Credentials | core `AuthStorage` | as the CLI stores them, so sign-ins are shared |
-| Custom providers | core | `~/.diffra/agent/models.json` |
+| Credentials | core (`ModelRuntime` over the CLI's auth.json) | as the CLI stores them, so sign-ins are shared |
+| Custom providers | core | `~/.diffra/agent/models.json`; their keys in auth.json, as the CLI stores keys |
+| Model defaults (default model, thinking, thinking per model, cache warming) | core `SettingsManager` | the user's `settings.json` |
 | Per-turn file snapshots | core (new) | with the session |
 | Workspaces, session flags (pinned, archived, unread, workspace), window and panel layout, desktop-only settings (language, tray, start at login, notifications, transcript detail) | desktop store | `desktop-state.json` in the app's data folder |
 | Browser profile | BrowserService | its own Electron session partition |
@@ -150,7 +152,7 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 ## 10. Testing
 
 - Unit tests (Vitest): IPC validation, stores, services with fakes for git, pty and the file system.
-- End to end (Playwright `_electron`): the built app driven through its UI. The agent runs on the faux provider exported by `@diffra-ai/ai`, registered by a test-only main entry (`src/main/test-entry.ts`) that only `electron-vite build --mode e2e` builds; it is never packaged. Tests point `DIFFRA_CODING_AGENT_DIR` at a temporary folder, and the test entry refuses to start without it, so tests never touch the user's `~/.diffra`. No real provider keys.
+- End to end (Playwright `_electron`): the built app driven through its UI. The agent runs on the faux provider exported by `@diffra-ai/ai`, registered by a test-only main entry (`src/main/test-entry.ts`) that only `electron-vite build --mode e2e` builds; it is never packaged. Tests point `DIFFRA_CODING_AGENT_DIR` at a temporary folder, and the test entry refuses to start without it, so tests never touch the user's `~/.diffra`. No real provider keys: the e2e launcher and the unit tests' setup hide provider credentials in the environment, the test entry runs offline (`DIFFRA_OFFLINE`), starts sessions on the faux model, and adds fake providers whose sign-ins show a browser link with a pasted code, a device code, and a key with a second field.
 - Unit tests of SessionHost run the real SDK on the faux provider in temporary folders.
 - Every slice adds end-to-end flows for its boards, including the edge states the boards show, and is run by hand on Windows and on the Mac before it is done.
 
@@ -183,7 +185,7 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 | 新建会话与工作区 | `dialogs/NewWorkspace`, `dialogs/Trust` | WorkspaceStore |
 | 会话树与分支摘要 | `session/Tree` | SessionHost |
 | 会话菜单 · 信息 · 导出 · 导入 | `session/Menu`, `dialogs/Export`, `dialogs/Import` | SessionHost |
-| 模型与思考 · 供应商 · 登录流程 | `models/*`, `settings/Providers`, `dialogs/Login` | ModelRegistry, AuthStorage |
+| 模型与思考 · 供应商 · 登录流程 | `models/*`, `settings/ModelsPage` and its panels, `sign-in/*` | ModelCatalog, SignIns, ModelSettings (the SDK's `ModelRuntime` and `SettingsManager`), SessionHost |
 | 设置 and the other settings boards | `settings/*` | SettingsManager, WorkspaceStore |
 | 扩展管理 · MCP | `settings/Extensions/*` | package manager and MCP through the SDK |
 | 权限与沙箱 · 项目信任 · Hooks | `settings/Permissions`, `settings/Trust`, `settings/Hooks` | SettingsManager |

@@ -63,6 +63,10 @@
 .link:hover {
 	text-decoration: underline;
 }
+/* A link that looks like a button, such as one that opens a sign-in page in the browser. */
+a.btn {
+	text-decoration: none;
+}
 
 .badge {
 	display: inline-flex;
@@ -129,6 +133,11 @@
 	font-size: 15px;
 	font-weight: 620;
 }
+.h3 {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 620;
+}
 .mono {
 	font-family: var(--mono);
 }
@@ -140,6 +149,12 @@
 }
 .xs {
 	font-size: 11px;
+}
+.sm {
+	font-size: 12px;
+}
+.ok {
+	color: var(--ok);
 }
 .ell {
 	overflow: hidden;

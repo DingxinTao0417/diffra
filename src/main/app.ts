@@ -1,8 +1,9 @@
-// The main process: data folder, single instance, navigation rules, sessions, IPC, menu and windows.
+// The main process: data folder, single instance, navigation rules, sessions, models and sign-in, IPC,
+// menu and windows.
 import { existsSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { getAgentDir } from "@diffra-ai/cli";
+import { getAgentDir, type ModelRuntime } from "@diffra-ai/cli";
 import {
 	app,
 	BrowserWindow,
@@ -17,16 +18,20 @@ import {
 } from "electron";
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
 import type { Platform } from "../shared/ipc.ts";
+import type { CatalogRefresh } from "../shared/models.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { FileIndex } from "./file-index.ts";
 import { readWorkspaceGit } from "./git.ts";
 import { resolveLanguage } from "./language.ts";
 import { buildMenu, popupMenu } from "./menu.ts";
+import { ModelCatalog, refreshCatalogs } from "./model-catalog.ts";
+import { ModelSettings } from "./model-settings.ts";
 import { ProjectTrust } from "./project-trust.ts";
 import { createDispatcher } from "./requests.ts";
 import { SessionCatalog } from "./session-catalog.ts";
-import { SessionHost, type SessionHostOptions } from "./session-host.ts";
+import { SessionHost } from "./session-host.ts";
 import { previewImport, SessionDirectory } from "./sessions.ts";
+import { SignIns } from "./sign-in.ts";
 import { DesktopStore } from "./store.ts";
 import { Stream } from "./streams.ts";
 import { commandStreams, createMainWindow, createSessionWindow, type WindowOptions, windowStreams } from "./windows.ts";
@@ -43,11 +48,13 @@ export interface AppDialogs {
 }
 
 export interface AppOptions {
-	/** See SessionHostOptions; the end-to-end entry registers the faux model here. */
-	prepareModels?: SessionHostOptions["prepareModels"];
+	/** Registers extra providers in every model runtime; the end-to-end entry adds the faux model and fake providers. */
+	registerProviders?: (runtime: ModelRuntime) => void;
 	dialogs?: Partial<AppDialogs>;
 	/** Moves a deleted session's files away; the system trash unless the end-to-end entry deletes them. */
 	trash?: (path: string) => Promise<void>;
+	/** Opens an http or https URL in the system browser; the end-to-end entry records it instead. */
+	openExternal?: (url: string) => void;
 }
 
 const APP_ID = "dev.diffra.desktop";
@@ -76,6 +83,10 @@ export function startApp(options: AppOptions): void {
 function start(options: AppOptions): void {
 	let mainWindow: BrowserWindow | undefined;
 	const dialogs: AppDialogs = { ...systemDialogs, ...options.dialogs };
+	const openExternal = options.openExternal ?? ((url: string) => void shell.openExternal(url));
+	const openIfWeb = (url: string) => {
+		if (url.startsWith("https://") || url.startsWith("http://")) openExternal(url);
+	};
 
 	app.on("second-instance", () => {
 		if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -101,7 +112,7 @@ function start(options: AppOptions): void {
 	});
 
 	app.whenReady()
-		.then(() => {
+		.then(async () => {
 			session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 			const store = DesktopStore.open(join(app.getPath("userData"), "desktop-state.json"));
 			if (store.opening.kind === "newer") {
@@ -126,13 +137,38 @@ function start(options: AppOptions): void {
 			};
 			Menu.setApplicationMenu(buildMenu(language, platform, { newWindow: openMainWindow }));
 
-			const trust = new ProjectTrust(getAgentDir());
+			const agentDir = getAgentDir();
+			const trust = new ProjectTrust(agentDir);
+			const settings = new ModelSettings(agentDir);
+			const models = await ModelCatalog.create({
+				agentDir,
+				settings,
+				registerProviders: options.registerProviders,
+			});
 			const host = new SessionHost({
 				t: (key: StringKey, values?: Record<string, string>) => translate(language, key, values),
 				onChange: () => publish(),
 				onUnseenRun: (id) => directory.markUnread(id),
 				trusted: (cwd) => trust.trusted(cwd),
-				prepareModels: options.prepareModels,
+				registerProviders: options.registerProviders,
+			});
+			// Settings live in a file each session reads once; after a change every session reads it again.
+			const settingsChanged = async () => {
+				await host.reloadSettings();
+				await models.update();
+			};
+			const signIns = new SignIns({
+				runtime: models.runtime,
+				deviceId: () => settings.deviceId(),
+				openUrl: openIfWeb,
+				finish: async (providerId) => {
+					const refreshed = await models
+						.refreshProvider(providerId)
+						.catch((): CatalogRefresh => ({ kind: "failed", providers: [providerId] }));
+					await host.syncModels([providerId]);
+					await models.update();
+					return models.outcome(providerId, refreshed);
+				},
 			});
 			const directory = new SessionDirectory({
 				store,
@@ -186,8 +222,8 @@ function start(options: AppOptions): void {
 					trust.decide(folder, choice);
 					return null;
 				},
-				"session.create": async ({ workspaceId, location }) => ({
-					sessionId: await directory.create(workspaceId, location),
+				"session.create": async ({ workspaceId, location, model }) => ({
+					sessionId: await directory.create(workspaceId, location, model),
 				}),
 				"session.open": ({ sessionId }) => directory.open(sessionId),
 				"session.relocate": async ({ sessionId, workspaceId, how }) => ({
@@ -246,6 +282,85 @@ function start(options: AppOptions): void {
 					createSessionWindow(windowOptions, sessionId);
 					return null;
 				},
+				"session.setModel": async ({ sessionId, model }) => {
+					await host.setModel(sessionId, model);
+					return null;
+				},
+				"models.list": ({ sessionId }) => (sessionId ? host.models(sessionId) : models.models()),
+				"models.refresh": async ({ sessionId }) => {
+					if (sessionId) return host.refreshCatalogs(sessionId);
+					const refreshed = await refreshCatalogs(models.runtime);
+					await models.update();
+					return refreshed;
+				},
+				"models.reload": async () => {
+					await models.reload();
+					return null;
+				},
+				"models.setDefault": async ({ model }) => {
+					await settings.setDefaultModel(model);
+					await settingsChanged();
+					return null;
+				},
+				"models.setThinking": async ({ model, level, sessionId }) => {
+					await settings.setModelThinking(model, level);
+					await host.reloadSettings();
+					if (sessionId) host.applyThinking(sessionId, model, level);
+					await models.update();
+					return null;
+				},
+				"models.clearThinking": async ({ model }) => {
+					await settings.clearModelThinking(model);
+					await settingsChanged();
+					return null;
+				},
+				"settings.setDefaultThinking": async ({ level }) => {
+					await settings.setDefaultThinking(level);
+					await settingsChanged();
+					return null;
+				},
+				"settings.setCacheWarming": async ({ mode }) => {
+					await settings.setCacheWarming(mode);
+					await host.reloadSettings();
+					host.setCacheWarming(mode);
+					await models.update();
+					return null;
+				},
+				"settings.hideExtraUsageWarning": async () => {
+					await settings.hideExtraUsageWarning();
+					await settingsChanged();
+					return null;
+				},
+				"auth.signIn": ({ providerId, method }, window) => ({
+					signInId: signIns.start(providerId, method, window.webContents),
+				}),
+				"auth.answer": ({ signInId, fieldId, value }) => {
+					signIns.answer(signInId, fieldId, value);
+					return null;
+				},
+				"auth.end": ({ signInId }) => {
+					signIns.end(signInId);
+					return null;
+				},
+				"auth.signOut": async ({ providerId }) => {
+					await models.signOut(providerId);
+					await host.syncModels([providerId]);
+					await models.update();
+					return null;
+				},
+				"providers.saveCustom": async ({ apiKey, ...entry }) => {
+					await models.saveCustom(entry, apiKey);
+					await host.syncModels();
+					await models.update();
+					return null;
+				},
+				"providers.removeCustom": async ({ id }) => {
+					await models.removeCustom(id);
+					await host.syncModels();
+					await models.update();
+					return null;
+				},
+				"providers.fetchModels": ({ id, api, baseUrl, apiKey }) => models.fetchModels(id, api, baseUrl, apiKey),
 				"search.query": ({ text, workspaceId }) => directory.search(text, workspaceId),
 				"file.reveal": ({ workspaceId, path }) => {
 					// Trust boundary: the path comes from the renderer; it must stay inside the workspace folder.
@@ -269,7 +384,9 @@ function start(options: AppOptions): void {
 				if (stream === "window") return windowStreams.get(contentsId);
 				if (stream === "commands") return commandStreams.get(contentsId);
 				if (stream === "workspaces") return workspacesStream;
+				if (stream === "models") return models.stream;
 				if (stream === "session" && typeof key === "string") return host.stream(key);
+				if (stream === "signIn" && typeof key === "string") return signIns.stream(key);
 				return undefined;
 			};
 			ipcMain.handle(CHANNEL_SUBSCRIBE, (event, stream: unknown, key: unknown) => {
@@ -341,8 +458,4 @@ function senderWindow(event: IpcMainInvokeEvent | IpcMainEvent): BrowserWindow |
 	const frame = event.senderFrame;
 	if (!frame || frame !== event.sender.mainFrame || !frame.url.startsWith(appUrlPrefix)) return null;
 	return BrowserWindow.fromWebContents(event.sender);
-}
-
-function openIfWeb(url: string): void {
-	if (url.startsWith("https://") || url.startsWith("http://")) void shell.openExternal(url);
 }

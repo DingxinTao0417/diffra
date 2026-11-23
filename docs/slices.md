@@ -22,8 +22,12 @@ These changes land in diffra-cli, are released, and the pinned `@diffra-ai/cli` 
 | C6 | Per-turn file snapshots and an "undo this turn" operation, refused when a later turn changed the same files. | S5 |
 | C7 | Background mode for bash: start a command without waiting, list running ones, read their output, stop them; events for start, output and exit. | S6, S8 |
 | C8 | The SDK exports `builtInExtensions`, so hosts load what the CLI loads (approval modes, hooks, MCP, subagents, todo, memory, goals, loops), and `theme`, for hosts that implement `ExtensionUIContext`. | S1 |
+| C9 | The SDK exports the provider order of `/login` (preferred partners first: Radius, then OpenRouter) and each provider's default model (`defaultModelPerProvider`), so hosts list providers in the CLI's order with the recommended one marked, and pick the provider's default model after a sign-in as `/login` does. | S3 (carry-over) |
+| C10 | A host can wait until a model runtime has checked the credentials of a provider registered in it: `registerNativeProvider` and `registerProvider` start a refresh nobody can await, and a refresh the host awaits may return before the new provider's availability is known. | S3 (carry-over) |
+| C11 | models.json for hosts: the reader the SDK uses (JSON with comments) and validation errors per provider entry, instead of one joined `getError()` string, so the settings page lists every entry the SDK accepts and shows each entry's own errors. | S3 (carry-over) |
+| C12 | What `/login` does around a sign-in, for hosts: the Radius MCP server offer after a Radius sign-in (`planRadiusMcpServer`, `addMcpServerConfig`), the check for Anthropic subscription keys behind the extra-usage warning (`isAnthropicSubscriptionAuthKey`), an auth state for a sign-in whose token can no longer be refreshed ("sign-in expired"), and a docs link for providers configured outside Diffra. | S3 (carry-over) |
 
-Released: C1 in 0.1.3, C8 in 0.1.4, C2 to C7 in 0.2.0 (a minor release: `task_stop` moved into the core and "allow all edits" no longer switches the mode). 0.2.0 also exports `findTrustRequiringProjectResources`, `getProjectTrustOptions` and `getProjectTrustParentPath` for the trust dialog.
+Released: C1 in 0.1.3, C8 in 0.1.4, C2 to C7 in 0.2.0 (a minor release: `task_stop` moved into the core and "allow all edits" no longer switches the mode). 0.2.0 also exports `findTrustRequiringProjectResources`, `getProjectTrustOptions` and `getProjectTrustParentPath` for the trust dialog. C9 to C12 are proposed by S3 and not in diffra-cli yet.
 
 ## S0 Foundation
 
@@ -58,7 +62,7 @@ Built: sessions load the CLI's built-in extensions; a folder is trusted only as 
 Carry-over:
 
 - S2 (done in S2): sessions from earlier runs and from the CLI in the sidebar; the project trust dialog; workspace name, icon and color; the missing-folder dialog.
-- S3: the model on the home page and the model menu (S1 shows the model only inside a session, read-only).
+- S3 (done in S3): the model on the home page and the model menu (S1 shows the model only inside a session, read-only).
 - S4: answering extension requests. S1 cancels `select`, `confirm`, `input` and `editor` at once with a notice, so in the Ask approval mode every approval is denied until S4.
 - S5: thinking and the transcript detail setting; code highlighting with `shiki` (moved from S1); notices for compaction, retries and summaries; custom messages (bash runs, branch and compaction summaries); the elapsed time in the live group header; per-step labels and icons instead of raw tool names.
 - S6: `setStatus` and `setWidget` in the Monitor pane (S1 ignores them).
@@ -82,7 +86,7 @@ Carry-over:
 - S5: Fork from a message and Compact in the session menu.
 - S6: cost of tools and summaries and cache warming in Session info (Monitor's context and cost).
 - S10: palette file results open in the Files pane instead of the system file manager.
-- S11: the Settings entry in the sidebar footer, Settings › Archived sessions, and the "untrusted" badge in the workspace picker.
+- S11: Settings › Archived sessions and the "untrusted" badge in the workspace picker. (The Settings entry in the sidebar footer, Ctrl , and the settings frame were built in S3.)
 - S12: Tree in the session menu.
 - Importing a file whose session is still listed (same session id) lists it twice until one is deleted; the CLI's import behaves the same.
 - Before S2 is done: run on Windows and on the Mac with real sessions (a CLI session shows up, rename, archive, delete to the trash, a worktree and a pull request on a GitHub repository).
@@ -95,7 +99,17 @@ Boards: 模型与思考, 供应商 · 自定义供应商, 登录流程, onboardi
 - Custom providers (OpenAI- and Anthropic-compatible) written to `models.json`, with model fetch.
 - Model menu with context, prices and capabilities; thinking level remembered per model; default model.
 
-Carry-over: none yet.
+Built: main keeps one model runtime of its own (`ModelCatalog`) for the providers table, the models of signed-in providers, sign-in, sign-out and custom providers, and publishes them on the `models` stream; every session keeps its runtime, and after a sign-in, a sign-out or a change to models.json the session host refreshes each open session's runtime (credentials and models.json), and after a settings change makes each session read the settings file again. A sign-in runs in main on the app's runtime and is followed on a `signIn` stream keyed by its id: notify events become steps (browser with the link and the paste-back field, device code with its expiry, progress, notes), prompts become fields and choices the dialog answers with `auth.answer`; Esc and closing the window end it. The browser page opens through the system browser (http and https only). Secrets are read from their field when sent and cleared; keys go to auth.json through the SDK's own API-key sign-in, also for custom providers. Defaults (default model, default thinking, thinking per model, cache warming, the extra-usage warning) are the CLI's user settings, written through `SettingsManager`. Custom providers are the entries of models.json: Diffra edits the file only while it is plain JSON, keeps the fields it does not edit, and fetches an endpoint's models (`/models`, or `/v1/models` for Anthropic-compatible) with a 15 s limit. The model menu opens from the composer's model control, Ctrl L (Cmd L), "with <model>" on the new-session page and Default model in Settings; it shows the cached list and refreshes the catalogs while open. The composer shows `model · thinking`. Settings opens from the sidebar footer, Ctrl , (Cmd ,) and the File menu (the app menu on macOS); only Models & providers is built, the other pages are listed and disabled. `ProviderPicker`, `SignInFlow` and `ModelTable` are the parts onboarding's sign-in and default-model steps reuse. The e2e entry adds fake providers (browser with a pasted code, device code, a key and an account id), records the links the app opens, starts sessions on the faux model and runs offline; the e2e launcher and the unit tests' setup hide provider credentials in the environment.
+
+Carry-over:
+
+- C9 to C12 (proposed core prerequisites): until they are released, providers are listed by name with no recommended one; a sign-in that leaves no usable default model asks the user to pick one of the provider's models instead of selecting the provider's default; models.json entries with comments are listed only as "not plain JSON", and the SDK's errors show as one block; there is no Radius MCP offer after a Radius sign-in, no "sign-in expired" status, no extra-usage warning for Anthropic subscription keys (only for the Anthropic account sign-in), and no docs link for providers configured outside Diffra.
+- Select prompts (such as Anthropic's "Browser login" or "Copy code login") are their own step instead of the segmented control on the board, and a provider's fields (key, account id, gateway id) come one at a time as the provider asks for them, not as one form: the SDK asks one prompt at a time.
+- The custom provider's key is stored in auth.json (owner-only), as the CLI stores keys, not in the system keychain the board names.
+- Default thinking offers all seven levels (the board shows five) so a level set in the CLI always shows.
+- S11: the other settings pages, settings search over the pages' fields (S3 filters the page list), and the User/Project scope.
+- S13: the onboarding flow itself, with its language, sign-in (`ProviderPicker`, `SignInFlow`) and default model (`ModelTable`) steps.
+- Before S3 is done: on Windows and on the Mac, sign in with a real provider (an account through the browser, a device code such as GitHub Copilot, an API key), sign out, add a custom provider and fetch its models, switch a session's model and thinking level, and set the default model.
 
 ## S4 Decision area
 

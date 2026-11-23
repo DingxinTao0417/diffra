@@ -1,7 +1,9 @@
 // Runs the open sessions in the main process: one SDK runtime each, bound to the desktop's extension UI,
 // with a `session` stream windows subscribe to. Sessions outlive the windows that show them. A session is
-// known by its SDK session id; when its runtime switches to another session, its windows follow.
-import type { Api, Model } from "@diffra-ai/ai";
+// known by its SDK session id; when its runtime switches to another session, its windows follow. Each
+// runtime keeps its own copy of credentials, models.json and settings: after the app changes them, the
+// host makes every open session read them again.
+import { join } from "node:path";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
@@ -14,13 +16,15 @@ import {
 	getAgentDir,
 	type InlineExtension,
 	initTheme,
-	type ModelRuntime,
+	ModelRuntime,
 	SessionManager,
 	SettingsManager,
 } from "@diffra-ai/cli";
 import type { SessionDetails, SessionState } from "../shared/ipc.ts";
+import type { CacheWarming, CatalogRefresh, ModelRef, ModelSummary, ThinkingLevel } from "../shared/models.ts";
 import { applySessionEvent, type NoticeLevel, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
+import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { firstLine } from "./session-catalog.ts";
 import { measureMessages } from "./session-details.ts";
 import { Stream } from "./streams.ts";
@@ -38,8 +42,8 @@ export interface SessionHostOptions {
 	trusted: (cwd: string) => boolean;
 	/** The extensions every session loads; the CLI's built-in ones unless a test passes its own. */
 	extensionFactories?: InlineExtension[];
-	/** Registers extra providers and returns the model sessions start with; the end-to-end entry uses it for the faux model. */
-	prepareModels?: (modelRuntime: ModelRuntime) => Model<Api> | undefined;
+	/** Registers extra providers in each session's model runtime; the end-to-end entry adds its fake providers. */
+	registerProviders?: (modelRuntime: ModelRuntime) => void;
 }
 
 /** An open session as the sidebar sees it. */
@@ -81,9 +85,11 @@ export class SessionHost {
 		return this.sessions.get(id)?.stream;
 	}
 
-	/** Starts a new session in a folder of a workspace and returns its id. */
-	create(workspaceId: string, cwd: string): Promise<string> {
-		return this.start(workspaceId, cwd, SessionManager.create(cwd));
+	/** Starts a new session in a folder of a workspace, with `model` or the default model, and returns its id. */
+	async create(workspaceId: string, cwd: string, model: ModelRef | null = null): Promise<string> {
+		const id = await this.start(workspaceId, cwd, SessionManager.create(cwd));
+		if (model) await this.setModel(id, model);
+		return id;
 	}
 
 	/** Opens a session file, in `cwd` when given instead of the folder it was started in, and returns its id. */
@@ -138,6 +144,62 @@ export class SessionHost {
 		else session.exportToJsonl(file);
 	}
 
+	/** The models a session can switch to: its runtime's, which may include providers its extensions added. */
+	models(id: string): ModelSummary[] {
+		const runtime = this.require(id).session.modelRuntime;
+		return runtime.getAvailableSnapshot().map((model) => describeModel(model, runtime));
+	}
+
+	/** Refreshes a session's model catalogs over the network; this also reads models.json again. */
+	refreshCatalogs(id: string): Promise<CatalogRefresh> {
+		return refreshCatalogs(this.require(id).session.modelRuntime);
+	}
+
+	/** Switches a session to another model, with that model's thinking level. */
+	async setModel(id: string, ref: ModelRef): Promise<void> {
+		const hosted = this.require(id);
+		const model = hosted.session.modelRuntime.getModel(ref.provider, ref.id);
+		if (!model) throw new Error(`No model ${ref.provider}/${ref.id}.`);
+		await hosted.session.setModel(model);
+		hosted.publishModel();
+	}
+
+	/** Sets the session's thinking level when it uses `model`; the level is clamped to what the model supports. */
+	applyThinking(id: string, model: ModelRef, level: ThinkingLevel): void {
+		const hosted = this.require(id);
+		const current = hosted.session.model;
+		if (current?.provider !== model.provider || current.id !== model.id) return;
+		hosted.session.setThinkingLevel(level);
+		hosted.publishModel();
+	}
+
+	/**
+	 * Makes every open session read credentials and models.json again, for the given providers or all of
+	 * them, after a sign-in, a sign-out or a change to custom providers.
+	 */
+	async syncModels(providers?: string[]): Promise<void> {
+		await Promise.all(
+			[...this.sessions.values()].map(async (hosted) => {
+				try {
+					await hosted.session.modelRuntime.refresh({ allowNetwork: false, providers });
+					hosted.publishModel();
+				} catch (error) {
+					console.error(`Session ${hosted.id} could not read the changed models`, error);
+				}
+			}),
+		);
+	}
+
+	/** Makes every open session read the settings file again after the app changed it. */
+	async reloadSettings(): Promise<void> {
+		await Promise.all([...this.sessions.values()].map((hosted) => hosted.session.settingsManager.reload()));
+	}
+
+	/** Applies the cache-warming setting to every open session's warmer. */
+	setCacheWarming(mode: CacheWarming): void {
+		for (const hosted of this.sessions.values()) hosted.session.setCacheWarmingMode(mode);
+	}
+
 	/** Stops a session's runtime and forgets it; its file stays. */
 	async close(id: string): Promise<void> {
 		const session = this.sessions.get(id);
@@ -185,15 +247,27 @@ export class SessionHost {
 		sessionStartEvent,
 	}) => {
 		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: this.options.trusted(cwd) });
+		const modelRuntimeSignal = AbortSignal.timeout(15_000);
+		// Extra providers go in before the session's extensions add theirs: every credential check the runtime
+		// runs from then on includes them, and none started earlier can overwrite them.
+		let modelRuntime: ModelRuntime | undefined;
+		if (this.options.registerProviders) {
+			modelRuntime = await ModelRuntime.create({
+				authPath: join(agentDir, "auth.json"),
+				modelsPath: join(agentDir, "models.json"),
+				signal: modelRuntimeSignal,
+			});
+			this.options.registerProviders(modelRuntime);
+		}
 		const services = await createAgentSessionServices({
 			cwd,
 			agentDir,
 			settingsManager,
-			modelRuntimeSignal: AbortSignal.timeout(15_000),
+			modelRuntime,
+			modelRuntimeSignal,
 			resourceLoaderOptions: { extensionFactories: this.extensionFactories },
 		});
-		const model = this.options.prepareModels?.(services.modelRuntime);
-		const created = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model });
+		const created = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent });
 		const extensionErrors = services.resourceLoader.getExtensions().errors.map(({ path, error }) => ({
 			type: "error" as const,
 			message: `Failed to load extension "${path}": ${error}`,
@@ -284,6 +358,14 @@ class HostedSession {
 		});
 	}
 
+	/** Tells windows the session's model or thinking level when either changed. */
+	publishModel(): void {
+		const { model, thinking } = this.modelState();
+		const shown = this.snapshot.model;
+		if (shown?.provider === model?.provider && shown?.id === model?.id && this.snapshot.thinking === thinking) return;
+		this.publish({ kind: "model", model, thinking });
+	}
+
 	/** Writes the runtime's new diagnostics (settings warnings, extensions that failed to load) into the transcript. */
 	reportDiagnostics(): void {
 		for (const diagnostic of this.runtime.takeUnreportedDiagnostics())
@@ -330,6 +412,10 @@ class HostedSession {
 
 	private onEvent(event: AgentSessionEvent): void {
 		for (const change of this.mapper.map(event)) this.publish(change);
+		// Extensions and commands can switch the model too; the SDK sends no event for that.
+		if (event.type === "thinking_level_changed" || event.type === "agent_start" || event.type === "agent_settled") {
+			this.publishModel();
+		}
 		if (event.type === "agent_start") this.setState("running");
 		if (event.type === "agent_settled") {
 			this.setState(this.lastRunFailed() ? "failed" : "idle");
@@ -348,14 +434,18 @@ class HostedSession {
 
 	private read(): SessionSnapshot {
 		const session = this.session;
-		const model = session.model;
 		return {
 			items: this.mapper.itemsFor(session.messages),
 			running: session.isStreaming,
 			queue: { steering: [...session.getSteeringMessages()], followUp: [...session.getFollowUpMessages()] },
-			model: model ? { provider: model.provider, id: model.id, name: model.name } : null,
+			...this.modelState(),
 			movedTo: null,
 		};
+	}
+
+	private modelState(): { model: ModelSummary | null; thinking: ThinkingLevel } {
+		const { model, modelRuntime, thinkingLevel } = this.session;
+		return { model: model ? describeModel(model, modelRuntime) : null, thinking: thinkingLevel };
 	}
 
 	private titleFromSession(): string | null {

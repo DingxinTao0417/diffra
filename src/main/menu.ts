@@ -14,12 +14,20 @@ export function buildMenu(language: Language, platform: Platform, actions: { new
 	const t = (key: StringKey) => translate(language, key);
 	const mac = platform === "darwin";
 	const separator: MenuItemConstructorOptions = { type: "separator" };
+	// Settings sit in the app menu on macOS and in the File menu elsewhere, with the platforms' shortcut.
+	const settings: MenuItemConstructorOptions = {
+		label: t("menu.settings"),
+		accelerator: "CmdOrCtrl+,",
+		click: () => sendCommand({ kind: "settings" }),
+	};
 	const appMenu: MenuItemConstructorOptions[] = mac
 		? [
 				{
 					label: app.name,
 					submenu: [
 						{ role: "about", label: t("menu.app.about") },
+						separator,
+						settings,
 						separator,
 						{ role: "hide", label: t("menu.app.hide") },
 						{ role: "hideOthers", label: t("menu.app.hideOthers") },
@@ -52,6 +60,7 @@ export function buildMenu(language: Language, platform: Platform, actions: { new
 				separator,
 				{ label: t("menu.file.search"), accelerator: "CmdOrCtrl+K", click: () => sendCommand({ kind: "search" }) },
 				{ label: t("menu.file.import"), click: () => sendCommand({ kind: "import" }) },
+				...(mac ? [] : [separator, settings]),
 				separator,
 				{ role: "close", label: t("menu.file.closeWindow") },
 				...(mac ? [] : [separator, { role: "quit", label: t("menu.file.exit") } as const]),

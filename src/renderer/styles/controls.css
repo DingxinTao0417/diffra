@@ -272,6 +272,13 @@ fieldset {
 	background: var(--warn-bg);
 	color: var(--text);
 }
+.note.err {
+	background: var(--err-bg);
+	color: var(--text);
+}
+.note p {
+	margin: 0;
+}
 .badge.b-warn {
 	background: var(--warn-bg);
 	color: var(--warn);

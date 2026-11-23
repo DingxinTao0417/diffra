@@ -4,8 +4,10 @@ import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+import { modelControlText } from "../models/model-text.ts";
 import { request } from "../request.ts";
 import { useSession } from "../streams.ts";
+import type { PopoverAnchor } from "../ui/Popover.tsx";
 import { Composer } from "./Composer.tsx";
 import { Transcript } from "./Transcript.tsx";
 
@@ -36,6 +38,11 @@ export function SessionView({ summary, workspace }: { summary: SessionSummary; w
 	};
 	const stop = () => {
 		request("session.abort", { sessionId: summary.id }).catch((error: unknown) => console.error(error));
+	};
+	const model = snapshot?.model ?? null;
+	const modelControl = model && {
+		text: modelControlText(model, snapshot?.thinking ?? null, t),
+		open: (anchor: PopoverAnchor) => actions.modelMenu(anchor, { kind: "session", sessionId: summary.id }),
 	};
 
 	return (
@@ -79,7 +86,7 @@ export function SessionView({ summary, workspace }: { summary: SessionSummary; w
 			<Composer
 				disabled={snapshot === null}
 				queue={snapshot?.queue ?? null}
-				model={snapshot?.model ?? null}
+				model={modelControl}
 				run={snapshot?.running ? { onQueue: send("session.followUp"), onStop: stop } : null}
 				onSend={send("session.prompt")}
 			/>

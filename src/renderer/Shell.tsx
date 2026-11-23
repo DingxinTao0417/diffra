@@ -1,8 +1,9 @@
-// The window frame: window bar on top, sidebar and the inset main card below it. It keeps the navigation
-// history and the one menu or dialog that is open, and provides the actions the pages call.
+// The window frame: window bar on top, sidebar (or the settings navigation) and the inset main card below
+// it. It keeps the navigation history and the one menu or dialog that is open, and provides the actions the
+// pages call.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AppInfo, ImportPreview, SessionSummary, TrustPrompt, WindowState, Workspace } from "../shared/ipc.ts";
-import { type Actions, ActionsContext, useActions, type View } from "./actions.tsx";
+import { type Actions, ActionsContext, type SignInStart, useActions, type View } from "./actions.tsx";
 import { DeleteDialog } from "./dialogs/DeleteDialog.tsx";
 import { ExportDialog } from "./dialogs/ExportDialog.tsx";
 import { ImportDialog } from "./dialogs/ImportDialog.tsx";
@@ -12,13 +13,18 @@ import { SessionInfoDialog } from "./dialogs/SessionInfoDialog.tsx";
 import { TrustDialog } from "./dialogs/TrustDialog.tsx";
 import { WorkspaceDialog } from "./dialogs/WorkspaceDialog.tsx";
 import { useT } from "./i18n.tsx";
+import { ModelMenu, type ModelMenuTarget } from "./models/ModelMenu.tsx";
 import { request } from "./request.ts";
 import { Home } from "./session/Home.tsx";
 import { SessionView } from "./session/SessionView.tsx";
+import { ModelsPage } from "./settings/ModelsPage.tsx";
+import { ModelThinkingDialog } from "./settings/ModelThinkingDialog.tsx";
+import { SettingsNav } from "./settings/SettingsNav.tsx";
 import { SearchPalette } from "./sidebar/SearchPalette.tsx";
 import { SessionList } from "./sidebar/SessionList.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { sessionMenuEntries } from "./sidebar/session-menu.ts";
+import { SignInDialog } from "./sign-in/SignInDialog.tsx";
 import { useCommands, useWorkspaces } from "./streams.ts";
 import { Menu } from "./ui/Menu.tsx";
 import type { PopoverAnchor } from "./ui/Popover.tsx";
@@ -37,7 +43,10 @@ type Overlay =
 	| { kind: "export"; session: SessionSummary }
 	| { kind: "delete"; session: SessionSummary }
 	| { kind: "import"; preview: ImportPreview }
-	| { kind: "search" };
+	| { kind: "search" }
+	| { kind: "model-menu"; anchor: PopoverAnchor; target: ModelMenuTarget }
+	| { kind: "sign-in"; start: SignInStart | null }
+	| { kind: "model-thinking" };
 
 type History = { entries: View[]; index: number };
 type HistoryChange = { kind: "push"; view: View } | { kind: "back" } | { kind: "forward" };
@@ -45,6 +54,9 @@ type HistoryChange = { kind: "push"; view: View } | { kind: "back" } | { kind: "
 function changeHistory(history: History, change: HistoryChange): History {
 	switch (change.kind) {
 		case "push":
+			// Going to the page on screen adds no entry: the menu shortcut and the window's own key handler can
+			// both open Settings.
+			if (JSON.stringify(history.entries[history.index]) === JSON.stringify(change.view)) return history;
 			return { entries: [...history.entries.slice(0, history.index + 1), change.view], index: history.index + 1 };
 		case "back":
 			return { ...history, index: Math.max(0, history.index - 1) };
@@ -93,10 +105,10 @@ export function Shell({
 					})
 					.catch(report);
 			},
-			startSession: async (workspace, location, text) => {
+			startSession: async (workspace, location, model, text) => {
 				const prompt = await request("trust.check", { folder: workspace.folder });
 				if (prompt) await new Promise<void>((done) => setOverlay({ kind: "trust", prompt, done }));
-				const { sessionId } = await request("session.create", { workspaceId: workspace.id, location });
+				const { sessionId } = await request("session.create", { workspaceId: workspace.id, location, model });
 				await request("session.prompt", { sessionId, text });
 				navigate({ kind: "session", sessionId });
 			},
@@ -118,6 +130,9 @@ export function Shell({
 					})
 					.catch(report);
 			},
+			modelMenu: (anchor, target) => setOverlay({ kind: "model-menu", anchor, target }),
+			signIn: (start) => setOverlay({ kind: "sign-in", start: start ?? null }),
+			modelThinking: () => setOverlay({ kind: "model-thinking" }),
 		};
 	}, [workspaces]);
 
@@ -129,14 +144,24 @@ export function Shell({
 		actions.openSession(sessionOnly);
 	}, [sessionOnly, actions]);
 
-	// Ctrl K searches; Alt Left and Right (Cmd [ and ] on macOS) move through the history, as in a browser.
+	const openSettings = useCallback(
+		() => dispatchHistory({ kind: "push", view: { kind: "settings", page: "models" } }),
+		[],
+	);
+
+	// Ctrl K searches and Ctrl , opens Settings; Alt Left and Right (Cmd [ and ] on macOS) move through the
+	// history, as in a browser.
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			const mac = info.platform === "darwin";
-			// The menu's accelerator opens search too; opening it twice is harmless.
-			if ((mac ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === "k") {
+			const mod = mac ? event.metaKey : event.ctrlKey;
+			// The menu's accelerators open search and settings too; doing it twice is harmless.
+			if (mod && event.key.toLowerCase() === "k") {
 				event.preventDefault();
 				setOverlay({ kind: "search" });
+			} else if (mod && event.key === "," && !sessionOnly) {
+				event.preventDefault();
+				openSettings();
 			} else if (mac ? event.metaKey && event.key === "[" : event.altKey && event.key === "ArrowLeft") {
 				dispatchHistory({ kind: "back" });
 			} else if (mac ? event.metaKey && event.key === "]" : event.altKey && event.key === "ArrowRight") {
@@ -145,7 +170,7 @@ export function Shell({
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	}, [info.platform]);
+	}, [info.platform, sessionOnly, openSettings]);
 
 	useCommands((command) => {
 		switch (command.kind) {
@@ -158,8 +183,20 @@ export function Shell({
 			case "import":
 				actions.importSession();
 				return;
+			case "settings":
+				if (!sessionOnly) openSettings();
+				return;
 		}
 	});
+
+	// "Back to sessions" returns to the last page before Settings, or to the new-session page.
+	const leaveSettings = () =>
+		actions.navigate(
+			history.entries.slice(0, history.index).findLast((entry) => entry.kind !== "settings") ?? {
+				kind: "home",
+				workspaceId: null,
+			},
+		);
 
 	const session = view.kind === "session" ? workspaces?.sessions.find(({ id }) => id === view.sessionId) : undefined;
 	return (
@@ -175,9 +212,16 @@ export function Shell({
 					}
 				/>
 				<div className="shell">
-					{sidebarOpen && <Sidebar workspaces={workspaces} view={view} platform={info.platform} />}
+					{sidebarOpen &&
+						(view.kind === "settings" ? (
+							<SettingsNav page={view.page} onBack={leaveSettings} />
+						) : (
+							<Sidebar workspaces={workspaces} view={view} platform={info.platform} onSettings={openSettings} />
+						))}
 					<main className="card">
-						{session && workspaces ? (
+						{view.kind === "settings" ? (
+							<ModelsPage />
+						) : session && workspaces ? (
 							<SessionView
 								key={session.id}
 								summary={session}
@@ -289,6 +333,12 @@ function OverlayView({
 			return <ImportDialog preview={overlay.preview} workspaces={workspaces} onClose={close} />;
 		case "search":
 			return <SearchPalette workspaces={workspaces} onClose={close} />;
+		case "model-menu":
+			return <ModelMenu anchor={overlay.anchor} target={overlay.target} onClose={close} />;
+		case "sign-in":
+			return <SignInDialog start={overlay.start} onClose={close} />;
+		case "model-thinking":
+			return <ModelThinkingDialog onClose={close} />;
 	}
 }
 

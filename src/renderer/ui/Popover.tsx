@@ -15,32 +15,42 @@ export function Popover({
 	anchor,
 	label,
 	minWidth,
+	className,
 	onClose,
 	children,
 }: {
 	anchor: PopoverAnchor;
 	label: string;
 	minWidth?: number;
+	/** Added to the popover's own class, for a popover with its own size or layout. */
+	className?: string;
 	onClose: () => void;
 	children: ReactNode;
 }) {
 	const box = useRef<HTMLDivElement>(null);
 	const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
 
+	// Placed again when its content grows or shrinks, such as a list that arrives after it opened.
 	useLayoutEffect(() => {
 		const element = box.current;
 		if (!element) return;
-		const { width, height } = element.getBoundingClientRect();
-		const wanted =
-			anchor.kind === "point"
-				? { left: anchor.x, top: anchor.y }
-				: anchor.kind === "below"
-					? { left: anchor.rect.left, top: anchor.rect.bottom + 4 }
-					: { left: anchor.rect.left, top: anchor.rect.top - height - 4 };
-		setPosition({
-			left: Math.max(MARGIN, Math.min(wanted.left, window.innerWidth - width - MARGIN)),
-			top: Math.max(MARGIN, Math.min(wanted.top, window.innerHeight - height - MARGIN)),
-		});
+		const place = () => {
+			const { width, height } = element.getBoundingClientRect();
+			const wanted =
+				anchor.kind === "point"
+					? { left: anchor.x, top: anchor.y }
+					: anchor.kind === "below"
+						? { left: anchor.rect.left, top: anchor.rect.bottom + 4 }
+						: { left: anchor.rect.left, top: anchor.rect.top - height - 4 };
+			setPosition({
+				left: Math.max(MARGIN, Math.min(wanted.left, window.innerWidth - width - MARGIN)),
+				top: Math.max(MARGIN, Math.min(wanted.top, window.innerHeight - height - MARGIN)),
+			});
+		};
+		place();
+		const observer = new ResizeObserver(place);
+		observer.observe(element);
+		return () => observer.disconnect();
 	}, [anchor]);
 
 	useEffect(() => {
@@ -63,7 +73,7 @@ export function Popover({
 	return createPortal(
 		<div
 			ref={box}
-			className="pop"
+			className={className ? `pop ${className}` : "pop"}
 			role="dialog"
 			aria-label={label}
 			style={{

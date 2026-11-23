@@ -2,6 +2,7 @@
 // while some component reads it and stops when the last one unmounts; it holds no state while stopped.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { AppCommand, StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
+import type { ModelsSnapshot, SignInState } from "../shared/models.ts";
 import { applySessionEvent, type SessionSnapshot } from "../shared/session.ts";
 
 type Snapshot<S extends StreamName> = Streams[S]["snapshot"];
@@ -65,14 +66,36 @@ export function useWorkspaces(): WorkspacesSnapshot | null {
 	return useSyncExternalStore(workspaces.subscribe, workspaces.getSnapshot);
 }
 
-const sessions = new Map<string, StreamStore<"session">>();
+const models = new StreamStore("models", null, (_state, event) => event);
 
-/** One session's transcript, run state, queue and model; null until main has sent them. */
-export function useSession(id: string): SessionSnapshot | null {
-	let store = sessions.get(id);
-	if (!store) {
+/** Providers, available models, model defaults and custom providers; null until main has sent them. */
+export function useModels(): ModelsSnapshot | null {
+	return useSyncExternalStore(models.subscribe, models.getSnapshot);
+}
+
+const sessions = new Map<string, StreamStore<"session">>();
+// What a component that shows no session reads: nothing, and it never changes.
+const noSession = { subscribe: () => () => {}, getSnapshot: () => null };
+
+/** One session's transcript, run state, queue, model and thinking level; null until main has sent them. */
+export function useSession(id: string | null): SessionSnapshot | null {
+	let store = id === null ? undefined : sessions.get(id);
+	if (id !== null && !store) {
 		store = new StreamStore("session", id, applySessionEvent);
 		sessions.set(id, store);
+	}
+	const source = store ?? noSession;
+	return useSyncExternalStore(source.subscribe, source.getSnapshot);
+}
+
+const signIns = new Map<string, StreamStore<"signIn">>();
+
+/** The state of one sign-in that main runs; null until main has sent it. */
+export function useSignIn(id: string): SignInState | null {
+	let store = signIns.get(id);
+	if (!store) {
+		store = new StreamStore("signIn", id, (_state, event) => event);
+		signIns.set(id, store);
 	}
 	return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }

@@ -1,5 +1,5 @@
 // The sidebar: Search and New session, pinned sessions, then each workspace with its sessions (pinned in
-// the workspace first, then the newest), their state and unread marks, and Archived at the bottom.
+// the workspace first, then the newest), their state and unread marks, and Archived and Settings at the bottom.
 import { type MouseEvent, useState } from "react";
 import type { Platform, SessionSummary, Workspace, WorkspacesSnapshot } from "../../shared/ipc.ts";
 import { useActions, type View } from "../actions.tsx";
@@ -14,10 +14,12 @@ export function Sidebar({
 	workspaces,
 	view,
 	platform,
+	onSettings,
 }: {
 	workspaces: WorkspacesSnapshot | null;
 	view: View;
 	platform: Platform;
+	onSettings: () => void;
 }) {
 	const t = useT();
 	const actions = useActions();
@@ -90,6 +92,10 @@ export function Sidebar({
 				>
 					<span className="grow">{t("sidebar.archived")}</span>
 					<span className="faint xs">{archived}</span>
+				</button>
+				<button type="button" className="sess" onClick={onSettings}>
+					<span className="grow">{t("sidebar.settings")}</span>
+					<span className="kbd">{mod} ,</span>
 				</button>
 			</div>
 		</nav>

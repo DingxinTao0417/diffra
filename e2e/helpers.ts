@@ -2,7 +2,8 @@
 // steps several specs share. The test entry answers "read <file>" with a read tool call, "slow" with a long
 // streamed answer, "fail" with an error, and anything else with "Echo: <message>". Its dialogs answer from
 // the environment: the folder picker with the project folder, exports save to `exports`, imports read
-// DIFFRA_E2E_IMPORT, and deletions remove files instead of using the system trash.
+// DIFFRA_E2E_IMPORT, and deletions remove files instead of using the system trash. Fake providers (Browser
+// Cloud, Device Hub, Key Works) sign in without a network; links the app opens are recorded, not opened.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,6 +11,11 @@ import { fileURLToPath } from "node:url";
 import { type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
 
 const testEntry = resolve(fileURLToPath(new URL("../out/main/test-entry.js", import.meta.url)));
+
+// The app under test gets no provider credentials from the environment, so no test can reach a real
+// provider, and the providers table starts the same on every machine.
+const CREDENTIAL = /API_KEY|_TOKEN|_SECRET|ACCESS_KEY|^AWS_|^AZURE_|^GOOGLE_|^ANTHROPIC_|^OPENAI_/i;
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !CREDENTIAL.test(name)));
 
 export interface Launched {
 	app: ElectronApplication;
@@ -37,7 +43,7 @@ export async function launch(options: { dir?: string; env?: Record<string, strin
 	const app = await electron.launch({
 		args: [testEntry, `--user-data-dir=${dir}`],
 		env: {
-			...process.env,
+			...environment,
 			DIFFRA_CODING_AGENT_DIR: join(dir, "agent"),
 			DIFFRA_E2E_FOLDER: project,
 			DIFFRA_E2E_SAVE_DIR: join(dir, "exports"),
@@ -89,3 +95,8 @@ export async function send(page: Page, text: string, keys = "Enter") {
 
 export const transcript = (page: Page) => page.getByRole("log", { name: "Conversation" });
 export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Workspaces and sessions" });
+
+/** The links the app asked the system browser to open. */
+export function openedLinks(app: ElectronApplication): Promise<string[] | undefined> {
+	return app.evaluate(() => (globalThis as { diffraE2eOpened?: string[] }).diffraE2eOpened);
+}

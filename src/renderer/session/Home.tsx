@@ -1,11 +1,16 @@
-// The new-session page: describe a task to start a session. The workspace and where the session runs
-// (the folder itself, a new or existing worktree, a pull request's branch) are picked under the box.
+// The new-session page: describe a task to start a session. The workspace and the model are picked in the
+// title ("Work in <workspace> with <model>"), where the session runs (the folder itself, a new or existing
+// worktree, a pull request's branch) under the box.
 import { type MouseEvent, useEffect, useState } from "react";
 import type { RunLocation, Workspace, WorkspaceGit } from "../../shared/ipc.ts";
+import { type ModelSummary, modelKey } from "../../shared/models.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+import { same } from "../models/ModelTable.tsx";
+import { modelControlText } from "../models/model-text.ts";
 import { request } from "../request.ts";
 import { WorkspaceIcon } from "../sidebar/WorkspaceIcon.tsx";
+import { useModels } from "../streams.ts";
 import { Popover, type PopoverAnchor } from "../ui/Popover.tsx";
 import { Composer } from "./Composer.tsx";
 
@@ -27,6 +32,9 @@ export function Home({
 	const [picker, setPicker] = useState<Picker>(null);
 	const [starting, setStarting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	// The model picked for this session; until then it starts with the default model.
+	const [model, setModel] = useState<ModelSummary | null>(null);
+	const catalog = useModels();
 	const workspace = workspaces.find(({ id }) => id === chosenId) ?? workspaces[0];
 	// The workspace list is re-sent on every session change; git is read again only for another workspace.
 	const gitWorkspaceId = workspace && !workspace.missing ? workspace.id : null;
@@ -65,7 +73,7 @@ export function Home({
 		setStarting(true);
 		setError(null);
 		try {
-			await actions.startSession(workspace, location, text);
+			await actions.startSession(workspace, location, model && { provider: model.provider, id: model.id }, text);
 		} catch (failure) {
 			setError(failure instanceof Error ? failure.message : String(failure));
 			setStarting(false);
@@ -74,7 +82,17 @@ export function Home({
 	const open = (kind: "workspace" | "location") => (event: MouseEvent<HTMLButtonElement>) =>
 		setPicker({ kind, anchor: { kind: "below", rect: event.currentTarget.getBoundingClientRect() } });
 
-	const [before, after] = t("home.title").split("{name}");
+	// The model the session starts with, when known: the picked one, else the default model if it is available.
+	const defaults = catalog?.defaults;
+	const shown = model ?? catalog?.models.find((entry) => same(entry, defaults?.model ?? null)) ?? null;
+	const modelText = shown ? shown.id : t(catalog?.models.length === 0 ? "home.noModel" : "home.defaultModel");
+	const thinking = shown && defaults ? (defaults.modelThinking[modelKey(shown)] ?? defaults.thinking) : null;
+	const openModels = (anchor: PopoverAnchor) =>
+		actions.modelMenu(anchor, { kind: "new", current: model, pick: setModel });
+
+	// Both languages name the workspace before the model.
+	const [before, rest = ""] = t("home.title").split("{name}");
+	const [between, after] = rest.split("{model}");
 	return (
 		<div className="home home-start">
 			<span className="logo logo-large" aria-hidden="true" />
@@ -84,6 +102,16 @@ export function Home({
 					{workspace.name}
 					<span aria-hidden="true"> ▾</span>
 				</button>
+				{between}
+				<button
+					type="button"
+					className="link"
+					aria-haspopup="dialog"
+					onClick={(event) => openModels({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })}
+				>
+					{modelText}
+					<span aria-hidden="true"> ▾</span>
+				</button>
 				{after}
 			</h1>
 			<p className="muted">{t("home.subtitle")}</p>
@@ -91,7 +119,7 @@ export function Home({
 			<Composer
 				disabled={starting || workspace.missing}
 				queue={null}
-				model={null}
+				model={{ text: shown ? modelControlText(shown, thinking, t) : modelText, open: openModels }}
 				run={null}
 				onSend={(text) => void start(text)}
 			/>

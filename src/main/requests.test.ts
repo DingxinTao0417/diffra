@@ -67,7 +67,9 @@ describe("createDispatcher", () => {
 			{ kind: "worktree", path: "D:/repo/.diffra/worktrees/a" },
 			{ kind: "pull-request", ref: "#12" },
 		]) {
-			expect(await dispatch({ name: "session.create", params: { workspaceId: "w", location } }, "w")).toMatchObject({
+			expect(
+				await dispatch({ name: "session.create", params: { workspaceId: "w", location, model: null } }, "w"),
+			).toMatchObject({
 				kind: "ok",
 			});
 		}
@@ -77,12 +79,39 @@ describe("createDispatcher", () => {
 			{ kind: "remote" },
 			{ kind: "pull-request" },
 		]) {
-			expect(await dispatch({ name: "session.create", params: { workspaceId: "w", location } }, "w")).toMatchObject({
+			expect(
+				await dispatch({ name: "session.create", params: { workspaceId: "w", location, model: null } }, "w"),
+			).toMatchObject({
 				kind: "error",
 				code: "bad_request",
 			});
 		}
 		expect(create).toHaveBeenCalledTimes(4);
+	});
+
+	it("checks models, thinking levels and custom providers against the schema", async () => {
+		const dispatch = dispatcher({
+			"models.setThinking": () => null,
+			"providers.saveCustom": () => null,
+		});
+		const model = { provider: "anthropic", id: "claude-opus-5-5" };
+		const thinking = (params: unknown) => dispatch({ name: "models.setThinking", params }, "w");
+		expect(await thinking({ model, level: "xhigh", sessionId: null })).toMatchObject({ kind: "ok" });
+		expect(await thinking({ model, level: "extreme", sessionId: null })).toMatchObject({ code: "bad_request" });
+		expect(await thinking({ model: { provider: "" }, level: "low", sessionId: "s" })).toMatchObject({
+			code: "bad_request",
+		});
+		const custom = { api: "openai-completions", baseUrl: "https://llm.example/v1", apiKey: null, models: null };
+		const save = (params: unknown) => dispatch({ name: "providers.saveCustom", params }, "w");
+		expect(await save({ id: "my-gateway", ...custom })).toMatchObject({ kind: "ok" });
+		for (const bad of [
+			{ id: "../x", ...custom },
+			{ id: "my gateway", ...custom },
+			{ id: "g", ...custom, api: "google-generative-ai" },
+			{ id: "g", ...custom, apiKey: "" },
+		]) {
+			expect(await save(bad)).toMatchObject({ code: "bad_request" });
+		}
 	});
 
 	it("turns a thrown error into a failed response", async () => {

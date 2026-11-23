@@ -1,8 +1,16 @@
 // The message box: Enter sends; while a run goes on Enter steers it, Alt Enter queues for after it, and
-// Stop ends it. Messages waiting to steer or follow show above the box.
-import { type KeyboardEvent, useState } from "react";
-import type { ModelInfo, SessionQueue } from "../../shared/session.ts";
+// Stop ends it. Messages waiting to steer or follow show above the box. The model control opens the model
+// menu, also with Ctrl L (Cmd L on macOS).
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import type { SessionQueue } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
+import type { PopoverAnchor } from "../ui/Popover.tsx";
+
+/** The model control: its text ("opus-5-5 · High") and what opens the model menu above it. */
+export interface ModelControl {
+	text: string;
+	open: (anchor: PopoverAnchor) => void;
+}
 
 export function Composer({
 	disabled,
@@ -13,14 +21,28 @@ export function Composer({
 }: {
 	disabled: boolean;
 	queue: SessionQueue | null;
-	model: ModelInfo | null;
+	model: ModelControl | null;
 	/** Set while a run goes on. */
 	run: { onQueue: (text: string) => void; onStop: () => void } | null;
 	onSend: (text: string) => void;
 }) {
 	const t = useT();
 	const [text, setText] = useState("");
+	const control = useRef<HTMLButtonElement>(null);
 	const ready = text.trim() !== "" && !disabled;
+	const open = model?.open;
+
+	useEffect(() => {
+		if (!open) return;
+		const onKey = (event: globalThis.KeyboardEvent) => {
+			const mod = window.diffra.platform === "darwin" ? event.metaKey : event.ctrlKey;
+			if (!mod || event.key.toLowerCase() !== "l" || !control.current) return;
+			event.preventDefault();
+			open({ kind: "above", rect: control.current.getBoundingClientRect() });
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [open]);
 
 	const submit = (queueIt: boolean) => {
 		if (!ready) return;
@@ -70,7 +92,20 @@ export function Composer({
 				/>
 				<div className="cbar">
 					<span className="sp" />
-					{model && <span className="ctl">{model.name}</span>}
+					{model && (
+						<button
+							ref={control}
+							type="button"
+							className="ctl"
+							aria-haspopup="dialog"
+							aria-label={t("composer.model", { model: model.text })}
+							onClick={(event) =>
+								model.open({ kind: "above", rect: event.currentTarget.getBoundingClientRect() })
+							}
+						>
+							{model.text} ▾
+						</button>
+					)}
 					{run ? (
 						<button type="button" className="btn sm danger" aria-label={t("composer.stop")} onClick={run.onStop}>
 							■ {t("composer.stop")}

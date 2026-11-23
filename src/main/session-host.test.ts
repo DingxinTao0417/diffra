@@ -8,12 +8,14 @@ import {
 	fauxProvider,
 	fauxToolCall,
 } from "@diffra-ai/ai";
-import type { InlineExtension } from "@diffra-ai/cli";
+import { type InlineExtension, ModelRuntime } from "@diffra-ai/cli";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applySessionEvent, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
 import { translate } from "../shared/strings.ts";
+import { ModelSettings } from "./model-settings.ts";
 import { SessionHost } from "./session-host.ts";
 import type { StreamTarget } from "./streams.ts";
+import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
 
 let root: string;
 let workspace: { id: string; folder: string };
@@ -26,6 +28,7 @@ beforeEach(() => {
 	writeFileSync(join(workspace.folder, "hello.txt"), "hello from the file");
 	// Sessions, settings and credentials go to a temporary agent folder, never the user's ~/.diffra.
 	vi.stubEnv("DIFFRA_CODING_AGENT_DIR", join(root, "agent"));
+	makeFauxTheDefault(join(root, "agent"));
 });
 
 afterEach(async () => {
@@ -49,10 +52,7 @@ function start(responses: FauxResponseStep[], extensionFactories: InlineExtensio
 		onUnseenRun: unseen,
 		trusted: () => true,
 		extensionFactories,
-		prepareModels: (modelRuntime) => {
-			modelRuntime.registerNativeProvider(provider.provider);
-			return provider.getModel();
-		},
+		registerProviders: (modelRuntime) => modelRuntime.registerNativeProvider(provider.provider),
 	});
 	return { host, changes, unseen };
 }
@@ -234,5 +234,89 @@ describe("SessionHost", () => {
 		const id = await host.create(workspace.id, workspace.folder);
 		host.prompt(id, "go");
 		await vi.waitFor(() => expect(unseen).toHaveBeenCalledWith(id), { timeout: 10_000 });
+	});
+});
+
+describe("SessionHost models", () => {
+	const keys = fakeProvider("keys", "Key Works", [{ id: "key-large" }], {
+		apiKey: {
+			name: "Key Works API key",
+			login: async (interaction) => ({
+				type: "api_key",
+				key: await interaction.prompt({ type: "secret", message: "API key" }),
+			}),
+			resolve: async ({ credential }) => (credential?.key ? { auth: { apiKey: credential.key } } : undefined),
+		},
+	});
+
+	function startWithModels() {
+		const faux = fakeProvider("faux", "faux", [{ id: "faux-1" }, { id: "faux-think", reasoning: true }], {
+			apiKey: { name: "Faux", resolve: async () => ({ auth: {} }) },
+		});
+		host = new SessionHost({
+			t: (key, values) => translate("en", key, values),
+			onChange: () => {},
+			onUnseenRun: () => {},
+			trusted: () => true,
+			extensionFactories: [],
+			registerProviders: (runtime) => {
+				runtime.registerNativeProvider(faux);
+				runtime.registerNativeProvider(keys);
+			},
+		});
+		return host;
+	}
+
+	it("switches a session's model and thinking level, and tells its windows", async () => {
+		const host = startWithModels();
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(view.initial.model).toMatchObject({ provider: "faux", id: "faux-1", thinkingLevels: ["off"] });
+		await host.setModel(id, { provider: "faux", id: "faux-think" });
+		expect(view.current().model).toMatchObject({
+			id: "faux-think",
+			thinkingLevels: ["off", "minimal", "low", "medium", "high"],
+		});
+		host.applyThinking(id, { provider: "faux", id: "faux-think" }, "high");
+		expect(view.current().thinking).toBe("high");
+		// A level for another model leaves the session's alone.
+		host.applyThinking(id, { provider: "faux", id: "faux-1" }, "low");
+		expect(view.current().thinking).toBe("high");
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+		await expect(host.setModel(id, { provider: "faux", id: "nope" })).rejects.toThrow("No model faux/nope");
+	});
+
+	it("starts a session with the model picked for it", async () => {
+		const host = startWithModels();
+		const id = await host.create(workspace.id, workspace.folder, { provider: "faux", id: "faux-think" });
+		expect(watch(host, id).initial.model?.id).toBe("faux-think");
+		expect(host.models(id).map((model) => model.id)).toEqual(expect.arrayContaining(["faux-1", "faux-think"]));
+	});
+
+	it("sees a provider the app signed in to or out of after the session opened", async () => {
+		const host = startWithModels();
+		const id = await host.create(workspace.id, workspace.folder);
+		expect(host.models(id).some((model) => model.provider === "keys")).toBe(false);
+		const app = await ModelRuntime.create({
+			authPath: join(root, "agent", "auth.json"),
+			modelsPath: join(root, "agent", "models.json"),
+		});
+		app.registerNativeProvider(keys);
+		await app.login("keys", "api_key", { prompt: async () => "kw_1", notify: () => {} });
+		await host.syncModels(["keys"]);
+		expect(host.models(id).some((model) => model.id === "key-large")).toBe(true);
+		await host.setModel(id, { provider: "keys", id: "key-large" });
+		await app.logout("keys");
+		await host.syncModels(["keys"]);
+		expect(host.models(id).some((model) => model.provider === "keys")).toBe(false);
+	});
+
+	it("reads the thinking levels the app saved", async () => {
+		const host = startWithModels();
+		const id = await host.create(workspace.id, workspace.folder);
+		await new ModelSettings(join(root, "agent")).setModelThinking({ provider: "faux", id: "faux-think" }, "low");
+		await host.reloadSettings();
+		await host.setModel(id, { provider: "faux", id: "faux-think" });
+		expect(watch(host, id).current().thinking).toBe("low");
 	});
 });

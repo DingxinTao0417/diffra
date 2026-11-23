@@ -1,0 +1,207 @@
+/* The settings frame: its navigation in the sidebar's place, pages with tabs, boxes of setting rows, and
+   tables. The spacing helpers come first and load after .row and .col, so they set the gap. */
+.top {
+	align-items: flex-start;
+}
+.g4 {
+	gap: 4px;
+}
+.g12 {
+	gap: 12px;
+}
+.g16 {
+	gap: 16px;
+}
+.g24 {
+	gap: 24px;
+}
+
+.snav {
+	width: 248px;
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 14px 10px;
+}
+.snav > .input {
+	margin: 6px 0;
+}
+.snav-group {
+	gap: 2px;
+}
+.snav .eyebrow {
+	padding: 12px 10px 4px;
+}
+.snav-i {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 30px;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	color: var(--muted);
+	font-size: 13px;
+	text-align: left;
+	cursor: pointer;
+}
+.snav-i:hover:not(:disabled) {
+	background: var(--hover);
+}
+.snav-i.on {
+	background: var(--accent-bg);
+	color: var(--text);
+	font-weight: 560;
+}
+.snav-i.back {
+	color: var(--text);
+}
+/* Pages that are not built yet. */
+.snav-i:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.page-scroll {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-y: auto;
+}
+.page {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	padding: 28px 36px 48px;
+}
+.page > * {
+	max-width: 1008px;
+}
+.page p {
+	margin: 0;
+}
+/* A search field next to a segmented control shares the row with it. */
+.row > .input.grow {
+	flex: 1 1 240px;
+	width: auto;
+}
+.tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	border-bottom: 1px solid var(--border);
+}
+.tab {
+	padding: 10px 10px 9px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: none;
+	color: var(--muted);
+	font-size: 13px;
+	font-weight: 520;
+	cursor: pointer;
+}
+.tab.on {
+	color: var(--text);
+	border-bottom-color: var(--accent);
+}
+
+/* A box of content on a page; the main area's own card is `.card`. */
+.box {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+}
+.box-h {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 16px;
+	border-bottom: 1px solid var(--border);
+}
+.box-b {
+	padding: 16px;
+}
+.half {
+	flex: 1 1 380px;
+	min-width: 0;
+}
+.scrollx {
+	overflow-x: auto;
+}
+.set-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 16px;
+	padding: 14px 16px;
+	border-bottom: 1px solid var(--border);
+}
+.set-row:last-child {
+	border-bottom: 0;
+}
+.set-row .grow {
+	flex: 1 1 280px;
+}
+.grid2 {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+	gap: 16px;
+}
+.li.sel {
+	background: var(--accent-bg);
+}
+/* The box draws the bottom edge of its last row. */
+.box .li:last-child {
+	border-bottom: 0;
+}
+.custom-row {
+	gap: 2px;
+}
+.select-sm {
+	width: 140px;
+	height: 30px;
+}
+.sdk-error {
+	margin: 6px 0 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tbl {
+	width: 100%;
+	min-width: 640px;
+	border-collapse: collapse;
+}
+.tbl th {
+	padding: 8px 12px;
+	border-bottom: 1px solid var(--border);
+	color: var(--faint);
+	font-size: 11px;
+	font-weight: 650;
+	letter-spacing: 0.05em;
+	text-align: left;
+	text-transform: uppercase;
+	white-space: nowrap;
+}
+.tbl td {
+	padding: 9px 12px;
+	border-bottom: 1px solid var(--border);
+	vertical-align: middle;
+}
+.tbl tr:last-child td {
+	border-bottom: 0;
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}

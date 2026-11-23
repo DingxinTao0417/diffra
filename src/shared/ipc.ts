@@ -1,6 +1,14 @@
 // The contract between renderer and main: request names with parameter schemas and result types,
 // and the streams main pushes to windows (a snapshot first, then events numbered in order).
 import { type Static, Type } from "typebox";
+import {
+	type CatalogRefresh,
+	CUSTOM_APIS,
+	type ModelSummary,
+	type ModelsSnapshot,
+	type SignInState,
+	THINKING_LEVELS,
+} from "./models.ts";
 import type { SessionEvent, SessionSnapshot } from "./session.ts";
 
 export type Platform = "win32" | "darwin" | "linux";
@@ -45,6 +53,17 @@ const SessionFlagsSchema = Type.Object({
 });
 export type SessionFlagChanges = Static<typeof SessionFlagsSchema>;
 
+const ModelRefSchema = Type.Object({ provider: Id, id: Id });
+const ThinkingLevelSchema = Type.Enum([...THINKING_LEVELS]);
+// The session whose runtime a model request is about, or null for the app's own (no session yet, settings).
+const SessionOrApp = Type.Union([Id, Type.Null()]);
+const CustomEndpoint = {
+	api: Type.Enum([...CUSTOM_APIS]),
+	baseUrl: Type.String({ minLength: 1, maxLength: 2000 }),
+};
+// Provider ids that models.json can hold and the settings page creates: no spaces or slashes.
+const CustomProviderId = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" });
+
 /** Parameter schemas, checked in main before any handler runs. */
 export const requestSchemas = {
 	"app.info": Type.Object({}),
@@ -62,7 +81,12 @@ export const requestSchemas = {
 	"workspace.git": Type.Object({ workspaceId: Id }),
 	"trust.check": Type.Object({ folder: Id }),
 	"trust.decide": Type.Object({ folder: Id, choice: TrustChoiceSchema }),
-	"session.create": Type.Object({ workspaceId: Id, location: RunLocationSchema }),
+	/** `model` is the one picked on the new-session page; null starts with the default model. */
+	"session.create": Type.Object({
+		workspaceId: Id,
+		location: RunLocationSchema,
+		model: Type.Union([ModelRefSchema, Type.Null()]),
+	}),
 	"session.open": SessionId,
 	"session.relocate": Type.Object({
 		sessionId: Id,
@@ -84,6 +108,47 @@ export const requestSchemas = {
 	"session.details": SessionId,
 	"session.openFolder": SessionId,
 	"session.openWindow": SessionId,
+	"session.setModel": Type.Object({ sessionId: Id, model: ModelRefSchema }),
+	/** The models a session (or, with null, a new session) can use. */
+	"models.list": Type.Object({ sessionId: SessionOrApp }),
+	/** Refreshes the model catalogs over the network; the model menu does it each time it opens. */
+	"models.refresh": Type.Object({ sessionId: SessionOrApp }),
+	/** Reads models.json and the credentials again, as the settings page does when it opens. */
+	"models.reload": Type.Object({}),
+	"models.setDefault": Type.Object({ model: ModelRefSchema }),
+	/** Sets a model's thinking level, and the session's when the session uses that model. */
+	"models.setThinking": Type.Object({ model: ModelRefSchema, level: ThinkingLevelSchema, sessionId: SessionOrApp }),
+	"models.clearThinking": Type.Object({ model: ModelRefSchema }),
+	"settings.setDefaultThinking": Type.Object({ level: ThinkingLevelSchema }),
+	"settings.setCacheWarming": Type.Object({
+		mode: Type.Union([Type.Literal("off"), Type.Literal("streaming"), Type.Literal("idle")]),
+	}),
+	"settings.hideExtraUsageWarning": Type.Object({}),
+	/** Starts a sign-in; the window follows it on the `signIn` stream. */
+	"auth.signIn": Type.Object({
+		providerId: Id,
+		method: Type.Union([Type.Literal("oauth"), Type.Literal("api_key")]),
+	}),
+	/** Answers what a sign-in asked for: a field's text or a choice's option id. */
+	"auth.answer": Type.Object({ signInId: Id, fieldId: Id, value: Type.String({ maxLength: 10_000 }) }),
+	/** Stops a sign-in that still runs and forgets it. */
+	"auth.end": Type.Object({ signInId: Id }),
+	/** Removes what Diffra stored for a provider: its sign-in or its key. */
+	"auth.signOut": Type.Object({ providerId: Id }),
+	/** Adds or changes a models.json provider; a null key keeps the stored one, null models keep the list. */
+	"providers.saveCustom": Type.Object({
+		id: CustomProviderId,
+		...CustomEndpoint,
+		apiKey: Type.Union([Type.String({ minLength: 1, maxLength: 10_000 }), Type.Null()]),
+		models: Type.Union([Type.Array(Type.String({ minLength: 1, maxLength: 300 }), { maxItems: 2000 }), Type.Null()]),
+	}),
+	"providers.removeCustom": Type.Object({ id: CustomProviderId }),
+	/** Lists an endpoint's models; without a key it uses the stored key of `id`. */
+	"providers.fetchModels": Type.Object({
+		id: Type.Union([CustomProviderId, Type.Null()]),
+		...CustomEndpoint,
+		apiKey: Type.Union([Type.String({ minLength: 1, maxLength: 10_000 }), Type.Null()]),
+	}),
 	"search.query": Type.Object({ text: Type.String({ maxLength: 200 }), workspaceId: Type.Union([Id, Type.Null()]) }),
 	"file.reveal": Type.Object({ workspaceId: Id, path: Id }),
 };
@@ -219,6 +284,24 @@ export interface RequestResults {
 	"session.details": SessionDetails;
 	"session.openFolder": null;
 	"session.openWindow": null;
+	"session.setModel": null;
+	"models.list": ModelSummary[];
+	"models.refresh": CatalogRefresh;
+	"models.reload": null;
+	"models.setDefault": null;
+	"models.setThinking": null;
+	"models.clearThinking": null;
+	"settings.setDefaultThinking": null;
+	"settings.setCacheWarming": null;
+	"settings.hideExtraUsageWarning": null;
+	"auth.signIn": { signInId: string };
+	"auth.answer": null;
+	"auth.end": null;
+	"auth.signOut": null;
+	"providers.saveCustom": null;
+	"providers.removeCustom": null;
+	/** The model ids the endpoint lists. */
+	"providers.fetchModels": string[];
 	"search.query": SearchResults;
 	"file.reveal": null;
 }
@@ -234,7 +317,7 @@ export interface WindowState {
 }
 
 /** Commands the menu and its shortcuts send to the focused window. */
-export type AppCommand = { kind: "new-session" } | { kind: "search" } | { kind: "import" };
+export type AppCommand = { kind: "new-session" } | { kind: "search" } | { kind: "import" } | { kind: "settings" };
 
 /** Key, snapshot and event types of each stream. A null key means one instance per window or per app. */
 export interface Streams {
@@ -242,6 +325,10 @@ export interface Streams {
 	commands: { key: null; snapshot: null; event: AppCommand };
 	workspaces: { key: null; snapshot: WorkspacesSnapshot; event: WorkspacesSnapshot };
 	session: { key: string; snapshot: SessionSnapshot; event: SessionEvent };
+	/** Providers, available models, defaults and custom providers; each event is the whole new snapshot. */
+	models: { key: null; snapshot: ModelsSnapshot; event: ModelsSnapshot };
+	/** One sign-in, keyed by its id; each event is its new state. */
+	signIn: { key: string; snapshot: SignInState; event: SignInState };
 }
 
 export type StreamName = keyof Streams;

@@ -9,6 +9,7 @@ const empty: SessionSnapshot = {
 	running: false,
 	queue: { steering: [], followUp: [] },
 	model: null,
+	thinking: "off",
 	movedTo: null,
 };
 const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 0 });
