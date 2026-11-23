@@ -1,0 +1,195 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxProvider } from "@diffra-ai/ai";
+import { SessionManager } from "@diffra-ai/cli";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { translate } from "../shared/strings.ts";
+import { FileIndex } from "./file-index.ts";
+import { SessionCatalog } from "./session-catalog.ts";
+import { SessionHost } from "./session-host.ts";
+import { previewImport, SessionDirectory } from "./sessions.ts";
+import { DesktopStore } from "./store.ts";
+import { saveWorkspace } from "./workspaces.ts";
+
+let root: string;
+let folder: string;
+let host: SessionHost | undefined;
+
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "diffra-sessions-"));
+	folder = join(root, "project");
+	mkdirSync(folder);
+	writeFileSync(join(folder, "notes.md"), "notes");
+	// Sessions, settings and credentials go to a temporary agent folder, never the user's ~/.diffra.
+	vi.stubEnv("DIFFRA_CODING_AGENT_DIR", join(root, "agent"));
+});
+
+afterEach(async () => {
+	await host?.dispose();
+	host = undefined;
+	vi.unstubAllEnvs();
+	rmSync(root, { recursive: true, force: true });
+});
+
+function setup() {
+	const faux = fauxProvider();
+	faux.setResponses(Array.from({ length: 10 }, () => fauxAssistantMessage("Done.")));
+	const store = DesktopStore.open(join(root, "desktop-state.json"));
+	const workspace = saveWorkspace(store, folder, { name: "project", icon: "P", color: "#7C3AED" });
+	const trash = vi.fn(async (_path: string) => {});
+	const changes = vi.fn();
+	host = new SessionHost({
+		t: (key, values) => translate("en", key, values),
+		onChange: () => {},
+		onUnseenRun: (id) => directory.markUnread(id),
+		trusted: () => true,
+		extensionFactories: [],
+		prepareModels: (modelRuntime) => {
+			modelRuntime.registerNativeProvider(faux.provider);
+			return faux.getModel();
+		},
+	});
+	const directory = new SessionDirectory({
+		store,
+		host,
+		catalog: new SessionCatalog(),
+		files: new FileIndex(),
+		trash,
+		onChange: changes,
+	});
+	return { store, workspace, host, directory, trash, changes };
+}
+
+/** Writes a session file with one exchange, as an earlier run or the CLI leaves it. */
+function writeSession(cwd: string, prompt: string): { id: string; file: string } {
+	const manager = SessionManager.create(cwd);
+	manager.appendMessage({ role: "user", content: prompt, timestamp: Date.now() });
+	manager.appendMessage(fauxAssistantMessage("Done."));
+	const file = manager.getSessionFile();
+	if (!file) throw new Error("The session was not saved.");
+	return { id: manager.getSessionId(), file };
+}
+
+describe("SessionDirectory", () => {
+	it("lists open sessions and session files of the workspaces, with the desktop's flags", async () => {
+		const { directory, workspace, host } = setup();
+		const old = writeSession(folder, "Earlier work");
+		await directory.refresh();
+		const id = await directory.create(workspace.id, { kind: "local" });
+		host.prompt(id, "Current work");
+		await vi.waitFor(() => expect(host.list()[0]?.title).toBe("Current work"), { timeout: 10_000 });
+		directory.setFlags(old.id, { pinned: true, archived: true });
+		const sessions = directory.snapshot().sessions;
+		expect(sessions.find((session) => session.id === id)).toMatchObject({
+			title: "Current work",
+			workspaceId: workspace.id,
+			cwd: folder,
+			archivedAt: null,
+		});
+		expect(sessions.find((session) => session.id === old.id)).toMatchObject({
+			title: "Earlier work",
+			messageCount: 2,
+			pinned: true,
+			archivedAt: expect.any(Number),
+		});
+		directory.setFlags(old.id, { archived: false });
+		expect(directory.snapshot().sessions.find((session) => session.id === old.id)?.archivedAt).toBeNull();
+	});
+
+	it("marks a session unread when its run ends unseen, and read when a window shows it", async () => {
+		const { directory, workspace, host } = setup();
+		const id = await directory.create(workspace.id, { kind: "local" });
+		host.prompt(id, "go");
+		await vi.waitFor(() => expect(directory.snapshot().sessions[0]?.unread).toBe(true), { timeout: 10_000 });
+		directory.markRead(id);
+		expect(directory.snapshot().sessions[0]?.unread).toBe(false);
+	});
+
+	it("opens a listed session, and renames one that is not open in its file", async () => {
+		const { directory, host } = setup();
+		const listed = writeSession(folder, "Listed");
+		const other = writeSession(folder, "Other");
+		await directory.refresh();
+		expect(await directory.open(listed.id)).toEqual({ kind: "opened" });
+		expect(host.isOpen(listed.id)).toBe(true);
+		directory.rename(other.id, "Renamed in the file");
+		await vi.waitFor(() =>
+			expect(directory.snapshot().sessions.find((session) => session.id === other.id)?.title).toBe(
+				"Renamed in the file",
+			),
+		);
+	});
+
+	it("asks where to run a session whose folder is gone, then continues or forks it in a workspace", async () => {
+		const { directory, workspace, host, store } = setup();
+		const gone = join(folder, "gone");
+		mkdirSync(gone);
+		const session = writeSession(gone, "Old place");
+		// The catalog lists the folder's sessions while it is a worktree of the workspace.
+		store.update((state) => ({
+			...state,
+			workspaces: state.workspaces.map((entry) => ({ ...entry, worktrees: [gone] })),
+		}));
+		await directory.refresh();
+		rmSync(gone, { recursive: true, force: true });
+		expect(await directory.open(session.id)).toEqual({ kind: "missing-folder", folder: gone });
+		expect(await directory.relocate(session.id, workspace.id, "continue")).toBe(session.id);
+		expect(host.list().find((open) => open.id === session.id)?.cwd).toBe(folder);
+		const forked = await directory.relocate(session.id, workspace.id, "fork");
+		expect(forked).not.toBe(session.id);
+		expect(host.list().find((open) => open.id === forked)?.cwd).toBe(folder);
+	});
+
+	it("moves a deleted session's file and its file snapshots to the trash and forgets its flags", async () => {
+		const { directory, trash, store } = setup();
+		const session = writeSession(folder, "To delete");
+		const snapshots = session.file.replace(/\.jsonl$/, ".snapshots");
+		mkdirSync(snapshots);
+		await directory.refresh();
+		directory.setFlags(session.id, { pinned: true });
+		await directory.delete(session.id);
+		expect(trash.mock.calls.map(([path]) => path)).toEqual([session.file, snapshots]);
+		expect(store.state.sessions[session.id]).toBeUndefined();
+		expect(directory.snapshot().sessions.find(({ id }) => id === session.id)).toBeUndefined();
+	});
+
+	it("searches sessions by their messages and files by their path", async () => {
+		const { directory, workspace } = setup();
+		const session = writeSession(folder, "Write the release notes");
+		await directory.refresh();
+		const results = await directory.search("notes", null);
+		expect(results.sessions).toEqual([expect.objectContaining({ id: session.id, archived: false })]);
+		expect(results.files).toEqual([{ workspaceId: workspace.id, path: "notes.md" }]);
+	});
+
+	it("starts a session in a new worktree of a git workspace and lists the worktree's sessions with it", async () => {
+		const { directory, workspace, store, host } = setup();
+		const git = (...args: string[]) => execFileSync("git", args, { cwd: folder, stdio: "ignore" });
+		git("init", "-b", "main");
+		git("config", "user.email", "test@example.invalid");
+		git("config", "user.name", "Test");
+		git("add", "notes.md");
+		git("commit", "-m", "first");
+		const id = await directory.create(workspace.id, { kind: "new-worktree", name: "feature-x" });
+		const worktree = join(folder, ".diffra", "worktrees", "feature-x");
+		expect(host.list().find((open) => open.id === id)?.cwd).toBe(worktree);
+		expect(store.state.workspaces[0]?.worktrees).toEqual([worktree]);
+	});
+
+	it("previews an exported file: what the user and agent said, and the folder it came from", async () => {
+		const file = join(root, "export.jsonl");
+		const lines = [
+			{ type: "session", id: "s1", cwd: "D:/old/project" },
+			{ type: "message", message: { role: "system", content: "prompt" } },
+			{ type: "message", message: { role: "user", content: "hi" } },
+			{ type: "message", message: { role: "assistant", content: [] } },
+			{ type: "model_change" },
+		];
+		writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+		expect(await previewImport(file)).toEqual({ file, messages: 2, cwd: "D:/old/project" });
+		writeFileSync(file, "not json\n");
+		await expect(previewImport(file)).rejects.toThrow("is not a session file");
+	});
+});

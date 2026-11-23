@@ -1,53 +1,6 @@
-// Runs sessions end to end on the faux model: the test entry (out/main/test-entry.js) answers "read <file>"
-// with a read tool call, "slow" with a long streamed answer, "fail" with an error, and anything else with
-// "Echo: <message>". Its folder picker opens the test's project folder.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { _electron as electron, expect, type Page, test } from "@playwright/test";
-
-const testEntry = resolve(fileURLToPath(new URL("../out/main/test-entry.js", import.meta.url)));
-
-async function launch() {
-	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
-	const project = join(dir, "project");
-	mkdirSync(project);
-	writeFileSync(join(project, "hello.txt"), "hello from the file");
-	writeFileSync(join(dir, "desktop-state.json"), JSON.stringify({ version: 1, settings: { language: "en" } }));
-	const app = await electron.launch({
-		args: [testEntry, `--user-data-dir=${dir}`],
-		env: { ...process.env, DIFFRA_CODING_AGENT_DIR: join(dir, "agent"), DIFFRA_E2E_FOLDER: project },
-	});
-	const page = await app.firstWindow();
-	const errors: string[] = [];
-	page.on("console", (message) => {
-		if (message.type() === "error") errors.push(message.text());
-	});
-	page.on("pageerror", (error) => errors.push(error.message));
-	await page.waitForSelector(".card");
-	const close = async () => {
-		await app.close();
-		rmSync(dir, { recursive: true, force: true });
-	};
-	return { page, errors, close };
-}
-
-/** Opens the project folder and starts a session with `text`. */
-async function startSession(page: Page, text: string) {
-	await page.getByRole("button", { name: "Open folder" }).click();
-	await expect(page.getByRole("heading", { name: "Work in project" })).toBeVisible();
-	await send(page, text);
-}
-
-async function send(page: Page, text: string, keys = "Enter") {
-	const box = page.getByRole("textbox", { name: "Message" });
-	await box.fill(text);
-	await box.press(keys);
-}
-
-const transcript = (page: Page) => page.getByRole("log", { name: "Conversation" });
-const sidebar = (page: Page) => page.getByRole("navigation", { name: "Workspaces and sessions" });
+// Runs sessions end to end on the faux model; see helpers.ts for what the test entry answers.
+import { expect, test } from "@playwright/test";
+import { launch, send, sidebar, startSession, transcript } from "./helpers.ts";
 
 test("starts a session in a folder, runs a tool call, and collapses the steps when done", async () => {
 	const { page, errors, close } = await launch();

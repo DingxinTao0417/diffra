@@ -29,16 +29,22 @@ export interface SessionSnapshot {
 	running: boolean;
 	queue: SessionQueue;
 	model: ModelInfo | null;
+	/** The session this one became (a new session or another file opened in its runtime); windows follow it. */
+	movedTo: string | null;
 }
 
-/** A change to a session's snapshot. `reset` replaces it, after the SDK replaced the session. */
+/**
+ * A change to a session's snapshot. `reset` replaces it, after the SDK replaced the session in place;
+ * `moved` says the runtime now runs another session, which has its own stream.
+ */
 export type SessionEvent =
 	| { kind: "item_added"; item: TranscriptItem }
 	| { kind: "item_changed"; item: TranscriptItem }
 	| { kind: "text_delta"; id: string; delta: string }
 	| { kind: "run"; running: boolean }
 	| { kind: "queue"; queue: SessionQueue }
-	| { kind: "reset"; snapshot: SessionSnapshot };
+	| { kind: "reset"; snapshot: SessionSnapshot }
+	| { kind: "moved"; sessionId: string };
 
 /** Returns the snapshot after `event`; never changes the snapshot it is given. */
 export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent): SessionSnapshot {
@@ -60,5 +66,7 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return { ...snapshot, queue: event.queue };
 		case "reset":
 			return event.snapshot;
+		case "moved":
+			return { ...snapshot, movedTo: event.sessionId };
 	}
 }

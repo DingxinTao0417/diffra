@@ -4,7 +4,13 @@ import { describe, expect, it } from "vitest";
 import { applySessionEvent, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
 import { TranscriptMapper } from "./transcript.ts";
 
-const empty: SessionSnapshot = { items: [], running: false, queue: { steering: [], followUp: [] }, model: null };
+const empty: SessionSnapshot = {
+	items: [],
+	running: false,
+	queue: { steering: [], followUp: [] },
+	model: null,
+	movedTo: null,
+};
 const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 0 });
 
 function play(

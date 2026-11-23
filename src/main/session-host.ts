@@ -1,6 +1,6 @@
 // Runs the open sessions in the main process: one SDK runtime each, bound to the desktop's extension UI,
-// with a `session` stream windows subscribe to. Sessions outlive the windows that show them.
-import { randomUUID } from "node:crypto";
+// with a `session` stream windows subscribe to. Sessions outlive the windows that show them. A session is
+// known by its SDK session id; when its runtime switches to another session, its windows follow.
 import type { Api, Model } from "@diffra-ai/ai";
 import {
 	type AgentSession,
@@ -18,11 +18,11 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@diffra-ai/cli";
-import type { SessionState, SessionSummary } from "../shared/ipc.ts";
+import type { SessionDetails, SessionState } from "../shared/ipc.ts";
 import { applySessionEvent, type NoticeLevel, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
-import { projectTrusted } from "./project-trust.ts";
-import type { StoredWorkspace } from "./store.ts";
+import { firstLine } from "./session-catalog.ts";
+import { measureMessages } from "./session-details.ts";
 import { Stream } from "./streams.ts";
 import { TranscriptMapper } from "./transcript.ts";
 import { createDesktopUIContext } from "./ui-bridge.ts";
@@ -30,15 +30,31 @@ import { createDesktopUIContext } from "./ui-bridge.ts";
 export interface SessionHostOptions {
 	/** Looks up the strings main writes into transcripts, in the interface language. */
 	t: (key: StringKey, values?: Record<string, string>) => string;
-	/** Called when a session opens, or a session's title or state changes. */
+	/** Called when a session opens or closes, or a session's title or state changes. */
 	onChange: () => void;
+	/** A run ended while no window showed the session. */
+	onUnseenRun: (id: string) => void;
+	/** Whether sessions in a folder load its project resources. */
+	trusted: (cwd: string) => boolean;
 	/** The extensions every session loads; the CLI's built-in ones unless a test passes its own. */
 	extensionFactories?: InlineExtension[];
 	/** Registers extra providers and returns the model sessions start with; the end-to-end entry uses it for the faux model. */
 	prepareModels?: (modelRuntime: ModelRuntime) => Model<Api> | undefined;
 }
 
-/** The sessions open in this app, by the id the desktop gives them. */
+/** An open session as the sidebar sees it. */
+export interface OpenSession {
+	id: string;
+	workspaceId: string;
+	cwd: string;
+	file: string | undefined;
+	title: string | null;
+	state: SessionState;
+	/** The last time a run started or ended, in milliseconds since the epoch. */
+	active: number;
+}
+
+/** The sessions open in this app, by SDK session id. */
 export class SessionHost {
 	private readonly options: SessionHostOptions;
 	private readonly extensionFactories: InlineExtension[];
@@ -52,8 +68,12 @@ export class SessionHost {
 	}
 
 	/** The open sessions, in the order they were opened. */
-	summaries(): SessionSummary[] {
-		return [...this.sessions.values()].map((session) => session.summary());
+	list(): OpenSession[] {
+		return [...this.sessions.values()].map((session) => session.describe());
+	}
+
+	isOpen(id: string): boolean {
+		return this.sessions.has(id);
 	}
 
 	/** The stream of one open session. */
@@ -61,18 +81,26 @@ export class SessionHost {
 		return this.sessions.get(id)?.stream;
 	}
 
-	/** Starts a new session in a workspace's folder and returns its id. */
-	async create(workspace: StoredWorkspace): Promise<string> {
-		const runtime = await createAgentSessionRuntime(this.createRuntime, {
-			cwd: workspace.folder,
-			agentDir: getAgentDir(),
-			sessionManager: SessionManager.create(workspace.folder),
-		});
-		const session = new HostedSession(randomUUID(), workspace.id, runtime, this.options);
-		await session.bind();
-		session.reportDiagnostics();
-		this.sessions.set(session.id, session);
-		this.options.onChange();
+	/** Starts a new session in a folder of a workspace and returns its id. */
+	create(workspaceId: string, cwd: string): Promise<string> {
+		return this.start(workspaceId, cwd, SessionManager.create(cwd));
+	}
+
+	/** Opens a session file, in `cwd` when given instead of the folder it was started in, and returns its id. */
+	open(file: string, workspaceId: string, cwd?: string): Promise<string> {
+		return this.adopt(workspaceId, SessionManager.open(file, undefined, cwd));
+	}
+
+	/** Opens the session a session manager holds, such as a fork, and returns its id. */
+	adopt(workspaceId: string, sessionManager: SessionManager): Promise<string> {
+		return this.start(workspaceId, sessionManager.getCwd(), sessionManager);
+	}
+
+	/** Copies an exported session file into a workspace folder's sessions and opens it. */
+	async importFile(file: string, workspaceId: string, cwd: string): Promise<string> {
+		const id = await this.create(workspaceId, cwd);
+		const session = this.require(id);
+		await session.runtime.importFromJsonl(file, cwd);
 		return session.id;
 	}
 
@@ -91,11 +119,56 @@ export class SessionHost {
 		await this.require(id).session.abort();
 	}
 
+	/** Names an open session. */
+	rename(id: string, name: string): void {
+		this.require(id).session.setSessionName(name);
+	}
+
+	/** Counts, tokens and costs of an open session. */
+	details(id: string): SessionDetails {
+		const hosted = this.require(id);
+		const { title, cwd, file } = hosted.describe();
+		return { id, title, cwd, file: file ?? null, ...measureMessages(hosted.session.messages) };
+	}
+
+	/** Writes an open session to a file: HTML with the whole tree, or JSONL with the current branch. */
+	async export(id: string, format: "html" | "jsonl", file: string): Promise<void> {
+		const session = this.require(id).session;
+		if (format === "html") await session.exportToHtml(file);
+		else session.exportToJsonl(file);
+	}
+
+	/** Stops a session's runtime and forgets it; its file stays. */
+	async close(id: string): Promise<void> {
+		const session = this.sessions.get(id);
+		if (!session) return;
+		this.sessions.delete(id);
+		await session.dispose();
+		this.options.onChange();
+	}
+
 	/** Stops every session; called before the app quits. */
 	async dispose(): Promise<void> {
 		const sessions = [...this.sessions.values()];
 		this.sessions.clear();
 		await Promise.all(sessions.map((session) => session.dispose()));
+	}
+
+	private async start(workspaceId: string, cwd: string, sessionManager: SessionManager): Promise<string> {
+		const runtime = await createAgentSessionRuntime(this.createRuntime, {
+			cwd,
+			agentDir: getAgentDir(),
+			sessionManager,
+		});
+		const session = new HostedSession(workspaceId, runtime, this.options, (from, to) => {
+			this.sessions.delete(from);
+			this.sessions.set(to, session);
+		});
+		await session.bind();
+		session.reportDiagnostics();
+		this.sessions.set(session.id, session);
+		this.options.onChange();
+		return session.id;
 	}
 
 	private require(id: string): HostedSession {
@@ -104,14 +177,14 @@ export class SessionHost {
 		return session;
 	}
 
-	// Called for the first session of a runtime and again when the SDK replaces it (new, fork, switch).
+	// Called for the first session of a runtime and again when the SDK replaces it (new, fork, switch, import).
 	private readonly createRuntime: CreateAgentSessionRuntimeFactory = async ({
 		cwd,
 		agentDir,
 		sessionManager,
 		sessionStartEvent,
 	}) => {
-		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: projectTrusted(cwd, agentDir) });
+		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: this.options.trusted(cwd) });
 		const services = await createAgentSessionServices({
 			cwd,
 			agentDir,
@@ -129,46 +202,53 @@ export class SessionHost {
 	};
 }
 
-// The interface caps the title; the sidebar shows one line.
-const TITLE_LIMIT = 80;
-
 /** One open session: its runtime, its transcript snapshot and stream, and its sidebar title and state. */
 class HostedSession {
-	readonly id: string;
-	readonly stream: Stream<"session">;
+	id: string;
+	stream: Stream<"session">;
+	readonly runtime: AgentSessionRuntime;
 	private readonly workspaceId: string;
-	private readonly runtime: AgentSessionRuntime;
 	private readonly options: SessionHostOptions;
-	private readonly mapper: TranscriptMapper;
+	private readonly onMoved: (from: string, to: string) => void;
+	private mapper: TranscriptMapper;
 	private snapshot: SessionSnapshot;
-	private title: string | null = null;
+	private title: string | null;
 	private state: SessionState = "idle";
+	private active = Date.now();
 	private unsubscribe: (() => void) | undefined;
 
-	constructor(id: string, workspaceId: string, runtime: AgentSessionRuntime, options: SessionHostOptions) {
-		this.id = id;
+	constructor(
+		workspaceId: string,
+		runtime: AgentSessionRuntime,
+		options: SessionHostOptions,
+		onMoved: (from: string, to: string) => void,
+	) {
 		this.workspaceId = workspaceId;
 		this.runtime = runtime;
 		this.options = options;
+		this.onMoved = onMoved;
+		this.id = runtime.session.sessionId;
 		this.mapper = new TranscriptMapper(options.t("notice.stopped"));
 		this.snapshot = this.read();
 		this.title = this.titleFromSession();
-		this.stream = new Stream("session", id, () => this.snapshot);
-		runtime.setRebindSession(async () => {
-			await this.bind();
-			this.publish({ kind: "reset", snapshot: this.read() });
-			this.title = this.titleFromSession();
-			this.options.onChange();
-			this.reportDiagnostics();
-		});
+		this.stream = new Stream("session", this.id, () => this.snapshot);
+		runtime.setRebindSession(() => this.rebind());
 	}
 
 	get session(): AgentSession {
 		return this.runtime.session;
 	}
 
-	summary(): SessionSummary {
-		return { id: this.id, workspaceId: this.workspaceId, title: this.title, state: this.state };
+	describe(): OpenSession {
+		return {
+			id: this.id,
+			workspaceId: this.workspaceId,
+			cwd: this.session.sessionManager.getCwd(),
+			file: this.session.sessionFile,
+			title: this.title,
+			state: this.state,
+			active: this.active,
+		};
 	}
 
 	/** Subscribes to the current SDK session and binds the desktop's extension UI to it. */
@@ -223,6 +303,27 @@ class HostedSession {
 		await this.runtime.dispose();
 	}
 
+	// The SDK replaced the session: the same one reloaded (tree navigation keeps the id) or another one.
+	private async rebind(): Promise<void> {
+		await this.bind();
+		const id = this.session.sessionId;
+		if (id === this.id) {
+			this.publish({ kind: "reset", snapshot: this.read() });
+		} else {
+			const previous = this.stream;
+			const from = this.id;
+			this.id = id;
+			this.mapper = new TranscriptMapper(this.options.t("notice.stopped"));
+			this.snapshot = this.read();
+			this.stream = new Stream("session", id, () => this.snapshot);
+			this.onMoved(from, id);
+			previous.publish({ kind: "moved", sessionId: id });
+		}
+		this.title = this.titleFromSession();
+		this.options.onChange();
+		this.reportDiagnostics();
+	}
+
 	private notice(level: NoticeLevel, text: string): void {
 		this.publish(this.mapper.notice(level, text));
 	}
@@ -230,7 +331,10 @@ class HostedSession {
 	private onEvent(event: AgentSessionEvent): void {
 		for (const change of this.mapper.map(event)) this.publish(change);
 		if (event.type === "agent_start") this.setState("running");
-		if (event.type === "agent_settled") this.setState(this.lastRunFailed() ? "failed" : "idle");
+		if (event.type === "agent_settled") {
+			this.setState(this.lastRunFailed() ? "failed" : "idle");
+			if (!this.stream.hasSubscribers) this.options.onUnseenRun(this.id);
+		}
 		if (event.type === "session_info_changed" && event.name) this.setTitle(event.name);
 	}
 
@@ -250,6 +354,7 @@ class HostedSession {
 			running: session.isStreaming,
 			queue: { steering: [...session.getSteeringMessages()], followUp: [...session.getFollowUpMessages()] },
 			model: model ? { provider: model.provider, id: model.id, name: model.name } : null,
+			movedTo: null,
 		};
 	}
 
@@ -270,11 +375,7 @@ class HostedSession {
 
 	private setState(state: SessionState): void {
 		this.state = state;
+		this.active = Date.now();
 		this.options.onChange();
 	}
-}
-
-function firstLine(text: string): string {
-	const line = text.trim().split("\n")[0] ?? "";
-	return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT)}…` : line;
 }

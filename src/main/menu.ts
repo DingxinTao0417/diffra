@@ -2,11 +2,15 @@
 import { app, type BrowserWindow, Menu, type MenuItemConstructorOptions, shell } from "electron";
 import type { Language, Platform, RequestParams } from "../shared/ipc.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
+import { sendCommand } from "./windows.ts";
 
 export type TopMenu = RequestParams<"app.menu">["menu"];
 
-/** Builds the menu in the interface language. Reload and developer tools exist only in development. */
-export function buildMenu(language: Language, platform: Platform): Menu {
+/**
+ * Builds the menu in the interface language. Session commands go to the focused window; reload and
+ * developer tools exist only in development.
+ */
+export function buildMenu(language: Language, platform: Platform, actions: { newWindow(): void }): Menu {
 	const t = (key: StringKey) => translate(language, key);
 	const mac = platform === "darwin";
 	const separator: MenuItemConstructorOptions = { type: "separator" };
@@ -39,6 +43,16 @@ export function buildMenu(language: Language, platform: Platform): Menu {
 			id: "file",
 			label: t("menu.file"),
 			submenu: [
+				{
+					label: t("menu.file.newSession"),
+					accelerator: "CmdOrCtrl+N",
+					click: () => sendCommand({ kind: "new-session" }),
+				},
+				{ label: t("menu.file.newWindow"), accelerator: "CmdOrCtrl+Shift+N", click: () => actions.newWindow() },
+				separator,
+				{ label: t("menu.file.search"), accelerator: "CmdOrCtrl+K", click: () => sendCommand({ kind: "search" }) },
+				{ label: t("menu.file.import"), click: () => sendCommand({ kind: "import" }) },
+				separator,
 				{ role: "close", label: t("menu.file.closeWindow") },
 				...(mac ? [] : [separator, { role: "quit", label: t("menu.file.exit") } as const]),
 			],

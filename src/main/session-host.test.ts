@@ -42,16 +42,19 @@ function start(responses: FauxResponseStep[], extensionFactories: InlineExtensio
 	const provider = faux ?? fauxProvider();
 	provider.setResponses(responses);
 	const changes = vi.fn();
+	const unseen = vi.fn();
 	host = new SessionHost({
 		t: (key, values) => translate("en", key, values),
 		onChange: changes,
+		onUnseenRun: unseen,
+		trusted: () => true,
 		extensionFactories,
 		prepareModels: (modelRuntime) => {
 			modelRuntime.registerNativeProvider(provider.provider);
 			return provider.getModel();
 		},
 	});
-	return { host, changes };
+	return { host, changes, unseen };
 }
 
 /** Subscribes like a window would and keeps every event it receives. */
@@ -78,7 +81,7 @@ describe("SessionHost", () => {
 			fauxAssistantMessage([fauxToolCall("read", { path: "hello.txt" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage("The file says hello."),
 		]);
-		const id = await host.create(workspace);
+		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.prompt(id, "read hello.txt");
 		// prompt() returns before the run starts; wait for its last answer, then for the run to settle.
@@ -102,7 +105,17 @@ describe("SessionHost", () => {
 		// What the window received, applied to its snapshot, is exactly what main holds.
 		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(snapshot);
 		expect(snapshot.model).toMatchObject({ provider: "faux" });
-		expect(host.summaries()).toEqual([{ id, workspaceId: "w1", title: "read hello.txt", state: "idle" }]);
+		expect(host.list()).toEqual([
+			{
+				id,
+				workspaceId: "w1",
+				cwd: workspace.folder,
+				file: expect.stringContaining(".jsonl"),
+				title: "read hello.txt",
+				state: "idle",
+				active: expect.any(Number),
+			},
+		]);
 		expect(changes).toHaveBeenCalled();
 	});
 
@@ -112,14 +125,14 @@ describe("SessionHost", () => {
 			[],
 			fauxProvider({ tokensPerSecond: 60 }),
 		);
-		const id = await host.create(workspace);
+		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.prompt(id, "start");
 		await vi.waitFor(() => expect(view.current().running).toBe(true));
 		host.prompt(id, "now");
 		host.followUp(id, "later");
 		await vi.waitFor(() => expect(view.current().queue).toEqual({ steering: ["now"], followUp: ["later"] }));
-		await vi.waitFor(() => expect(host.summaries()[0]?.state).toBe("idle"), { timeout: 20_000 });
+		await vi.waitFor(() => expect(host.list()[0]?.state).toBe("idle"), { timeout: 20_000 });
 		const items = view.current().items;
 		expect(items.filter((item) => item.kind === "user").map((item) => item.text)).toEqual(["start", "now", "later"]);
 		expect(items.at(-1)).toMatchObject({ kind: "text", text: "Followed up." });
@@ -128,22 +141,22 @@ describe("SessionHost", () => {
 
 	it("stops a run and says so in the transcript", async () => {
 		const { host } = start([fauxAssistantMessage(SLOW)], [], fauxProvider({ tokensPerSecond: 20 }));
-		const id = await host.create(workspace);
+		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.prompt(id, "start");
 		await vi.waitFor(() => expect(view.current().running).toBe(true));
 		await host.abort(id);
 		await vi.waitFor(() => expect(view.current().running).toBe(false));
 		expect(view.current().items.at(-1)).toMatchObject({ kind: "notice", level: "info", text: "Stopped" });
-		expect(host.summaries()[0]?.state).toBe("idle");
+		expect(host.list()[0]?.state).toBe("idle");
 	});
 
 	it("marks a session failed when its run ends in an error", async () => {
 		const { host } = start([fauxAssistantMessage("", { stopReason: "error", errorMessage: "boom" })]);
-		const id = await host.create(workspace);
+		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.prompt(id, "go");
-		await vi.waitFor(() => expect(host.summaries()[0]?.state).toBe("failed"), { timeout: 10_000 });
+		await vi.waitFor(() => expect(host.list()[0]?.state).toBe("failed"), { timeout: 10_000 });
 		expect(view.current().items.at(-1)).toMatchObject({ kind: "notice", level: "error", text: "boom" });
 	});
 
@@ -157,7 +170,7 @@ describe("SessionHost", () => {
 			});
 		};
 		const { host } = start([], [asker]);
-		const id = await host.create(workspace);
+		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.prompt(id, "/ask");
 		await vi.waitFor(() => expect(view.current().items).toHaveLength(2));
@@ -172,22 +185,54 @@ describe("SessionHost", () => {
 		]);
 	});
 
-	it("rebinds when the SDK replaces the session, and the new session runs", async () => {
+	it("follows the runtime to a new session: the old stream says where it moved", async () => {
 		const fresh: InlineExtension = (diffra) => {
 			diffra.registerCommand("fresh", { handler: async (_args, ctx) => void (await ctx.newSession()) });
 		};
 		const { host } = start([fauxAssistantMessage("First."), fauxAssistantMessage("Second.")], [fresh]);
-		const id = await host.create(workspace);
+		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.prompt(id, "one");
 		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "First." }));
 		host.prompt(id, "/fresh");
-		await vi.waitFor(() => expect(view.events.some((event) => event.kind === "reset")).toBe(true));
-		expect(view.current().items).toEqual([]);
-		expect(host.summaries()[0]?.title).toBeNull();
+		await vi.waitFor(() => expect(view.events.at(-1)).toMatchObject({ kind: "moved" }));
+		const moved = view.events.at(-1);
+		const next = moved?.kind === "moved" ? moved.sessionId : "";
+		expect(next).not.toBe(id);
+		expect(host.isOpen(id)).toBe(false);
+		expect(host.list()).toEqual([expect.objectContaining({ id: next, title: null })]);
+		const nextView = watch(host, next);
+		expect(nextView.initial.items).toEqual([]);
+		host.prompt(next, "two");
+		await vi.waitFor(() => expect(nextView.current().items.at(-1)).toMatchObject({ text: "Second." }));
+		expect(host.list()[0]?.title).toBe("two");
+		expect(nextView.events.reduce(applySessionEvent, nextView.initial)).toEqual(nextView.current());
+	});
+
+	it("opens a session file again after the app restarted, with its transcript", async () => {
+		const first = start([fauxAssistantMessage("First.")]).host;
+		const id = await first.create(workspace.id, workspace.folder);
+		first.prompt(id, "one");
+		await vi.waitFor(() => expect(first.list()[0]?.title).toBe("one"));
+		await vi.waitFor(() => expect(first.list()[0]?.state).toBe("idle"), { timeout: 10_000 });
+		const file = first.list()[0]?.file;
+		await first.dispose();
+		if (!file) throw new Error("The session was not saved.");
+
+		const { host } = start([fauxAssistantMessage("Again.")]);
+		expect(await host.open(file, workspace.id)).toBe(id);
+		const view = watch(host, id);
+		expect(view.initial.items.map((item) => (item.kind === "user" || item.kind === "text" ? item.text : ""))).toEqual(
+			["one", "First."],
+		);
 		host.prompt(id, "two");
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Second." }));
-		expect(host.summaries()[0]?.title).toBe("two");
-		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Again." }));
+	});
+
+	it("reports a run that ends while no window shows the session", async () => {
+		const { host, unseen } = start([fauxAssistantMessage("Done.")]);
+		const id = await host.create(workspace.id, workspace.folder);
+		host.prompt(id, "go");
+		await vi.waitFor(() => expect(unseen).toHaveBeenCalledWith(id), { timeout: 10_000 });
 	});
 });

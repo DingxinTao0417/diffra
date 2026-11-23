@@ -6,8 +6,44 @@ import type { SessionEvent, SessionSnapshot } from "./session.ts";
 export type Platform = "win32" | "darwin" | "linux";
 export type Language = "zh-CN" | "en";
 
-const SessionId = Type.Object({ sessionId: Type.String({ minLength: 1 }) });
-const SessionText = Type.Object({ sessionId: Type.String({ minLength: 1 }), text: Type.String({ minLength: 1 }) });
+const Id = Type.String({ minLength: 1 });
+const SessionId = Type.Object({ sessionId: Id });
+const SessionText = Type.Object({ sessionId: Id, text: Type.String({ minLength: 1 }) });
+const WorkspaceLook = {
+	name: Type.String({ minLength: 1, maxLength: 80 }),
+	icon: Type.String({ minLength: 1, maxLength: 2 }),
+	color: Type.String({ pattern: "^#[0-9A-Fa-f]{6}$" }),
+};
+
+/** Where a new session runs: the workspace folder, a new or existing git worktree, or a pull request's branch. */
+export const RunLocationSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("local") }),
+	Type.Object({
+		kind: Type.Literal("new-worktree"),
+		name: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }),
+	}),
+	Type.Object({ kind: Type.Literal("worktree"), path: Id }),
+	Type.Object({ kind: Type.Literal("pull-request"), ref: Type.String({ minLength: 1, maxLength: 300 }) }),
+]);
+export type RunLocation = Static<typeof RunLocationSchema>;
+
+/** The answers of the trust dialog: trust or not, saved for the folder or its parent, or for this app run only. */
+export const TrustChoiceSchema = Type.Union([
+	Type.Literal("trust"),
+	Type.Literal("trust-parent"),
+	Type.Literal("session"),
+	Type.Literal("deny"),
+	Type.Literal("deny-session"),
+]);
+export type TrustChoice = Static<typeof TrustChoiceSchema>;
+
+const SessionFlagsSchema = Type.Object({
+	pinned: Type.Optional(Type.Boolean()),
+	pinnedInWorkspace: Type.Optional(Type.Boolean()),
+	unread: Type.Optional(Type.Boolean()),
+	archived: Type.Optional(Type.Boolean()),
+});
+export type SessionFlagChanges = Static<typeof SessionFlagsSchema>;
 
 /** Parameter schemas, checked in main before any handler runs. */
 export const requestSchemas = {
@@ -17,13 +53,39 @@ export const requestSchemas = {
 		x: Type.Number(),
 		y: Type.Number(),
 	}),
+	"app.copy": Type.Object({ text: Type.String() }),
+	"window.new": Type.Object({}),
 	"workspace.pickFolder": Type.Object({}),
-	"session.create": Type.Object({ workspaceId: Type.String({ minLength: 1 }) }),
+	"workspace.create": Type.Object({ folder: Id, ...WorkspaceLook }),
+	"workspace.update": Type.Object({ workspaceId: Id, ...WorkspaceLook }),
+	"workspace.remove": Type.Object({ workspaceId: Id }),
+	"workspace.git": Type.Object({ workspaceId: Id }),
+	"trust.check": Type.Object({ folder: Id }),
+	"trust.decide": Type.Object({ folder: Id, choice: TrustChoiceSchema }),
+	"session.create": Type.Object({ workspaceId: Id, location: RunLocationSchema }),
+	"session.open": SessionId,
+	"session.relocate": Type.Object({
+		sessionId: Id,
+		workspaceId: Id,
+		how: Type.Union([Type.Literal("continue"), Type.Literal("fork")]),
+	}),
 	/** Starts a run, or steers the run that is going on. */
 	"session.prompt": SessionText,
 	/** Queues a message for after the current run, or starts a run. */
 	"session.followUp": SessionText,
 	"session.abort": SessionId,
+	"session.rename": Type.Object({ sessionId: Id, name: Type.String({ minLength: 1, maxLength: 200 }) }),
+	"session.flags": Type.Object({ sessionId: Id, flags: SessionFlagsSchema }),
+	"session.clone": SessionId,
+	"session.delete": SessionId,
+	"session.export": Type.Object({ sessionId: Id, format: Type.Union([Type.Literal("html"), Type.Literal("jsonl")]) }),
+	"session.importPick": Type.Object({}),
+	"session.import": Type.Object({ file: Id, workspaceId: Id }),
+	"session.details": SessionId,
+	"session.openFolder": SessionId,
+	"session.openWindow": SessionId,
+	"search.query": Type.Object({ text: Type.String({ maxLength: 200 }), workspaceId: Type.Union([Id, Type.Null()]) }),
+	"file.reveal": Type.Object({ workspaceId: Id, path: Id }),
 };
 
 export type RequestName = keyof typeof requestSchemas;
@@ -35,21 +97,39 @@ export interface AppInfo {
 	language: Language;
 }
 
-/** A folder the user opened; sessions run in it. */
+/** A folder sessions run in, with the name, icon and color the sidebar shows it with. */
 export interface Workspace {
 	id: string;
 	folder: string;
 	name: string;
+	/** One letter or symbol. */
+	icon: string;
+	/** `#RRGGBB`. */
+	color: string;
+	/** The folder no longer exists. */
+	missing: boolean;
 }
 
-export type SessionState = "idle" | "running" | "failed";
+/** `waiting` and `question` mean the session waits for an approval or for answers. */
+export type SessionState = "idle" | "running" | "waiting" | "question" | "failed";
 
-/** A session as the sidebar lists it. `title` is null until the first message. */
+/** A session as the sidebar lists it: one of the open sessions or a session file of a workspace. */
 export interface SessionSummary {
 	id: string;
 	workspaceId: string;
+	/** The name, or the first line of the first message; null until there is one. */
 	title: string | null;
 	state: SessionState;
+	/** The folder it runs in: the workspace folder or one of its worktrees. */
+	cwd: string;
+	/** Last change, in milliseconds since the epoch. */
+	modified: number;
+	messageCount: number;
+	pinned: boolean;
+	pinnedInWorkspace: boolean;
+	unread: boolean;
+	/** When it was archived, in milliseconds since the epoch; null when it is not archived. */
+	archivedAt: number | null;
 }
 
 export interface WorkspacesSnapshot {
@@ -57,16 +137,90 @@ export interface WorkspacesSnapshot {
 	sessions: SessionSummary[];
 }
 
+/** Why the trust dialog shows for a folder before its first session. */
+export interface TrustPrompt {
+	folder: string;
+	/** The project resources that need trust, such as `.diffra/settings.json`. */
+	resources: string[];
+	/** The folder "Trust the parent folder" saves, or null at a drive or file system root. */
+	parent: string | null;
+}
+
+/** A workspace folder's git state: its branch and its other worktrees. Null branch outside a repository. */
+export interface WorkspaceGit {
+	branch: string | null;
+	worktrees: Array<{ path: string; branch: string | null }>;
+}
+
+export type OpenResult = { kind: "opened" } | { kind: "missing-folder"; folder: string };
+
+export interface SessionDetails {
+	id: string;
+	title: string | null;
+	file: string | null;
+	cwd: string;
+	messages: { total: number; user: number; assistant: number; toolCalls: number };
+	tokens: { input: number; cacheRead: number; cacheWrite: number; output: number };
+	/** Cost per model, in USD, most expensive first. */
+	costs: Array<{ model: string; cost: number }>;
+}
+
+/** What an exported session file says about itself, before it is imported. */
+export interface ImportPreview {
+	file: string;
+	messages: number;
+	/** The folder it was exported from, when the file names one. */
+	cwd: string | null;
+}
+
+export interface SearchResults {
+	sessions: Array<{
+		id: string;
+		workspaceId: string;
+		title: string | null;
+		/** Text around the match when the query matched the messages rather than the title. */
+		excerpt: string | null;
+		modified: number;
+		archived: boolean;
+	}>;
+	/** Paths relative to the workspace folder. */
+	files: Array<{ workspaceId: string; path: string }>;
+}
+
 /** What each request resolves to when it succeeds. */
 export interface RequestResults {
 	"app.info": AppInfo;
 	"app.menu": null;
-	/** The workspace for the chosen folder, or null when the dialog was cancelled. */
-	"workspace.pickFolder": Workspace | null;
+	"app.copy": null;
+	"window.new": null;
+	/** The chosen folder, or null when the dialog was cancelled. */
+	"workspace.pickFolder": string | null;
+	"workspace.create": Workspace;
+	"workspace.update": null;
+	"workspace.remove": null;
+	"workspace.git": WorkspaceGit;
+	/** Null when the folder needs no question: trusted, decided, or without project resources. */
+	"trust.check": TrustPrompt | null;
+	"trust.decide": null;
 	"session.create": { sessionId: string };
+	"session.open": OpenResult;
+	"session.relocate": { sessionId: string };
 	"session.prompt": null;
 	"session.followUp": null;
 	"session.abort": null;
+	"session.rename": null;
+	"session.flags": null;
+	"session.clone": { sessionId: string };
+	"session.delete": null;
+	/** The saved file, or null when the save dialog was cancelled. */
+	"session.export": { file: string } | null;
+	"session.importPick": ImportPreview | null;
+	"session.import": { sessionId: string };
+	"session.details": SessionDetails;
+	"session.openFolder": null;
+	"session.openWindow": null;
+	"search.query": SearchResults;
+	"file.reveal": null;
 }
 
 export type RequestErrorCode = "unknown_request" | "bad_request" | "failed";
@@ -79,9 +233,13 @@ export interface WindowState {
 	fullscreen: boolean;
 }
 
-/** Key, snapshot and event types of each stream. A null key means one instance per window (`window`) or per app. */
+/** Commands the menu and its shortcuts send to the focused window. */
+export type AppCommand = { kind: "new-session" } | { kind: "search" } | { kind: "import" };
+
+/** Key, snapshot and event types of each stream. A null key means one instance per window or per app. */
 export interface Streams {
 	window: { key: null; snapshot: WindowState; event: WindowState };
+	commands: { key: null; snapshot: null; event: AppCommand };
 	workspaces: { key: null; snapshot: WorkspacesSnapshot; event: WorkspacesSnapshot };
 	session: { key: string; snapshot: SessionSnapshot; event: SessionEvent };
 }

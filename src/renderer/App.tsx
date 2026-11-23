@@ -39,7 +39,13 @@ export function App() {
 	if (!info) return null;
 	return (
 		<LanguageProvider language={info.language}>
-			<Shell info={info} windowState={windowState} />
+			<Shell info={info} windowState={windowState} sessionOnly={sessionInHash()} />
 		</LanguageProvider>
 	);
+}
+
+// A session window's address ends in #session=<id>.
+function sessionInHash(): string | null {
+	const match = /^#session=(.+)$/.exec(window.location.hash);
+	return match?.[1] ? decodeURIComponent(match[1]) : null;
 }

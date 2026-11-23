@@ -1,5 +1,9 @@
-// Main process entry for the end-to-end tests: the app with the faux model from @diffra-ai/ai and a folder
-// picker that answers with DIFFRA_E2E_FOLDER. electron-vite builds it only in e2e mode; it is never packaged.
+// Main process entry for the end-to-end tests: the app with the faux model from @diffra-ai/ai, system
+// dialogs answered from the environment (DIFFRA_E2E_FOLDER for the folder picker, DIFFRA_E2E_SAVE_DIR for
+// exports, DIFFRA_E2E_IMPORT for the file to import), and deletions that remove the files instead of
+// filling the user's system trash. electron-vite builds it only in e2e mode; it is never packaged.
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import {
 	type AssistantMessage,
 	fauxAssistantMessage,
@@ -44,5 +48,13 @@ startApp({
 		modelRuntime.registerNativeProvider(faux.provider);
 		return faux.getModel();
 	},
-	pickFolder: async () => process.env.DIFFRA_E2E_FOLDER,
+	dialogs: {
+		pickFolder: async () => process.env.DIFFRA_E2E_FOLDER,
+		saveFile: async (_window, name) => {
+			const folder = process.env.DIFFRA_E2E_SAVE_DIR;
+			return folder ? join(folder, name) : undefined;
+		},
+		openSessionFile: async () => process.env.DIFFRA_E2E_IMPORT,
+	},
+	trash: (path) => rm(path, { recursive: true, force: true }),
 });

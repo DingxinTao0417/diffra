@@ -139,7 +139,14 @@ button {
 }
 .grp-name {
 	flex: 1 1 auto;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--text);
 	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
 }
 .ws {
 	width: 18px;

@@ -43,6 +43,11 @@ export class Stream<S extends StreamName> {
 		return { seq: this.seq, snapshot: this.read() };
 	}
 
+	/** Whether some window follows this stream. */
+	get hasSubscribers(): boolean {
+		return this.targets.size > 0;
+	}
+
 	/** Ends one subscription of a target; the target stops receiving when it has none left. */
 	unsubscribe(targetId: number): void {
 		const entry = this.targets.get(targetId);

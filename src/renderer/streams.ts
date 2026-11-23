@@ -1,7 +1,7 @@
 // Stores fed by main's streams, read in components with useSyncExternalStore. A store follows its stream
 // while some component reads it and stops when the last one unmounts; it holds no state while stopped.
-import { useSyncExternalStore } from "react";
-import type { StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import type { AppCommand, StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
 import { applySessionEvent, type SessionSnapshot } from "../shared/session.ts";
 
 type Snapshot<S extends StreamName> = Streams[S]["snapshot"];
@@ -75,4 +75,27 @@ export function useSession(id: string): SessionSnapshot | null {
 		sessions.set(id, store);
 	}
 	return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}
+
+/** Calls `onCommand` with each command the menu sends to this window. */
+export function useCommands(onCommand: (command: AppCommand) => void): void {
+	const handler = useRef(onCommand);
+	handler.current = onCommand;
+	useEffect(() => {
+		let stop: (() => void) | undefined;
+		let unmounted = false;
+		window.diffra
+			.subscribe("commands", null, (update) => {
+				if (update.kind === "event") handler.current(update.event);
+			})
+			.then((unsubscribe) => {
+				if (unmounted) unsubscribe();
+				else stop = unsubscribe;
+			})
+			.catch((error: unknown) => console.error("The commands stream failed", error));
+		return () => {
+			unmounted = true;
+			stop?.();
+		};
+	}, []);
 }

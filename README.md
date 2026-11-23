@@ -2,7 +2,7 @@
 
 Desktop app (Windows and macOS) for the [Diffra](https://github.com/DingxinTao0417/diffra-cli) coding agent. It runs Diffra sessions in-process through the `@diffra-ai/cli` SDK and gives them a desktop interface: workspaces and sessions, a transcript, a decision area for approvals and questions, and a right panel with Monitor, Changes, Terminal, Browser, Files, Plan and Side task.
 
-Status: in development. Slices S0 (window frame) and S1 (first session: open a folder, run a session, steer, queue and stop) are built; [docs/slices.md](docs/slices.md) lists what each slice covers and what is left.
+Status: in development. Slices S0 (window frame), S1 (first session: run a session, steer, queue and stop) and S2 (workspaces and sessions: the sidebar, search, trust, session menu, export and import, worktrees) are built; [docs/slices.md](docs/slices.md) lists what each slice covers and what is left.
 
 ## Documents
 

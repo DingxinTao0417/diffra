@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { applySessionEvent, type SessionSnapshot } from "./session.ts";
 
-const empty: SessionSnapshot = { items: [], running: false, queue: { steering: [], followUp: [] }, model: null };
+const empty: SessionSnapshot = {
+	items: [],
+	running: false,
+	queue: { steering: [], followUp: [] },
+	model: null,
+	movedTo: null,
+};
 
 describe("applySessionEvent", () => {
 	it("adds items, appends text deltas and replaces changed items", () => {

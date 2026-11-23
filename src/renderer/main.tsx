@@ -5,6 +5,8 @@ import "./styles/tokens.css";
 import "./styles/ui.css";
 import "./styles/shell.css";
 import "./styles/session.css";
+import "./styles/controls.css";
+import "./styles/lists.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";

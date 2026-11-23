@@ -23,7 +23,7 @@ These changes land in diffra-cli, are released, and the pinned `@diffra-ai/cli` 
 | C7 | Background mode for bash: start a command without waiting, list running ones, read their output, stop them; events for start, output and exit. | S6, S8 |
 | C8 | The SDK exports `builtInExtensions`, so hosts load what the CLI loads (approval modes, hooks, MCP, subagents, todo, memory, goals, loops), and `theme`, for hosts that implement `ExtensionUIContext`. | S1 |
 
-Released: C1 in 0.1.3, C8 in 0.1.4.
+Released: C1 in 0.1.3, C8 in 0.1.4, C2 to C7 in 0.2.0 (a minor release: `task_stop` moved into the core and "allow all edits" no longer switches the mode). 0.2.0 also exports `findTrustRequiringProjectResources`, `getProjectTrustOptions` and `getProjectTrustParentPath` for the trust dialog.
 
 ## S0 Foundation
 
@@ -37,7 +37,7 @@ Boards: the window frame of every board (window bar on Windows and macOS, inset 
 
 Carry-over:
 
-- S2 (moved from S1, which did not include it): File menu items for sessions (New session, New window) and Back / Forward history in the window bar; both are disabled or absent until there is something to navigate.
+- S2 (moved from S1, which did not include it; done in S2): File menu items for sessions (New session, New window) and Back / Forward history in the window bar.
 - S11: the language setting in Settings › General (the store and the resolution already exist; only the UI is missing).
 - S13: keep running in the tray when the last window closes (S0 quits on Windows, stays open on macOS as usual), and Help › About Diffra.
 - Before S0 is done: check on the Mac that the traffic lights sit in the window bar and move out in full screen, and on Windows that the system's minimize, maximize and close buttons follow light and dark mode and that File, Edit, View and Help open their menus under the buttons.
@@ -57,7 +57,7 @@ Built: sessions load the CLI's built-in extensions; a folder is trusted only as 
 
 Carry-over:
 
-- S2: sessions from earlier runs and from the CLI in the sidebar (S1 lists the sessions opened in this run); the project trust dialog; workspace name, icon and color; the missing-folder dialog.
+- S2 (done in S2): sessions from earlier runs and from the CLI in the sidebar; the project trust dialog; workspace name, icon and color; the missing-folder dialog.
 - S3: the model on the home page and the model menu (S1 shows the model only inside a session, read-only).
 - S4: answering extension requests. S1 cancels `select`, `confirm`, `input` and `editor` at once with a notice, so in the Ask approval mode every approval is denied until S4.
 - S5: thinking and the transcript detail setting; code highlighting with `shiki` (moved from S1); notices for compaction, retries and summaries; custom messages (bash runs, branch and compaction summaries); the elapsed time in the live group header; per-step labels and icons instead of raw tool names.
@@ -74,7 +74,18 @@ Boards: 新会话首页, 搜索与会话列表, 新建会话与工作区, 会话
 - Sidebar groups, statuses (running, waiting, question, failed), pin, mark unread, archive and restore, rename, delete to the system trash.
 - Ctrl K search over sessions and files; archived list; import JSONL; export HTML and JSONL; open in new window; missing folder dialog.
 
-Carry-over: none yet.
+Built: a session is known by its SDK session id. The sidebar lists the open sessions and the session files of each workspace folder and its worktrees (read at start, when a window gains focus at most every 30 s, and after changes); pinned, pinned-in-workspace, unread and archived are desktop flags in the store (version 3). When a runtime switches to another session (`/new`, a switch, an import), its stream sends `moved` and windows follow. The trust dialog asks before the first message in a folder with project resources nobody decided about, under the "ask" default; closing it is "Don't trust" for this run. New worktrees go to `.diffra/worktrees/<name>`, pull requests to `.diffra/worktrees/pr-<number>` from `origin`. File results in the palette show the file in its folder. Back and Forward (Alt Left and Right, Cmd [ and ] on macOS) and the File menu's New Session, New Window, Search and Import come from the S0 carry-over.
+
+Carry-over:
+
+- S4: the waiting and question states and the yellow dot (the sidebar renders them; the decision area sets them).
+- S5: Fork from a message and Compact in the session menu.
+- S6: cost of tools and summaries and cache warming in Session info (Monitor's context and cost).
+- S10: palette file results open in the Files pane instead of the system file manager.
+- S11: the Settings entry in the sidebar footer, Settings › Archived sessions, and the "untrusted" badge in the workspace picker.
+- S12: Tree in the session menu.
+- Importing a file whose session is still listed (same session id) lists it twice until one is deleted; the CLI's import behaves the same.
+- Before S2 is done: run on Windows and on the Mac with real sessions (a CLI session shows up, rename, archive, delete to the trash, a worktree and a pull request on a GitHub repository).
 
 ## S3 Sign-in and models
 

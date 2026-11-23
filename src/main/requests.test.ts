@@ -1,19 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
+import { requestSchemas } from "../shared/ipc.ts";
 import { createDispatcher, type Handlers } from "./requests.ts";
 
 const info = { version: "1.2.3", platform: "win32", language: "en" } as const;
 
 function dispatcher(overrides: Partial<Handlers<string>> = {}) {
-	const handlers: Handlers<string> = {
+	const notCalled = () => {
+		throw new Error("This test does not call this request.");
+	};
+	// Every request needs a handler; these tests call only the ones they override.
+	const handlers = {
+		...Object.fromEntries(Object.keys(requestSchemas).map((name) => [name, notCalled])),
 		"app.info": () => info,
 		"app.menu": () => null,
-		"workspace.pickFolder": () => null,
-		"session.create": () => ({ sessionId: "s1" }),
-		"session.prompt": () => null,
-		"session.followUp": () => null,
-		"session.abort": () => null,
 		...overrides,
-	};
+	} as Handlers<string>;
 	return createDispatcher(handlers);
 }
 
@@ -55,6 +56,33 @@ describe("createDispatcher", () => {
 			});
 		}
 		expect(menu).not.toHaveBeenCalled();
+	});
+
+	it("accepts only the run locations the schema allows", async () => {
+		const create = vi.fn(() => ({ sessionId: "s1" }));
+		const dispatch = dispatcher({ "session.create": create });
+		for (const location of [
+			{ kind: "local" },
+			{ kind: "new-worktree", name: "feature-x" },
+			{ kind: "worktree", path: "D:/repo/.diffra/worktrees/a" },
+			{ kind: "pull-request", ref: "#12" },
+		]) {
+			expect(await dispatch({ name: "session.create", params: { workspaceId: "w", location } }, "w")).toMatchObject({
+				kind: "ok",
+			});
+		}
+		for (const location of [
+			{ kind: "new-worktree", name: "../escape" },
+			{ kind: "new-worktree", name: "" },
+			{ kind: "remote" },
+			{ kind: "pull-request" },
+		]) {
+			expect(await dispatch({ name: "session.create", params: { workspaceId: "w", location } }, "w")).toMatchObject({
+				kind: "error",
+				code: "bad_request",
+			});
+		}
+		expect(create).toHaveBeenCalledTimes(4);
 	});
 
 	it("turns a thrown error into a failed response", async () => {

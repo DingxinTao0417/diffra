@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 
 const Settings = Type.Object({
 	language: Type.Union([Type.Literal("system"), Type.Literal("zh-CN"), Type.Literal("en")]),
@@ -20,19 +20,47 @@ const WindowBounds = Type.Optional(
 	}),
 );
 
+const Workspace = Type.Object({
+	id: Type.String({ minLength: 1 }),
+	folder: Type.String({ minLength: 1 }),
+	// Unset until the user names the workspace; the folder's name and a color from its id stand in.
+	name: Type.Optional(Type.String({ minLength: 1 })),
+	icon: Type.Optional(Type.String({ minLength: 1 })),
+	color: Type.Optional(Type.String({ minLength: 1 })),
+	/** Worktree folders sessions of this workspace ran in, so their sessions are listed with it. */
+	worktrees: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+});
+
+const SessionFlags = Type.Object({
+	pinned: Type.Optional(Type.Boolean()),
+	pinnedInWorkspace: Type.Optional(Type.Boolean()),
+	unread: Type.Optional(Type.Boolean()),
+	archivedAt: Type.Optional(Type.Number()),
+});
+
 const StateSchema = Type.Object({
 	version: Type.Literal(STATE_VERSION),
+	settings: Settings,
+	window: WindowBounds,
+	workspaces: Type.Array(Workspace),
+	/** Desktop-only flags of sessions, by session id. */
+	sessions: Type.Record(Type.String(), SessionFlags),
+});
+
+// Earlier versions are read as the current one: version 1 (S0) had no workspaces, version 2 (S1) no
+// workspace looks and no session flags.
+const StateV1Schema = Type.Object({ version: Type.Literal(1), settings: Settings, window: WindowBounds });
+const StateV2Schema = Type.Object({
+	version: Type.Literal(2),
 	settings: Settings,
 	window: WindowBounds,
 	workspaces: Type.Array(Type.Object({ id: Type.String({ minLength: 1 }), folder: Type.String({ minLength: 1 }) })),
 });
 
-// Version 1 (S0) had no workspaces; it is read as version 2 with none.
-const StateV1Schema = Type.Object({ version: Type.Literal(1), settings: Settings, window: WindowBounds });
-
 export type DesktopState = Static<typeof StateSchema>;
 export type LanguageSetting = DesktopState["settings"]["language"];
 export type StoredWorkspace = DesktopState["workspaces"][number];
+export type StoredSessionFlags = DesktopState["sessions"][string];
 
 /** How the file looked when the store opened it. */
 export type StoreOpening =
@@ -43,9 +71,10 @@ export type StoreOpening =
 
 const validateState = Compile(StateSchema);
 const validateStateV1 = Compile(StateV1Schema);
+const validateStateV2 = Compile(StateV2Schema);
 
 function defaults(): DesktopState {
-	return { version: STATE_VERSION, settings: { language: "system" }, workspaces: [] };
+	return { version: STATE_VERSION, settings: { language: "system" }, workspaces: [], sessions: {} };
 }
 
 /** Reads and writes `desktop-state.json`. */
@@ -80,8 +109,15 @@ export class DesktopStore {
 			}
 		}
 		if (validateState.Check(parsed)) return new DesktopStore(file, parsed, { kind: "loaded" });
+		if (validateStateV2.Check(parsed)) {
+			return new DesktopStore(file, { ...parsed, version: STATE_VERSION, sessions: {} }, { kind: "loaded" });
+		}
 		if (validateStateV1.Check(parsed)) {
-			return new DesktopStore(file, { ...parsed, version: STATE_VERSION, workspaces: [] }, { kind: "loaded" });
+			return new DesktopStore(
+				file,
+				{ ...parsed, version: STATE_VERSION, workspaces: [], sessions: {} },
+				{ kind: "loaded" },
+			);
 		}
 		const movedTo = `${file}.invalid-${now.toISOString().replace(/\D/g, "").slice(0, 14)}`;
 		renameSync(file, movedTo);

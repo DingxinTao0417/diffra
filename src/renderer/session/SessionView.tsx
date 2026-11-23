@@ -1,6 +1,8 @@
 // One session: its title bar, the transcript (kept scrolled to the end while the user is there) and the composer.
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
+import type { TranscriptItem } from "../../shared/session.ts";
+import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { useSession } from "../streams.ts";
@@ -12,9 +14,16 @@ const FOLLOW_DISTANCE = 80;
 
 export function SessionView({ summary, workspace }: { summary: SessionSummary; workspace: Workspace | undefined }) {
 	const t = useT();
+	const actions = useActions();
 	const snapshot = useSession(summary.id);
 	const scroller = useRef<HTMLDivElement>(null);
 	const following = useRef(true);
+	const movedTo = snapshot?.movedTo ?? null;
+
+	// The runtime now runs another session (a new one, or one it switched to): show that one instead.
+	useEffect(() => {
+		if (movedTo) actions.navigate({ kind: "session", sessionId: movedTo });
+	}, [movedTo, actions]);
 
 	useLayoutEffect(() => {
 		const element = scroller.current;
@@ -35,11 +44,27 @@ export function SessionView({ summary, workspace }: { summary: SessionSummary; w
 				<div className="titlebar-text">
 					<h2 className="h2 ell">{summary.title ?? t("session.untitled")}</h2>
 					{workspace && (
-						<span className="xs muted ell" title={workspace.folder}>
+						<span className="xs muted ell" title={summary.cwd}>
 							{workspace.name}
+							{summary.cwd !== workspace.folder && ` · ${summary.cwd.split(/[\\/]/).at(-1)}`}
 						</span>
 					)}
 				</div>
+				<span className="sp" />
+				<button
+					type="button"
+					className="btn ghost sm icon"
+					aria-label={t("menu.session")}
+					onClick={(event) =>
+						actions.sessionMenu(
+							summary,
+							{ kind: "below", rect: event.currentTarget.getBoundingClientRect() },
+							lastReply(snapshot?.items ?? []),
+						)
+					}
+				>
+					⋯
+				</button>
 			</header>
 			<div
 				className="session-scroll"
@@ -60,4 +85,9 @@ export function SessionView({ summary, workspace }: { summary: SessionSummary; w
 			/>
 		</div>
 	);
+}
+
+// The text of the latest assistant reply, for Copy last reply.
+function lastReply(items: TranscriptItem[]): string | undefined {
+	return items.findLast((item) => item.kind === "text")?.text;
 }

@@ -1,0 +1,316 @@
+// The sessions of all workspaces as the sidebar lists them: the open ones from the session host and the
+// session files from the catalog, with the desktop's flags (pinned, unread, archived). It carries out what
+// the session menu, the palette and the new-session page ask for.
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { SessionManager } from "@diffra-ai/cli";
+import type {
+	ImportPreview,
+	OpenResult,
+	RunLocation,
+	SearchResults,
+	SessionDetails,
+	SessionFlagChanges,
+	SessionSummary,
+	WorkspacesSnapshot,
+} from "../shared/ipc.ts";
+import type { FileIndex } from "./file-index.ts";
+import { checkoutPullRequest, addWorktree as gitAddWorktree, readWorkspaceGit } from "./git.ts";
+import type { CatalogEntry, SessionCatalog, SessionLocation } from "./session-catalog.ts";
+import { measureMessages } from "./session-details.ts";
+import type { SessionHost } from "./session-host.ts";
+import type { DesktopStore, StoredSessionFlags, StoredWorkspace } from "./store.ts";
+import { addWorktree, requireWorkspace, toWorkspace, workspaceLocations } from "./workspaces.ts";
+
+export interface SessionDirectoryOptions {
+	store: DesktopStore;
+	host: SessionHost;
+	catalog: SessionCatalog;
+	files: FileIndex;
+	/** Moves a file or folder to the system trash. */
+	trash: (path: string) => Promise<void>;
+	/** Called when what the sidebar lists changed. */
+	onChange: () => void;
+}
+
+// The palette shows this many sessions and files.
+const SEARCH_LIMIT = 20;
+
+/** Lists and changes the sessions of all workspaces. */
+export class SessionDirectory {
+	private readonly options: SessionDirectoryOptions;
+
+	constructor(options: SessionDirectoryOptions) {
+		this.options = options;
+	}
+
+	/** The workspaces and every session in them, archived ones included. */
+	snapshot(): WorkspacesSnapshot {
+		const { store, host, catalog } = this.options;
+		const workspaces = store.state.workspaces.map(toWorkspace);
+		const known = new Set(workspaces.map(({ id }) => id));
+		const open = host.list();
+		const openIds = new Set(open.map(({ id }) => id));
+		const sessions: SessionSummary[] = [
+			...open.map((session) => {
+				const entry = catalog.get(session.id);
+				return this.summary(session.id, {
+					workspaceId: session.workspaceId,
+					title: session.title,
+					state: session.state,
+					cwd: session.cwd,
+					modified: Math.max(entry?.modified ?? 0, session.active),
+					messageCount: entry?.messageCount ?? 0,
+				});
+			}),
+			...catalog
+				.list()
+				.filter((entry) => !openIds.has(entry.id))
+				.map((entry) => this.summary(entry.id, { ...entry, state: "idle" })),
+		];
+		return { workspaces, sessions: sessions.filter((session) => known.has(session.workspaceId)) };
+	}
+
+	/** Re-reads the session files of every workspace, then announces the list. */
+	async refresh(): Promise<void> {
+		await this.options.catalog.refresh(this.locations());
+		this.options.onChange();
+	}
+
+	/** Refreshes when the last refresh is older than `maxAgeMs`; a window gaining focus calls it. */
+	refreshIfOlder(maxAgeMs: number): void {
+		this.options.catalog
+			.refreshIfOlder(this.locations(), maxAgeMs)
+			?.then(() => this.options.onChange())
+			.catch((error: unknown) => console.error("Failed to list the sessions", error));
+	}
+
+	/** Starts a session in a workspace, in its folder or a worktree, and returns its id. */
+	async create(workspaceId: string, location: RunLocation): Promise<string> {
+		const workspace = requireWorkspace(this.options.store, workspaceId);
+		const cwd = await locationFolder(workspace, location);
+		if (cwd !== workspace.folder) addWorktree(this.options.store, workspaceId, cwd);
+		return this.options.host.create(workspaceId, cwd);
+	}
+
+	/** Opens a listed session so a window can show it; a session whose folder is gone asks where to run first. */
+	async open(id: string): Promise<OpenResult> {
+		const { host } = this.options;
+		if (host.isOpen(id)) return { kind: "opened" };
+		const entry = this.requireEntry(id);
+		if (!existsSync(entry.cwd)) return { kind: "missing-folder", folder: entry.cwd };
+		await host.open(entry.path, entry.workspaceId);
+		return { kind: "opened" };
+	}
+
+	/**
+	 * Opens a session whose folder is gone in a workspace's folder: this time only ("continue"), or as a
+	 * new session forked into it. Returns the id of the session that opened.
+	 */
+	async relocate(id: string, workspaceId: string, how: "continue" | "fork"): Promise<string> {
+		const entry = this.requireEntry(id);
+		const folder = requireWorkspace(this.options.store, workspaceId).folder;
+		if (how === "continue") return this.options.host.open(entry.path, workspaceId, folder);
+		return this.options.host.adopt(workspaceId, SessionManager.forkFrom(entry.path, folder));
+	}
+
+	/** Names a session, open or not. */
+	rename(id: string, name: string): void {
+		const { host } = this.options;
+		if (host.isOpen(id)) host.rename(id, name);
+		else SessionManager.open(this.requireEntry(id).path).appendSessionInfo(name);
+		void this.refresh().catch((error: unknown) => console.error("Failed to list the sessions", error));
+	}
+
+	/** Changes the desktop's flags of a session. */
+	setFlags(id: string, changes: SessionFlagChanges): void {
+		const { archived, ...rest } = changes;
+		this.updateFlags(id, (flags) => ({
+			...flags,
+			...rest,
+			...(archived === undefined ? {} : { archivedAt: archived ? Date.now() : undefined }),
+		}));
+	}
+
+	/** A window shows the session now. */
+	markRead(id: string): void {
+		if (this.options.store.state.sessions[id]?.unread) this.updateFlags(id, (flags) => ({ ...flags, unread: false }));
+	}
+
+	/** A run of the session ended while no window showed it. */
+	markUnread(id: string): void {
+		this.updateFlags(id, (flags) => ({ ...flags, unread: true }));
+	}
+
+	/** Copies a session into a new one that continues from its latest message, and opens it. */
+	async clone(id: string): Promise<string> {
+		const { workspaceId, cwd, path } = this.locate(id);
+		if (!path) return this.options.host.create(workspaceId, cwd);
+		return this.options.host.adopt(workspaceId, SessionManager.forkFrom(path, cwd));
+	}
+
+	/** Moves a session's file and its file snapshots to the system trash. A running session must stop first. */
+	async delete(id: string): Promise<void> {
+		const { host, catalog, store } = this.options;
+		const running = host.list().find((session) => session.id === id && session.state === "running");
+		if (running) throw new Error("Stop the run before deleting the session.");
+		const { path } = this.locate(id);
+		await host.close(id);
+		if (path) {
+			await this.options.trash(path);
+			const snapshots = `${path.replace(/\.jsonl$/, "")}.snapshots`;
+			if (existsSync(snapshots)) await this.options.trash(snapshots);
+		}
+		catalog.forget(id);
+		store.update((state) => {
+			const { [id]: _removed, ...sessions } = state.sessions;
+			return { ...state, sessions };
+		});
+		this.options.onChange();
+	}
+
+	/** Writes a session to a file, opening it first when no runtime has it. */
+	async export(id: string, format: "html" | "jsonl", file: string): Promise<void> {
+		const { host } = this.options;
+		if (!host.isOpen(id)) {
+			const entry = this.requireEntry(id);
+			const workspace = requireWorkspace(this.options.store, entry.workspaceId);
+			await host.open(entry.path, entry.workspaceId, existsSync(entry.cwd) ? undefined : workspace.folder);
+		}
+		await host.export(id, format, file);
+	}
+
+	/** Copies an exported session file into a workspace and opens it. */
+	async importFile(file: string, workspaceId: string): Promise<string> {
+		const workspace = requireWorkspace(this.options.store, workspaceId);
+		const id = await this.options.host.importFile(file, workspaceId, workspace.folder);
+		await this.refresh();
+		return id;
+	}
+
+	/** Counts, tokens and costs of a session, open or not. */
+	details(id: string): SessionDetails {
+		const { host } = this.options;
+		if (host.isOpen(id)) return host.details(id);
+		const entry = this.requireEntry(id);
+		const messages = SessionManager.open(entry.path)
+			.getBranch()
+			.flatMap((item) => (item.type === "message" ? [item.message] : []));
+		return { id, title: entry.title, cwd: entry.cwd, file: entry.path, ...measureMessages(messages) };
+	}
+
+	/** The folder a session runs in. */
+	cwd(id: string): string {
+		return this.locate(id).cwd;
+	}
+
+	/** Sessions whose title or messages match, and files whose path matches, in one workspace or all. */
+	async search(text: string, workspaceId: string | null): Promise<SearchResults> {
+		const { catalog, files, store } = this.options;
+		const workspaces = store.state.workspaces.filter((workspace) => !workspaceId || workspace.id === workspaceId);
+		const locations = this.locations().filter((location) => workspaces.some(({ id }) => id === location.workspaceId));
+		const flags = store.state.sessions;
+		const sessions = (await catalog.search(text, locations, SEARCH_LIMIT)).map(({ entry, excerpt }) => ({
+			id: entry.id,
+			workspaceId: entry.workspaceId,
+			title: entry.title,
+			excerpt,
+			modified: entry.modified,
+			archived: flags[entry.id]?.archivedAt !== undefined,
+		}));
+		const found: SearchResults["files"] = [];
+		for (const workspace of workspaces) {
+			if (found.length >= SEARCH_LIMIT || !existsSync(workspace.folder)) continue;
+			for (const path of await files.search(workspace.folder, text, SEARCH_LIMIT - found.length)) {
+				found.push({ workspaceId: workspace.id, path });
+			}
+		}
+		return { sessions, files: found };
+	}
+
+	private summary(
+		id: string,
+		fields: Pick<SessionSummary, "workspaceId" | "title" | "state" | "cwd" | "modified" | "messageCount">,
+	): SessionSummary {
+		const flags = this.options.store.state.sessions[id];
+		return {
+			id,
+			...fields,
+			pinned: flags?.pinned ?? false,
+			pinnedInWorkspace: flags?.pinnedInWorkspace ?? false,
+			unread: flags?.unread ?? false,
+			archivedAt: flags?.archivedAt ?? null,
+		};
+	}
+
+	private locations(): SessionLocation[] {
+		return this.options.store.state.workspaces.flatMap((workspace) =>
+			workspaceLocations(workspace)
+				.filter((cwd) => existsSync(cwd))
+				.map((cwd) => ({ workspaceId: workspace.id, cwd })),
+		);
+	}
+
+	private locate(id: string): { workspaceId: string; cwd: string; path: string | undefined } {
+		const open = this.options.host.list().find((session) => session.id === id);
+		if (open) return { workspaceId: open.workspaceId, cwd: open.cwd, path: open.file };
+		const entry = this.requireEntry(id);
+		return { workspaceId: entry.workspaceId, cwd: entry.cwd, path: entry.path };
+	}
+
+	private requireEntry(id: string): CatalogEntry {
+		const entry = this.options.catalog.get(id);
+		if (!entry) throw new Error(`No session ${id}.`);
+		return entry;
+	}
+
+	private updateFlags(id: string, change: (flags: StoredSessionFlags) => StoredSessionFlags): void {
+		this.options.store.update((state) => ({
+			...state,
+			sessions: { ...state.sessions, [id]: change(state.sessions[id] ?? {}) },
+		}));
+		this.options.onChange();
+	}
+}
+
+/** Reads what an exported session file says about itself (trust boundary: any file the user picks). */
+export async function previewImport(file: string): Promise<ImportPreview> {
+	let messages = 0;
+	let cwd: string | null = null;
+	for (const line of (await readFile(file, "utf8")).split("\n")) {
+		if (line.trim() === "") continue;
+		let entry: unknown;
+		try {
+			entry = JSON.parse(line);
+		} catch {
+			throw new Error(`${file} is not a session file: a line is not JSON.`);
+		}
+		if (typeof entry !== "object" || entry === null || !("type" in entry)) continue;
+		// The system prompt is stored as a message too; the dialog counts what the user and the agent said.
+		const role =
+			"message" in entry && typeof entry.message === "object" && entry.message !== null && "role" in entry.message
+				? entry.message.role
+				: undefined;
+		if (entry.type === "message" && role !== "system") messages += 1;
+		if (entry.type === "session" && "cwd" in entry && typeof entry.cwd === "string") cwd = entry.cwd;
+	}
+	return { file, messages, cwd };
+}
+
+async function locationFolder(workspace: StoredWorkspace, location: RunLocation): Promise<string> {
+	switch (location.kind) {
+		case "local":
+			return workspace.folder;
+		case "new-worktree":
+			return gitAddWorktree(workspace.folder, location.name);
+		case "worktree": {
+			// Trust boundary: the path comes from the renderer; it must be one of the folder's worktrees.
+			const { worktrees } = await readWorkspaceGit(workspace.folder);
+			const worktree = worktrees.find(({ path }) => path === location.path);
+			if (!worktree) throw new Error(`${location.path} is not a worktree of ${workspace.folder}.`);
+			return worktree.path;
+		}
+		case "pull-request":
+			return checkoutPullRequest(workspace.folder, location.ref);
+	}
+}

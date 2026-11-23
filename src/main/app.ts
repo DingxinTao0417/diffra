@@ -1,10 +1,12 @@
-// The main process: data folder, single instance, navigation rules, sessions, IPC, menu and the first window.
-import { randomUUID } from "node:crypto";
-import { basename, join, resolve } from "node:path";
+// The main process: data folder, single instance, navigation rules, sessions, IPC, menu and windows.
+import { existsSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { getAgentDir } from "@diffra-ai/cli";
 import {
 	app,
 	BrowserWindow,
+	clipboard,
 	dialog,
 	type IpcMainEvent,
 	type IpcMainInvokeEvent,
@@ -14,21 +16,38 @@ import {
 	shell,
 } from "electron";
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
-import type { Platform, Workspace, WorkspacesSnapshot } from "../shared/ipc.ts";
+import type { Platform } from "../shared/ipc.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
+import { FileIndex } from "./file-index.ts";
+import { readWorkspaceGit } from "./git.ts";
 import { resolveLanguage } from "./language.ts";
 import { buildMenu, popupMenu } from "./menu.ts";
+import { ProjectTrust } from "./project-trust.ts";
 import { createDispatcher } from "./requests.ts";
+import { SessionCatalog } from "./session-catalog.ts";
 import { SessionHost, type SessionHostOptions } from "./session-host.ts";
-import { DesktopStore, type StoredWorkspace } from "./store.ts";
+import { previewImport, SessionDirectory } from "./sessions.ts";
+import { DesktopStore } from "./store.ts";
 import { Stream } from "./streams.ts";
-import { createMainWindow, windowStreams } from "./windows.ts";
+import { commandStreams, createMainWindow, createSessionWindow, type WindowOptions, windowStreams } from "./windows.ts";
+import { removeWorkspace, requireWorkspace, saveWorkspace, toWorkspace, updateWorkspace } from "./workspaces.ts";
+
+/** The system dialogs main opens; the end-to-end entry answers them itself. */
+export interface AppDialogs {
+	/** Asks for a folder to open as a workspace. */
+	pickFolder(window: BrowserWindow): Promise<string | undefined>;
+	/** Asks where to save an exported session. */
+	saveFile(window: BrowserWindow, defaultName: string): Promise<string | undefined>;
+	/** Asks for a session file to import. */
+	openSessionFile(window: BrowserWindow): Promise<string | undefined>;
+}
 
 export interface AppOptions {
 	/** See SessionHostOptions; the end-to-end entry registers the faux model here. */
 	prepareModels?: SessionHostOptions["prepareModels"];
-	/** Asks for a folder to open; the system folder dialog unless the end-to-end entry answers itself. */
-	pickFolder?: (window: BrowserWindow) => Promise<string | undefined>;
+	dialogs?: Partial<AppDialogs>;
+	/** Moves a deleted session's files away; the system trash unless the end-to-end entry deletes them. */
+	trash?: (path: string) => Promise<void>;
 }
 
 const APP_ID = "dev.diffra.desktop";
@@ -40,6 +59,8 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 const rendererUrl = process.env.ELECTRON_RENDERER_URL;
 const rendererHtml = join(here, "../renderer/index.html");
 const appUrlPrefix = rendererUrl ?? pathToFileURL(join(here, "../renderer/")).href;
+// A window that gains focus re-reads the session files at most this often, to show sessions the CLI made.
+const REFRESH_ON_FOCUS_MS = 30_000;
 
 /** Starts the app; the process quits instead when another instance already runs. */
 export function startApp(options: AppOptions): void {
@@ -54,6 +75,7 @@ export function startApp(options: AppOptions): void {
 
 function start(options: AppOptions): void {
 	let mainWindow: BrowserWindow | undefined;
+	const dialogs: AppDialogs = { ...systemDialogs, ...options.dialogs };
 
 	app.on("second-instance", () => {
 		if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -90,40 +112,87 @@ function start(options: AppOptions): void {
 				console.warn(`desktop-state.json could not be read; moved it to ${store.opening.movedTo}.`);
 			}
 			const language = resolveLanguage(store.state.settings.language, app.getPreferredSystemLanguages());
-			const menu = buildMenu(language, platform);
-			Menu.setApplicationMenu(menu);
+			const windowOptions: WindowOptions = {
+				store,
+				platform,
+				preload: join(here, "../preload/index.cjs"),
+				load: (window, hash) =>
+					rendererUrl
+						? window.loadURL(hash ? `${rendererUrl}#${hash}` : rendererUrl)
+						: window.loadFile(rendererHtml, hash ? { hash } : undefined),
+			};
+			const openMainWindow = () => {
+				mainWindow = createMainWindow(windowOptions);
+			};
+			Menu.setApplicationMenu(buildMenu(language, platform, { newWindow: openMainWindow }));
 
-			const readWorkspaces = (): WorkspacesSnapshot => ({
-				workspaces: store.state.workspaces.map(toWorkspace),
-				sessions: host.summaries(),
-			});
-			const workspacesStream = new Stream("workspaces", null, readWorkspaces);
+			const trust = new ProjectTrust(getAgentDir());
 			const host = new SessionHost({
 				t: (key: StringKey, values?: Record<string, string>) => translate(language, key, values),
-				onChange: () => workspacesStream.publish(readWorkspaces()),
+				onChange: () => publish(),
+				onUnseenRun: (id) => directory.markUnread(id),
+				trusted: (cwd) => trust.trusted(cwd),
 				prepareModels: options.prepareModels,
 			});
+			const directory = new SessionDirectory({
+				store,
+				host,
+				catalog: new SessionCatalog(),
+				files: new FileIndex(),
+				trash: options.trash ?? ((path) => shell.trashItem(path)),
+				onChange: () => publish(),
+			});
+			const workspacesStream = new Stream("workspaces", null, () => directory.snapshot());
+			const publish = () => workspacesStream.publish(directory.snapshot());
 			stopSessionsBeforeQuit(host);
-			const pickFolder = options.pickFolder ?? pickFolderWithDialog;
+			// Only the file this window picked may be imported.
+			const pickedImports = new WeakMap<BrowserWindow, string>();
 
 			const dispatch = createDispatcher<BrowserWindow>({
 				"app.info": () => ({ version: app.getVersion(), platform, language }),
 				"app.menu": ({ menu: name, x, y }, window) => {
-					popupMenu(menu, name, window, x, y);
+					const menu = Menu.getApplicationMenu();
+					if (menu) popupMenu(menu, name, window, x, y);
 					return null;
 				},
-				"workspace.pickFolder": async (_params, window) => {
-					const folder = await pickFolder(window);
-					if (folder === undefined) return null;
-					const workspace = openWorkspace(store, folder);
-					workspacesStream.publish(readWorkspaces());
+				"app.copy": ({ text }) => {
+					clipboard.writeText(text);
+					return null;
+				},
+				"window.new": () => {
+					openMainWindow();
+					return null;
+				},
+				"workspace.pickFolder": async (_params, window) => (await dialogs.pickFolder(window)) ?? null,
+				"workspace.create": async ({ folder, name, icon, color }) => {
+					if (!existsSync(folder)) throw new Error(`${folder} does not exist.`);
+					const workspace = saveWorkspace(store, folder, { name, icon, color });
+					await directory.refresh();
 					return toWorkspace(workspace);
 				},
-				"session.create": async ({ workspaceId }) => {
-					const workspace = store.state.workspaces.find(({ id }) => id === workspaceId);
-					if (!workspace) throw new Error(`No workspace ${workspaceId}.`);
-					return { sessionId: await host.create(workspace) };
+				"workspace.update": ({ workspaceId, name, icon, color }) => {
+					updateWorkspace(store, workspaceId, { name, icon, color });
+					publish();
+					return null;
 				},
+				"workspace.remove": ({ workspaceId }) => {
+					removeWorkspace(store, workspaceId);
+					publish();
+					return null;
+				},
+				"workspace.git": ({ workspaceId }) => readWorkspaceGit(requireWorkspace(store, workspaceId).folder),
+				"trust.check": ({ folder }) => trust.prompt(folder),
+				"trust.decide": ({ folder, choice }) => {
+					trust.decide(folder, choice);
+					return null;
+				},
+				"session.create": async ({ workspaceId, location }) => ({
+					sessionId: await directory.create(workspaceId, location),
+				}),
+				"session.open": ({ sessionId }) => directory.open(sessionId),
+				"session.relocate": async ({ sessionId, workspaceId, how }) => ({
+					sessionId: await directory.relocate(sessionId, workspaceId, how),
+				}),
 				"session.prompt": ({ sessionId, text }) => {
 					host.prompt(sessionId, text);
 					return null;
@@ -136,6 +205,59 @@ function start(options: AppOptions): void {
 					await host.abort(sessionId);
 					return null;
 				},
+				"session.rename": ({ sessionId, name }) => {
+					directory.rename(sessionId, name);
+					return null;
+				},
+				"session.flags": ({ sessionId, flags }) => {
+					directory.setFlags(sessionId, flags);
+					return null;
+				},
+				"session.clone": async ({ sessionId }) => ({ sessionId: await directory.clone(sessionId) }),
+				"session.delete": async ({ sessionId }) => {
+					await directory.delete(sessionId);
+					return null;
+				},
+				"session.export": async ({ sessionId, format }, window) => {
+					const title = directory.snapshot().sessions.find(({ id }) => id === sessionId)?.title;
+					const file = await dialogs.saveFile(window, `${fileName(title ?? sessionId)}.${format}`);
+					if (!file) return null;
+					await directory.export(sessionId, format, file);
+					return { file };
+				},
+				"session.importPick": async (_params, window) => {
+					const file = await dialogs.openSessionFile(window);
+					if (!file) return null;
+					pickedImports.set(window, file);
+					return previewImport(file);
+				},
+				"session.import": async ({ file, workspaceId }, window) => {
+					if (pickedImports.get(window) !== file) throw new Error("Pick the session file to import first.");
+					pickedImports.delete(window);
+					return { sessionId: await directory.importFile(file, workspaceId) };
+				},
+				"session.details": ({ sessionId }) => directory.details(sessionId),
+				"session.openFolder": async ({ sessionId }) => {
+					const error = await shell.openPath(directory.cwd(sessionId));
+					if (error) throw new Error(error);
+					return null;
+				},
+				"session.openWindow": ({ sessionId }) => {
+					createSessionWindow(windowOptions, sessionId);
+					return null;
+				},
+				"search.query": ({ text, workspaceId }) => directory.search(text, workspaceId),
+				"file.reveal": ({ workspaceId, path }) => {
+					// Trust boundary: the path comes from the renderer; it must stay inside the workspace folder.
+					const folder = requireWorkspace(store, workspaceId).folder;
+					const full = resolve(folder, path);
+					const inside = relative(folder, full);
+					if (inside === "" || inside.startsWith("..") || resolve(folder, inside) !== full) {
+						throw new Error(`${path} is outside the workspace.`);
+					}
+					shell.showItemInFolder(full);
+					return null;
+				},
 			});
 			ipcMain.handle(CHANNEL_REQUEST, (event, message: unknown) => {
 				const window = senderWindow(event);
@@ -145,6 +267,7 @@ function start(options: AppOptions): void {
 			// Trust boundary: the stream name and key come from a renderer process.
 			const findStream = (stream: unknown, key: unknown, contentsId: number) => {
 				if (stream === "window") return windowStreams.get(contentsId);
+				if (stream === "commands") return commandStreams.get(contentsId);
 				if (stream === "workspaces") return workspacesStream;
 				if (stream === "session" && typeof key === "string") return host.stream(key);
 				return undefined;
@@ -152,22 +275,18 @@ function start(options: AppOptions): void {
 			ipcMain.handle(CHANNEL_SUBSCRIBE, (event, stream: unknown, key: unknown) => {
 				const found = senderWindow(event) && findStream(stream, key, event.sender.id);
 				if (!found) throw new Error(`Unknown stream: ${String(stream)} ${String(key)}`);
+				if (stream === "session" && typeof key === "string") directory.markRead(key);
 				return found.subscribe(event.sender);
 			});
 			ipcMain.on(CHANNEL_UNSUBSCRIBE, (event, stream: unknown, key: unknown) => {
 				findStream(stream, key, event.sender.id)?.unsubscribe(event.sender.id);
 			});
 
-			const open = () =>
-				createMainWindow({
-					store,
-					platform,
-					preload: join(here, "../preload/index.cjs"),
-					load: (window) => (rendererUrl ? window.loadURL(rendererUrl) : window.loadFile(rendererHtml)),
-				});
-			mainWindow = open();
+			app.on("browser-window-focus", () => directory.refreshIfOlder(REFRESH_ON_FOCUS_MS));
+			openMainWindow();
+			directory.refresh().catch((error: unknown) => console.error("Failed to list the sessions", error));
 			app.on("activate", () => {
-				if (BrowserWindow.getAllWindows().length === 0) mainWindow = open();
+				if (BrowserWindow.getAllWindows().length === 0) openMainWindow();
 			});
 		})
 		.catch((error: unknown) => {
@@ -194,27 +313,27 @@ function stopSessionsBeforeQuit(host: SessionHost): void {
 	});
 }
 
-// A folder opened again moves to the front instead of becoming a second workspace.
-function openWorkspace(store: DesktopStore, folder: string): StoredWorkspace {
-	const path = resolve(folder);
-	const workspace = store.state.workspaces.find((existing) => existing.folder === path) ?? {
-		id: randomUUID(),
-		folder: path,
-	};
-	store.update((state) => ({
-		...state,
-		workspaces: [workspace, ...state.workspaces.filter(({ id }) => id !== workspace.id)],
-	}));
-	return workspace;
-}
+const systemDialogs: AppDialogs = {
+	async pickFolder(window) {
+		const result = await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] });
+		return result.canceled ? undefined : result.filePaths[0];
+	},
+	async saveFile(window, defaultName) {
+		const result = await dialog.showSaveDialog(window, { defaultPath: defaultName });
+		return result.canceled ? undefined : result.filePath;
+	},
+	async openSessionFile(window) {
+		const result = await dialog.showOpenDialog(window, {
+			properties: ["openFile"],
+			filters: [{ name: "Session", extensions: ["jsonl"] }],
+		});
+		return result.canceled ? undefined : result.filePaths[0];
+	},
+};
 
-function toWorkspace(workspace: StoredWorkspace): Workspace {
-	return { ...workspace, name: basename(workspace.folder) || workspace.folder };
-}
-
-async function pickFolderWithDialog(window: BrowserWindow): Promise<string | undefined> {
-	const result = await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] });
-	return result.canceled ? undefined : result.filePaths[0];
+// A title as a file name: characters Windows and macOS refuse become dashes.
+function fileName(title: string): string {
+	return basename(title.replace(/[\\/:*?"<>|\n\r\t]+/g, "-")).slice(0, 80) || "session";
 }
 
 // Trust boundary: only the main frame of our own windows, showing our own page, may call main.

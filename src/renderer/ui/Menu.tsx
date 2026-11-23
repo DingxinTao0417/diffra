@@ -1,0 +1,63 @@
+// A menu of actions in a popover: arrow keys move between items, Enter picks one, and picking closes it.
+import { type KeyboardEvent, useEffect, useRef } from "react";
+import { Popover, type PopoverAnchor } from "./Popover.tsx";
+
+export type MenuEntry =
+	| { kind: "item"; label: string; hint?: string; danger?: boolean; disabled?: boolean; onSelect: () => void }
+	| { kind: "separator" };
+
+export function Menu({
+	anchor,
+	label,
+	entries,
+	onClose,
+}: {
+	anchor: PopoverAnchor;
+	label: string;
+	entries: MenuEntry[];
+	onClose: () => void;
+}) {
+	const list = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		list.current?.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus();
+	}, []);
+
+	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+		event.preventDefault();
+		const items = [...(list.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)") ?? [])];
+		const index = items.indexOf(document.activeElement as HTMLElement);
+		const next = event.key === "ArrowDown" ? index + 1 : index - 1;
+		items[(next + items.length) % items.length]?.focus();
+	};
+
+	return (
+		<Popover anchor={anchor} label={label} minWidth={220} onClose={onClose}>
+			<div ref={list} role="menu" aria-label={label} tabIndex={-1} onKeyDown={onKeyDown}>
+				{entries.map((entry, index) =>
+					entry.kind === "separator" ? (
+						// Separators have no identity of their own; their place in the menu is fixed.
+						// biome-ignore lint/suspicious/noArrayIndexKey: see above
+						<hr key={index} className="pop-sep" />
+					) : (
+						<button
+							type="button"
+							key={entry.label}
+							role="menuitem"
+							className={entry.danger ? "pop-i danger" : "pop-i"}
+							disabled={entry.disabled}
+							onClick={() => {
+								onClose();
+								entry.onSelect();
+							}}
+						>
+							<span className="grow">{entry.label}</span>
+							{entry.hint && <span className="kbd">{entry.hint}</span>}
+						</button>
+					),
+				)}
+			</div>
+		</Popover>
+	);
+}

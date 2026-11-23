@@ -15,14 +15,19 @@ const MENUS: readonly { menu: TopMenu; label: StringKey }[] = [
 	{ menu: "help", label: "menu.help" },
 ];
 
+/** Back and forward are disabled when undefined; a window without a sidebar has no toggle. */
 export function WindowBar({
 	platform,
 	windowState,
 	onToggleSidebar,
+	onBack,
+	onForward,
 }: {
 	platform: Platform;
 	windowState: WindowState;
-	onToggleSidebar: () => void;
+	onToggleSidebar?: () => void;
+	onBack?: () => void;
+	onForward?: () => void;
 }) {
 	const t = useT();
 	const classes = ["winbar", `platform-${platform}`];
@@ -41,13 +46,21 @@ export function WindowBar({
 
 	return (
 		<header className={classes.join(" ")}>
-			<button type="button" className="bar-icon" aria-label={t("bar.toggleSidebar")} onClick={onToggleSidebar}>
-				<PanelLeft size={16} strokeWidth={1.6} />
-			</button>
-			<button type="button" className="bar-icon" aria-label={t("bar.back")} disabled>
+			{onToggleSidebar && (
+				<button type="button" className="bar-icon" aria-label={t("bar.toggleSidebar")} onClick={onToggleSidebar}>
+					<PanelLeft size={16} strokeWidth={1.6} />
+				</button>
+			)}
+			<button type="button" className="bar-icon" aria-label={t("bar.back")} disabled={!onBack} onClick={onBack}>
 				<ArrowLeft size={16} strokeWidth={1.6} />
 			</button>
-			<button type="button" className="bar-icon" aria-label={t("bar.forward")} disabled>
+			<button
+				type="button"
+				className="bar-icon"
+				aria-label={t("bar.forward")}
+				disabled={!onForward}
+				onClick={onForward}
+			>
 				<ArrowRight size={16} strokeWidth={1.6} />
 			</button>
 			{platform === "win32" && (
