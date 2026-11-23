@@ -5,6 +5,7 @@ import "./styles/tokens.css";
 import "./styles/ui.css";
 import "./styles/shell.css";
 import "./styles/session.css";
+import "./styles/transcript.css";
 import "./styles/controls.css";
 import "./styles/lists.css";
 import "./styles/settings.css";

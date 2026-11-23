@@ -12,7 +12,7 @@ test("starts a session in a folder, runs a tool call, and collapses the steps wh
 	const group = transcript(page).getByRole("button", { name: "Ran 1 tool" });
 	await expect(group).toHaveAttribute("aria-expanded", "false");
 	await group.click();
-	const row = transcript(page).getByRole("button", { name: /read\s*hello\.txt/ });
+	const row = transcript(page).getByRole("button", { name: /Read\s*hello\.txt/ });
 	await row.click();
 	await expect(transcript(page).locator(".tli-out")).toContainText("hello from the file");
 

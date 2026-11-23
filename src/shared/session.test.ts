@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ModelSummary } from "./models.ts";
-import { applySessionEvent, type SessionSnapshot } from "./session.ts";
+import { applySessionEvent, type SessionSnapshot, type TranscriptItem } from "./session.ts";
 
 const empty: SessionSnapshot = {
 	items: [],
 	running: false,
+	activity: { kind: "idle" },
 	queue: { steering: [], followUp: [] },
 	model: null,
 	thinking: "off",
@@ -30,19 +31,38 @@ describe("applySessionEvent", () => {
 		snapshot = applySessionEvent(snapshot, { kind: "text_delta", id: "a1.0", delta: "Hel" });
 		snapshot = applySessionEvent(snapshot, { kind: "text_delta", id: "a1.0", delta: "lo" });
 		expect(snapshot.items).toEqual([{ kind: "text", id: "a1.0", text: "Hello" }]);
-		const tool = { kind: "tool", id: "t1", name: "read", summary: "a.txt", status: "running", output: "" } as const;
+		const tool = {
+			kind: "tool",
+			id: "t1",
+			step: { kind: "read", path: "a.txt", lines: null },
+			status: "running",
+			output: "",
+			startedAt: 0,
+			durationMs: null,
+		} as const;
 		snapshot = applySessionEvent(snapshot, { kind: "item_added", item: tool });
 		snapshot = applySessionEvent(snapshot, { kind: "item_changed", item: { ...tool, status: "done", output: "x" } });
 		expect(snapshot.items[1]).toEqual({ ...tool, status: "done", output: "x" });
 	});
 
 	it("never changes the snapshot it is given, and keeps unchanged items as they were", () => {
-		const first = { kind: "user", id: "u1", text: "hi", images: 0 } as const;
+		const first: TranscriptItem = { kind: "user", id: "u1", text: "hi", images: 0, files: [], skill: null };
 		const before = applySessionEvent(empty, { kind: "item_added", item: first });
 		const after = applySessionEvent(before, { kind: "item_added", item: { kind: "text", id: "a2.0", text: "" } });
 		expect(before.items).toHaveLength(1);
 		expect(after.items[0]).toBe(first);
 		expect(applySessionEvent(after, { kind: "text_delta", id: "a2.0", delta: "x" }).items[0]).toBe(first);
+	});
+
+	it("streams deltas into thinking as into text, and sets what the session does besides runs", () => {
+		let snapshot = applySessionEvent(empty, {
+			kind: "item_added",
+			item: { kind: "thinking", id: "a1.0", text: "", durationMs: null },
+		});
+		snapshot = applySessionEvent(snapshot, { kind: "text_delta", id: "a1.0", delta: "hmm" });
+		expect(snapshot.items).toEqual([{ kind: "thinking", id: "a1.0", text: "hmm", durationMs: null }]);
+		snapshot = applySessionEvent(snapshot, { kind: "activity", activity: { kind: "compacting" } });
+		expect(snapshot.activity).toEqual({ kind: "compacting" });
 	});
 
 	it("sets the run state, the queue, the model and thinking, and replaces everything on reset", () => {

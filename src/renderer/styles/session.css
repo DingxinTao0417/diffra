@@ -145,6 +145,11 @@
 .md table {
 	border-collapse: collapse;
 }
+.md hr {
+	margin: 12px 0;
+	border: 0;
+	border-top: 1px solid var(--border2);
+}
 .md th,
 .md td {
 	padding: 4px 10px;

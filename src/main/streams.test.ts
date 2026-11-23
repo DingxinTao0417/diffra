@@ -92,6 +92,7 @@ describe("Stream", () => {
 		const snapshot = {
 			items: [],
 			running: false,
+			activity: { kind: "idle" as const },
 			queue: { steering: [], followUp: [] },
 			model: null,
 			thinking: "off" as const,

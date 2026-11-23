@@ -142,6 +142,50 @@ describe("SessionDirectory", () => {
 		expect(host.list().find((open) => open.id === forked)?.cwd).toBe(folder);
 	});
 
+	it("forks a session before a message or at a reply into a new open session, and leaves the first as it was", async () => {
+		const { directory, workspace, host } = setup();
+		const id = await directory.create(workspace.id, { kind: "local" }, null);
+		const idle = () => vi.waitFor(() => expect(host.list()[0]?.state).toBe("idle"), { timeout: 10_000 });
+		host.prompt(id, "one");
+		await vi.waitFor(() => expect(host.list()[0]?.title).toBe("one"), { timeout: 10_000 });
+		await idle();
+		host.prompt(id, "two");
+		await vi.waitFor(() => expect(directory.forkPoints(id)).toHaveLength(2), { timeout: 10_000 });
+		await idle();
+		const [one, two] = directory.forkPoints(id);
+		if (!one || !two) throw new Error("No fork points.");
+		expect([one.text, two.text]).toEqual(["one", "two"]);
+		const target = { id: 1, send: () => {}, once: () => {} };
+		const kinds = (sessionId: string) =>
+			host
+				.stream(sessionId)
+				?.subscribe(target)
+				.snapshot.items.map((item) => item.kind);
+
+		const beforeTwo = await directory.fork(id, two.entryId, "before");
+		expect(beforeTwo.text).toBe("two");
+		expect(beforeTwo.sessionId).not.toBe(id);
+		expect(kinds(beforeTwo.sessionId)).toEqual(["user", "text", "actions"]);
+
+		const beforeOne = await directory.fork(id, one.entryId, "before");
+		expect(beforeOne.text).toBe("one");
+		expect(kinds(beforeOne.sessionId)).toEqual([]);
+
+		const items = host.stream(id)?.subscribe(target).snapshot.items ?? [];
+		const firstReply = items.find((item) => item.kind === "actions");
+		if (firstReply?.kind !== "actions") throw new Error("No reply row.");
+		const atReply = await directory.fork(id, firstReply.entryId, "at");
+		expect(atReply.text).toBeNull();
+		expect(kinds(atReply.sessionId)).toEqual(["user", "text", "actions"]);
+		expect(kinds(id)).toEqual(["user", "text", "actions", "user", "text", "actions"]);
+
+		// A session that is not open is forked from its file.
+		await host.close(id);
+		await directory.refresh();
+		expect(directory.forkPoints(id).map((point) => point.text)).toEqual(["one", "two"]);
+		await expect(directory.fork(id, "nope", "at")).rejects.toThrow("No entry nope to fork from.");
+	}, 30_000);
+
 	it("moves a deleted session's file and its file snapshots to the trash and forgets its flags", async () => {
 		const { directory, trash, store } = setup();
 		const session = writeSession(folder, "To delete");

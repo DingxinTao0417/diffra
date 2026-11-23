@@ -2,8 +2,17 @@
 import { type KeyboardEvent, useEffect, useRef } from "react";
 import { Popover, type PopoverAnchor } from "./Popover.tsx";
 
+/** `hint` is a shortcut, shown as a key; `detail` is faint text, such as how many entries a submenu has. */
 export type MenuEntry =
-	| { kind: "item"; label: string; hint?: string; danger?: boolean; disabled?: boolean; onSelect: () => void }
+	| {
+			kind: "item";
+			label: string;
+			hint?: string;
+			detail?: string;
+			danger?: boolean;
+			disabled?: boolean;
+			onSelect: () => void;
+	  }
 	| { kind: "separator" };
 
 export function Menu({
@@ -53,6 +62,7 @@ export function Menu({
 							}}
 						>
 							<span className="grow">{entry.label}</span>
+							{entry.detail && <span className="faint xs">{entry.detail}</span>}
 							{entry.hint && <span className="kbd">{entry.hint}</span>}
 						</button>
 					),

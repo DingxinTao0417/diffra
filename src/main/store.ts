@@ -8,6 +8,10 @@ const STATE_VERSION = 3;
 
 const Settings = Type.Object({
 	language: Type.Union([Type.Literal("system"), Type.Literal("zh-CN"), Type.Literal("en")]),
+	// Unset until changed; transcripts show at the Normal level.
+	transcriptDetail: Type.Optional(
+		Type.Union([Type.Literal("normal"), Type.Literal("thinking"), Type.Literal("verbose")]),
+	),
 });
 
 const WindowBounds = Type.Optional(

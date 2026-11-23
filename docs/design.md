@@ -31,7 +31,7 @@ Not built: Linux packages, split view, `!` shell commands in the composer, autom
 | Packaging | electron-builder 26, electron-updater 6 | Builds NSIS on Windows and dmg on macOS locally, notarizes, publishes to GitHub Releases. |
 | Agent | `@diffra-ai/cli`, exact version | The SDK: `createAgentSessionRuntime`, `SessionManager`, `SettingsManager`, `ModelRuntime` (models, credentials, sign-in). |
 
-Libraries proposed per slice, each approved when its slice starts: `node-pty`, `@xterm/xterm` and `@xterm/addon-fit` (S8), `react-markdown` and `remark-gfm` (S1), `shiki` (S5, S10), `lucide-react` (S0). `@diffra-ai/ai`, at the same version as the CLI, supplies the faux model to the tests.
+Libraries proposed per slice, each approved when its slice starts: `node-pty`, `@xterm/xterm` and `@xterm/addon-fit` (S8), `react-markdown` and `remark-gfm` (S1), `shiki` (S5, S10), `lucide-react` (S0). Added so far: `lucide-react` (S0), `react-markdown` and `remark-gfm` (S1), `shiki` 4.6.0 (S5). `@diffra-ai/ai`, at the same version as the CLI, supplies the faux model to the tests.
 
 ## 3. Processes
 
@@ -59,11 +59,11 @@ The SDK runs in-process instead of through `diffra --mode rpc` because RPC has n
 Two shapes cross the preload bridge.
 
 - Request: `request(name, payload)` returns `{ kind: "ok", value } | { kind: "error", code, message }`. Main validates `payload` against the request's TypeBox schema before doing anything. Names are grouped: `app.*`, `workspace.*`, `session.*`, `models.*`, `providers.*`, `settings.*`, `auth.*`, `git.*`, `terminal.*`, `browser.*`, `files.*`.
-- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `commands` (per window: what the menu and its shortcuts ask for, and a clicked notification's session), `workspaces` (workspaces and every listed session), `models` (providers, available models, model defaults and custom providers), `session` (keyed by the SDK session id), `signIn` (one sign-in, keyed by its id: its current step; prompts are answered with `auth.answer`). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model, open decision requests and the approval mode; later also pane requests), then live events from the snapshot's sequence number on.
+- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `commands` (per window: what the menu and its shortcuts ask for, and a clicked notification's session), `workspaces` (workspaces and every listed session), `models` (providers, available models, model defaults and custom providers), `settings` (the desktop's own settings windows follow, such as the transcript detail level), `session` (keyed by the SDK session id), `signIn` (one sign-in, keyed by its id: its current step; prompts are answered with `auth.answer`). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model, open decision requests and the approval mode; later also pane requests), then live events from the snapshot's sequence number on.
 
-Session requests mirror the SDK: `prompt` (steers when a run goes on), `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `leavePlanMode`, `compact`, `navigateTree`, `fork`, `export`, `import`, `rename`, `answerDecision`, `explainDecision`, `openPlanFile`.
+Session requests mirror the SDK: `prompt` (steers when a run goes on; text and images), `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `leavePlanMode`, `compact`, `cancelActivity` (a compaction or a retry), `undoTurn`, `openTurnFile`, `forkPoints`, `fork` (before a user message or at a reply, into a new session), `commands` (for `/` completion), `navigateTree`, `export`, `import`, `rename`, `answerDecision`, `explainDecision`, `openPlanFile`; `files.complete` lists files and folders for `@`.
 
-Session events are desktop transcript events that main maps from the SDK's `AgentSessionEvent`s: items added and changed, text deltas, run state, queue, a reset after the SDK reloaded the session, and `moved` when the runtime switched to another session, which windows then follow. Assistant text streams as deltas, never the whole message per token. Main and renderer apply them with one shared reducer, so main's snapshot is what a window builds from the events. Host events: `decision_open`, `decision_closed` and `approval` (the mode, the mode plan mode returns to, and whether Full access is allowed) since S4; `status`, `widget` and `pane_open` follow in later slices.
+Session events are desktop transcript events that main maps from the SDK's `AgentSessionEvent`s: items added and changed (steps, thoughts, subagents, cards, the files a turn edited, summaries, system lines), text and thinking deltas, run state, what the session does besides runs (compacting, waiting to retry), queue, a reset after the SDK reloaded the session, and `moved` when the runtime switched to another session, which windows then follow. Assistant text streams as deltas, never the whole message per token. Main and renderer apply them with one shared reducer, so main's snapshot is what a window builds from the events. Host events: `decision_open`, `decision_closed` and `approval` (the mode, the mode plan mode returns to, and whether Full access is allowed) since S4; `status`, `widget` and `pane_open` follow in later slices.
 
 One session can show in two windows. Both get the same stream; a decision answered in one window closes in the other.
 
@@ -103,7 +103,7 @@ The core prerequisites C1 to C5 that the decision area needed (a `desktop` exten
 | Credentials | core (`ModelRuntime` over the CLI's auth.json) | as the CLI stores them, so sign-ins are shared |
 | Custom providers | core | `~/.diffra/agent/models.json`; their keys in auth.json, as the CLI stores keys |
 | Model defaults (default model, thinking, thinking per model, cache warming) | core `SettingsManager` | the user's `settings.json` |
-| Per-turn file snapshots | core (new) | with the session |
+| Per-turn file snapshots | core (C6, 0.2.0) | records on the session branch, file contents in `<session>.snapshots/` next to the session file |
 | Workspaces, session flags (pinned, archived, unread, workspace), window and panel layout, desktop-only settings (language, tray, start at login, notifications, transcript detail) | desktop store | `desktop-state.json` in the app's data folder |
 | Browser profile | BrowserService | its own Electron session partition |
 
@@ -141,7 +141,7 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 - Components follow the canvas boards. Colors, spacing and radii are the canvas tokens as CSS variables; light and dark follow the system.
 - Strings come from `zh-CN` and `en` tables; the language follows the system unless set.
 - Inter and JetBrains Mono are bundled; nothing loads from the network.
-- Transcript markdown is rendered with GitHub-flavored markdown; code blocks and the Files viewer are highlighted on the renderer.
+- Transcript markdown is rendered with GitHub-flavored markdown; code blocks and the Files viewer are highlighted on the renderer with shiki, created on first use with a bounded set of languages and the JavaScript regex engine (no WebAssembly, so the CSP stays as it is). The transcript detail level (Normal, Thinking, Verbose) is a desktop setting windows follow.
 
 ## 10. Testing
 

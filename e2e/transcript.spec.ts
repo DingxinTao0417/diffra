@@ -1,0 +1,168 @@
+// The transcript end to end: step labels and their facts, subagent rows, thinking at each detail level, the
+// edited-files card with Undo this turn and its refusals, output files, compaction from the session menu,
+// a retry, the reply's actions and forks from a reply and from an earlier message.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import type { TranscriptDetail } from "../src/shared/ipc.ts";
+import { launch, openedPaths, send, sidebar, startSession, transcript } from "./helpers.ts";
+
+const box = (page: Page) => page.getByRole("textbox", { name: "Message" });
+
+/** Sets the transcript detail level the way Settings › General will (S11): through main's request. */
+async function detail(page: Page, level: TranscriptDetail) {
+	await page.evaluate((value) => window.diffra.request("settings.setTranscriptDetail", { detail: value }), level);
+}
+
+test("names each step with what it works on, opens a step in place, and shows a subagent with its calls", async () => {
+	const { page, errors, close } = await launch({ settings: { defaultTools: ["+grep", "+find", "+ls"] } });
+	await startSession(page, "steps");
+	await expect(transcript(page).getByText("Steps done.")).toBeVisible();
+	// Search and Find fail where ripgrep and fd are missing (the tests run offline), and the MCP and Tasks
+	// calls fail here, with no MCP server and the todo tool inactive: the rows still name what each worked on.
+	const group = transcript(page).getByRole("button", { name: /^Ran 8 tools, \d failed$/ });
+	await group.click();
+	const step = (name: RegExp) => transcript(page).getByRole("button", { name });
+	await expect(step(/^Read\s*hello\.txt:1-1$/)).toBeVisible();
+	await expect(step(/^Search\s*\/hello\//)).toBeVisible();
+	await expect(step(/^Find\s*\*\.txt/)).toBeVisible();
+	await expect(step(/^List\s*\.$/)).toBeVisible();
+	await expect(step(/^Command\s*echo steps\s*\d/)).toBeVisible();
+	await expect(step(/^Command\s*exit 3\s*exit 3$/)).toBeVisible();
+	await expect(step(/^Tasks\s*◐ 1 in progress · ○ 1 to do · ● 1 done/)).toBeVisible();
+	await expect(step(/^MCP\s*github\s*create_issue title="Desktop: MCP page"/)).toBeVisible();
+	await step(/^Command\s*exit 3/).click();
+	await expect(transcript(page).locator(".tli-out")).toContainText("Command exited with code 3");
+
+	await send(page, "delegate Review error handling");
+	const agent = transcript(page).getByRole("region", { name: "Subagent Explore" });
+	await expect(agent).toContainText("Review error handling");
+	await expect(agent).toContainText(/done · \d/);
+	await expect(transcript(page).getByText(/Tool result: Echo: Review error handling/)).toBeVisible();
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("highlights fenced code blocks once the highlighter is ready", async () => {
+	const { page, errors, close } = await launch();
+	await startSession(page, "code");
+	const block = transcript(page).locator("pre.code").first();
+	await expect(block).toContainText("export function listDone");
+	await expect(block.locator("span[style]").first()).toBeVisible();
+	const colors = await block
+		.locator("span[style]")
+		.evaluateAll((spans) => new Set(spans.map((span) => getComputedStyle(span).color)).size);
+	expect(colors).toBeGreaterThan(2);
+	await expect(transcript(page).locator("pre.code").nth(1).locator("span[style]").first()).toBeVisible();
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("shows thinking as the transcript detail level says, and opens every step at Verbose", async () => {
+	const { page, errors, close } = await launch();
+	await startSession(page, "think the ids");
+	await expect(transcript(page).getByText("Thought about the ids.")).toBeVisible();
+	// Normal: a thought with no steps around it is not shown.
+	await expect(transcript(page).getByText(/Weighing the ids/)).toBeHidden();
+
+	await detail(page, "thinking");
+	const thought = transcript(page).getByRole("button", { name: /^Thought for \d/ });
+	await expect(thought).toBeVisible();
+	await expect(transcript(page).locator(".think-b.clamp")).toContainText("Weighing the ids.");
+	await thought.click();
+	await expect(transcript(page).locator(".think-b:not(.clamp)")).toContainText("the index is off by one");
+
+	await send(page, "read hello.txt");
+	await expect(transcript(page).getByText("The file says: hello from the file")).toBeVisible();
+	await expect(transcript(page).getByRole("button", { name: "Ran 1 tool" })).toHaveAttribute("aria-expanded", "false");
+	await detail(page, "verbose");
+	const group = transcript(page).getByRole("button", { name: /^Ran 1 tool · \d/ });
+	await expect(group).toHaveAttribute("aria-expanded", "true");
+	await expect(transcript(page).locator(".tli-out")).toContainText("hello from the file");
+	await detail(page, "normal");
+	await expect(transcript(page).getByRole("button", { name: /Thought for/ })).toBeHidden();
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("undoes a turn's edits, says why it can't when a later turn or a change on disk is in the way", async () => {
+	const { app, page, project, errors, close } = await launch();
+	const hello = join(project, "hello.txt");
+	await startSession(page, "edit hello.txt hello goodbye");
+	const cards = transcript(page).getByRole("region", { name: "Files this turn edited" });
+	await expect(cards).toHaveCount(1);
+	await expect(cards.first()).toContainText("Edited 1 file");
+	await expect(cards.first()).toContainText("hello.txt");
+	await expect(cards.first()).toContainText("+1");
+	expect(readFileSync(hello, "utf8")).toBe("goodbye from the file");
+	await cards.first().getByRole("button", { name: "Undo this turn" }).click();
+	await expect(cards.first().getByText("Undone")).toBeVisible();
+	expect(readFileSync(hello, "utf8")).toBe("hello from the file");
+
+	await send(page, "edit hello.txt hello goodbye");
+	await expect(cards).toHaveCount(2);
+	await send(page, "edit hello.txt goodbye farewell");
+	await expect(cards).toHaveCount(3);
+	await cards.nth(1).getByRole("button", { name: "Undo this turn" }).click();
+	await expect(cards.nth(1)).toContainText("A later turn changed hello.txt. Undo that turn first.");
+	writeFileSync(hello, "changed by hand");
+	await cards.nth(2).getByRole("button", { name: "Undo this turn" }).click();
+	await expect(cards.nth(2)).toContainText("hello.txt changed after this turn.");
+	expect(readFileSync(hello, "utf8")).toBe("changed by hand");
+
+	// A document the turn created gets a card that opens it.
+	await send(page, "write notes.md");
+	const output = transcript(page).getByRole("region", { name: "Output: notes.md" });
+	await expect(output).toContainText("new file · output");
+	await output.getByRole("button", { name: "Open" }).click();
+	await expect.poll(() => openedPaths(app)).toEqual([join(project, "notes.md")]);
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("compacts from the session menu, retries an overloaded request, and forks from a reply or a message", async () => {
+	const { page, errors, close } = await launch({ settings: { compaction: { keepRecentTokens: 1 } } });
+	await startSession(page, "first");
+	await expect(transcript(page).getByText("Echo: first")).toBeVisible();
+	await send(page, "second");
+	await expect(transcript(page).getByText("Echo: second")).toBeVisible();
+
+	await page.getByRole("button", { name: "Session menu" }).click();
+	await page.getByRole("menu", { name: "Session menu" }).getByRole("menuitem", { name: "Compact" }).click();
+	// New messages wait while the context is compacted, and go out when it is done.
+	await expect(page.getByText("Compacting context… new messages wait")).toBeVisible();
+	await send(page, "third");
+	await expect(page.getByRole("list", { name: "Waiting messages" })).toHaveText(/Queued\s*third/);
+	const summary = transcript(page).getByText(/^Compacted from \d+(\.\d)?k? tokens$/);
+	await expect(summary).toBeVisible();
+	await expect(transcript(page).getByText("Echo: third")).toBeVisible();
+	await expect(page.getByText("Compacting context… new messages wait")).toBeHidden();
+	await transcript(page).getByRole("button", { name: "Show summary" }).click();
+	await expect(transcript(page).getByText("Try Diffra Desktop end to end.").first()).toBeVisible();
+
+	await send(page, "flaky");
+	await expect(page.getByText(/529 overloaded · retrying \(1\/3\) in \ds/)).toBeVisible();
+	await expect(transcript(page).getByText("Recovered after a retry.")).toBeVisible({ timeout: 15_000 });
+	await expect(transcript(page).getByText("Retrying (1/3) in 2s · 529 overloaded")).toBeVisible();
+	await expect(page.getByText(/retrying \(1\/3\)/)).toBeHidden();
+
+	const replies = transcript(page).getByRole("button", { name: "Fork a new session from here" });
+	await expect(transcript(page).getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
+	await replies.first().click();
+	await expect(transcript(page).getByText("Echo: first")).toBeVisible();
+	await expect(transcript(page).getByText("Echo: second")).toBeHidden();
+	await expect(sidebar(page).getByRole("button", { name: "first" })).toHaveCount(2);
+
+	await page.getByRole("button", { name: "Session menu" }).click();
+	await page
+		.getByRole("menu", { name: "Session menu" })
+		.getByRole("menuitem", { name: "Fork from a message…" })
+		.click();
+	const dialog = page.getByRole("dialog", { name: "Fork from a message" });
+	await dialog.getByRole("option", { name: "first" }).click();
+	await expect(dialog).toBeHidden();
+	await expect(box(page)).toHaveValue("first");
+	await expect(transcript(page).locator(".umsg")).toHaveCount(0);
+	expect(errors).toEqual([]);
+	await close();
+});

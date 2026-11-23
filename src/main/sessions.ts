@@ -3,8 +3,10 @@
 // the session menu, the palette and the new-session page ask for.
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import type { ImageContent, TextContent } from "@diffra-ai/ai";
 import { SessionManager } from "@diffra-ai/cli";
 import type {
+	ForkPoint,
 	ImportPreview,
 	OpenResult,
 	RunLocation,
@@ -153,6 +155,52 @@ export class SessionDirectory {
 		return this.options.host.adopt(workspaceId, SessionManager.forkFrom(path, cwd));
 	}
 
+	/** The user messages a session can be forked before, oldest first; an open session's from its current branch. */
+	forkPoints(id: string): ForkPoint[] {
+		const { host } = this.options;
+		if (host.isOpen(id)) return host.forkPoints(id);
+		return SessionManager.open(this.requireEntry(id).path)
+			.getBranch()
+			.flatMap((entry) =>
+				entry.type === "message" && entry.message.role === "user"
+					? [{ entryId: entry.id, text: userText(entry.message.content) }]
+					: [],
+			);
+	}
+
+	/**
+	 * Forks a session into a new one and opens it: before a user message (the fork ends where that message
+	 * was, and its text comes back for the composer), or at a reply. The session forked from stays as it was,
+	 * running or not, as with Clone.
+	 */
+	async fork(
+		id: string,
+		entryId: string,
+		position: "before" | "at",
+	): Promise<{ sessionId: string; text: string | null }> {
+		const { workspaceId, cwd, path } = this.locate(id);
+		if (!path || !existsSync(path))
+			throw new Error("This session has not been saved yet. Send a message before forking it.");
+		const source = SessionManager.open(path);
+		const entry = source.getEntry(entryId);
+		if (!entry) throw new Error(`No entry ${entryId} to fork from.`);
+		if (position === "at") {
+			source.createBranchedSession(entry.id);
+			return { sessionId: await this.options.host.adopt(workspaceId, source), text: null };
+		}
+		if (entry.type !== "message" || entry.message.role !== "user")
+			throw new Error("Only a user message can be forked before.");
+		const text = userText(entry.message.content);
+		if (entry.parentId) {
+			source.createBranchedSession(entry.parentId);
+			return { sessionId: await this.options.host.adopt(workspaceId, source), text };
+		}
+		// Before the first message there is nothing to keep: a new session that names this one as its parent.
+		const fresh = SessionManager.create(cwd, source.getSessionDir());
+		fresh.newSession({ parentSession: path });
+		return { sessionId: await this.options.host.adopt(workspaceId, fresh), text };
+	}
+
 	/** Moves a session's file and its file snapshots to the system trash. A running session must stop first. */
 	async delete(id: string): Promise<void> {
 		const { host, catalog, store } = this.options;
@@ -299,6 +347,13 @@ export async function previewImport(file: string): Promise<ImportPreview> {
 		if (entry.type === "session" && "cwd" in entry && typeof entry.cwd === "string") cwd = entry.cwd;
 	}
 	return { file, messages, cwd };
+}
+
+// The text of a user message, without its images.
+function userText(content: string | ReadonlyArray<TextContent | ImageContent>): string {
+	return typeof content === "string"
+		? content
+		: content.map((part) => (part.type === "text" ? part.text : "")).join("");
 }
 
 async function locationFolder(workspace: StoredWorkspace, location: RunLocation): Promise<string> {

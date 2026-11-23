@@ -17,7 +17,7 @@ import {
 	shell,
 } from "electron";
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
-import type { Platform } from "../shared/ipc.ts";
+import type { DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { FileIndex } from "./file-index.ts";
@@ -57,6 +57,8 @@ export interface AppOptions {
 	trash?: (path: string) => Promise<void>;
 	/** Opens an http or https URL in the system browser; the end-to-end entry records it instead. */
 	openExternal?: (url: string) => void;
+	/** Opens a file or folder in the system's app for it, resolving to an error message or ""; recorded in e2e. */
+	openPath?: (path: string) => Promise<string>;
 	/** Extensions every session loads besides the CLI's built-in ones; the end-to-end entry adds a test extension. */
 	extensions?: InlineExtension[];
 	/** Shows a system notification; the end-to-end entry records it instead. */
@@ -74,6 +76,8 @@ const rendererHtml = join(here, "../renderer/index.html");
 const appUrlPrefix = rendererUrl ?? pathToFileURL(join(here, "../renderer/")).href;
 // A window that gains focus re-reads the session files at most this often, to show sessions the CLI made.
 const REFRESH_ON_FOCUS_MS = 30_000;
+// `@` in the composer lists this many files and folders.
+const COMPLETION_LIMIT = 12;
 
 /** Starts the app; the process quits instead when another instance already runs. */
 export function startApp(options: AppOptions): void {
@@ -90,6 +94,7 @@ function start(options: AppOptions): void {
 	let mainWindow: BrowserWindow | undefined;
 	const dialogs: AppDialogs = { ...systemDialogs, ...options.dialogs };
 	const openExternal = options.openExternal ?? ((url: string) => void shell.openExternal(url));
+	const openPath = options.openPath ?? ((path: string) => shell.openPath(path));
 	const openIfWeb = (url: string) => {
 		if (url.startsWith("https://") || url.startsWith("http://")) openExternal(url);
 	};
@@ -186,16 +191,21 @@ function start(options: AppOptions): void {
 					return models.outcome(providerId, refreshed);
 				},
 			});
+			const files = new FileIndex();
 			const directory = new SessionDirectory({
 				store,
 				host,
 				catalog: new SessionCatalog(),
-				files: new FileIndex(),
+				files,
 				trash: options.trash ?? ((path) => shell.trashItem(path)),
 				onChange: () => publish(),
 			});
 			const workspacesStream = new Stream("workspaces", null, () => directory.snapshot());
 			const publish = () => workspacesStream.publish(directory.snapshot());
+			const desktopSettings = (): DesktopSettings => ({
+				transcriptDetail: store.state.settings.transcriptDetail ?? "normal",
+			});
+			const settingsStream = new Stream("settings", null, desktopSettings);
 			stopSessionsBeforeQuit(host);
 			// Only the file this window picked may be imported.
 			const pickedImports = new WeakMap<BrowserWindow, string>();
@@ -245,12 +255,12 @@ function start(options: AppOptions): void {
 				"session.relocate": async ({ sessionId, workspaceId, how }) => ({
 					sessionId: await directory.relocate(sessionId, workspaceId, how),
 				}),
-				"session.prompt": ({ sessionId, text }) => {
-					host.prompt(sessionId, text);
+				"session.prompt": ({ sessionId, text, images }) => {
+					host.prompt(sessionId, text, images);
 					return null;
 				},
-				"session.followUp": ({ sessionId, text }) => {
-					host.followUp(sessionId, text);
+				"session.followUp": ({ sessionId, text, images }) => {
+					host.followUp(sessionId, text, images);
 					return null;
 				},
 				"session.abort": async ({ sessionId }) => {
@@ -290,7 +300,7 @@ function start(options: AppOptions): void {
 				},
 				"session.details": ({ sessionId }) => directory.details(sessionId),
 				"session.openFolder": async ({ sessionId }) => {
-					const error = await shell.openPath(directory.cwd(sessionId));
+					const error = await openPath(directory.cwd(sessionId));
 					if (error) throw new Error(error);
 					return null;
 				},
@@ -309,7 +319,7 @@ function start(options: AppOptions): void {
 				"session.explainDecision": ({ sessionId, decisionId }) => host.explainDecision(sessionId, decisionId),
 				"session.openPlanFile": async ({ sessionId, decisionId }) => {
 					// The path comes from main's own decision, never from the renderer.
-					const error = await shell.openPath(host.planFile(sessionId, decisionId));
+					const error = await openPath(host.planFile(sessionId, decisionId));
 					if (error) throw new Error(error);
 					return null;
 				},
@@ -320,6 +330,31 @@ function start(options: AppOptions): void {
 				"session.leavePlanMode": ({ sessionId }) => {
 					host.leavePlanMode(sessionId);
 					return null;
+				},
+				"session.compact": ({ sessionId, instructions }) => {
+					host.compact(sessionId, instructions);
+					return null;
+				},
+				"session.cancelActivity": ({ sessionId }) => {
+					host.cancelActivity(sessionId);
+					return null;
+				},
+				"session.undoTurn": ({ sessionId, turnId }) => host.undoTurn(sessionId, turnId),
+				"session.openTurnFile": async ({ sessionId, turnId, path }) => {
+					// The path comes from the session's own record of the turn, never from the renderer.
+					const error = await openPath(host.turnFile(sessionId, turnId, path));
+					if (error) throw new Error(error);
+					return null;
+				},
+				"session.forkPoints": ({ sessionId }) => directory.forkPoints(sessionId),
+				"session.fork": ({ sessionId, entryId, position }) => directory.fork(sessionId, entryId, position),
+				"session.commands": ({ sessionId }) => host.commands(sessionId),
+				"files.complete": ({ scope, query }) => {
+					const folder =
+						scope.kind === "session"
+							? directory.cwd(scope.sessionId)
+							: requireWorkspace(store, scope.workspaceId).folder;
+					return files.complete(folder, query, COMPLETION_LIMIT);
 				},
 				"models.list": ({ sessionId }) => (sessionId ? host.models(sessionId) : models.models()),
 				"models.refresh": async ({ sessionId }) => {
@@ -367,6 +402,11 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"settings.permissions": () => permissions.read(),
+				"settings.setTranscriptDetail": ({ detail }) => {
+					store.update((state) => ({ ...state, settings: { ...state.settings, transcriptDetail: detail } }));
+					settingsStream.publish(desktopSettings());
+					return null;
+				},
 				"settings.setApprovalMode": async ({ mode }) => {
 					await permissions.setApprovalMode(mode);
 					await host.reloadSettings();
@@ -426,6 +466,7 @@ function start(options: AppOptions): void {
 				if (stream === "commands") return commandStreams.get(contentsId);
 				if (stream === "workspaces") return workspacesStream;
 				if (stream === "models") return models.stream;
+				if (stream === "settings") return settingsStream;
 				if (stream === "session" && typeof key === "string") return host.stream(key);
 				if (stream === "signIn" && typeof key === "string") return signIns.stream(key);
 				return undefined;

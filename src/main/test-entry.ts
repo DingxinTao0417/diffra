@@ -2,9 +2,10 @@
 // providers whose sign-ins run every step the sign-in dialog shows, system dialogs answered from the
 // environment (DIFFRA_E2E_FOLDER for the folder picker, DIFFRA_E2E_SAVE_DIR for exports, DIFFRA_E2E_IMPORT for
 // the file to import), deletions that remove the files instead of filling the user's system trash, browser
-// links and system notifications recorded instead of shown, and a test extension whose commands ask what
-// extensions can ask (/e2e-pick, /e2e-confirm, /e2e-input, /e2e-editor, /e2e-approval <case>, /e2e-two,
-// /e2e-later). DIFFRA_E2E_NO_MODELS leaves the faux models out, for the "no models yet" state.
+// links, opened files and system notifications recorded instead of shown, and a test extension whose commands
+// ask what extensions can ask (/e2e-pick, /e2e-confirm, /e2e-input, /e2e-editor, /e2e-approval <case>,
+// /e2e-two, /e2e-later). DIFFRA_E2E_NO_MODELS leaves the faux models out, for the "no models yet" state, and
+// DIFFRA_E2E_SLOW_START slows sessions down as they start.
 // electron-vite builds it only in e2e mode; it is never packaged.
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -14,6 +15,8 @@ import {
 	type AssistantMessage,
 	type FauxModelDefinition,
 	fauxAssistantMessage,
+	fauxText,
+	fauxThinking,
 	fauxToolCall,
 	type JsonObject,
 	type OAuthCredential,
@@ -63,12 +66,67 @@ const QUESTIONS: JsonObject[] = [
 	},
 ];
 
+// The tool calls "steps" makes in one message: one of each kind of step the transcript names.
+const STEPS: Array<[string, JsonObject]> = [
+	["read", { path: "hello.txt", offset: 1, limit: 1 }],
+	["grep", { pattern: "hello" }],
+	["find", { pattern: "*.txt" }],
+	["ls", {}],
+	["bash", { command: "echo steps" }],
+	["bash", { command: "exit 3" }],
+	[
+		"todo_write",
+		{
+			todos: [
+				{ content: "Map the steps", status: "completed", id: "1" },
+				{ content: "Name them", status: "in_progress", id: "2" },
+				{ content: "Check them", status: "pending", id: "3" },
+			],
+		},
+	],
+	["mcp__github__create_issue", { title: "Desktop: MCP page" }],
+];
+
+// Long enough to stream for about a second: time to see the compaction and send a message that waits for it.
+const SUMMARY = [
+	"## Goal",
+	"Try Diffra Desktop end to end.",
+	"",
+	"## Progress",
+	"The faux model answered every message.",
+	"",
+	"## Details",
+	...Array.from({ length: 8 }, (_, index) => `- Step ${index + 1} of the session ran as the test expected it to run.`),
+].join("\n");
+
+const CODE = [
+	"The fix in TypeScript:",
+	"",
+	"```ts",
+	"export function listDone(todos: Todo[]): Todo[] {",
+	"  return todos.filter((todo) => todo.done); // was !todo.done",
+	"}",
+	"```",
+	"",
+	"Then run the tests:",
+	"",
+	"```bash",
+	'npm test -- --grep "listDone"',
+	"```",
+].join("\n");
+
+// "flaky" fails with an overload every other time it is asked, so the SDK retries it once.
+let flakyCalls = 0;
+
 /**
- * Answers by the last message: "read <file>" calls the read tool, "run <command>" the bash tool, "edit <file>
- * <old> <new>" the edit tool, "write <file>" the write tool, "ask questions" asks two questions, "plan <title>"
- * presents a plan, "slow" streams for a while, "fail" fails. A tool's result is answered with what it said.
- * Explain's side request gets an explanation, unless the call it explains is "run unexplainable". The
- * reminders plan mode adds after the conversation are skipped.
+ * Answers by the last message: "read <file>" calls the read tool (also "read @<file>"), "run <command>" the bash
+ * tool, "edit <file> <old> <new>" the edit tool, "write <file>" the write tool, "ask questions" asks two
+ * questions, "plan <title>" presents a plan, "steps" calls a tool of each step kind, "delegate <task>" a
+ * subagent, "think <topic>" thinks before answering, "code" answers with code blocks, "flaky" fails once with an
+ * overload, "slow" streams for a while, "fail" fails. A tool's result is answered with what it said, a message
+ * with images with how many it got. Explain's side request gets an explanation, unless the call it explains is
+ * "run unexplainable", and a compaction's request gets a summary. The reminders plan mode adds after the
+ * conversation are skipped.
  */
 function respond(context: TranscriptContext): AssistantMessage {
 	const system = context.messages.find((message) => message.role === "system");
@@ -80,15 +138,57 @@ function respond(context: TranscriptContext): AssistantMessage {
 			return fauxAssistantMessage("", { stopReason: "error", errorMessage: "No explanation" });
 		return fauxAssistantMessage("Prints text in the project folder. Nothing on disk changes.");
 	}
+	if (system && text(system.content).startsWith("You are a context summarization assistant")) {
+		return fauxAssistantMessage(SUMMARY);
+	}
 	if (last?.role === "toolResult") {
 		const result = text(last.content).trim();
+		const turn = context.messages.slice(context.messages.findLastIndex((message) => message.role === "user") + 1);
+		if (turn.some((message) => message.role === "toolResult" && message.toolName === "todo_write")) {
+			return fauxAssistantMessage("Steps done.");
+		}
 		if (last.toolName === "read") return fauxAssistantMessage(`The file says: ${result}`);
 		return fauxAssistantMessage(last.isError ? `The tool failed: ${result}` : `Tool result: ${result}`);
 	}
-	const prompt = last?.role === "user" ? text(last.content) : "";
+	const prompt =
+		last?.role === "user" ? text(last.content).replace(/\n*<file name="[^"]*">[\s\S]*?<\/file>/g, "") : "";
+	const images =
+		last?.role === "user" && typeof last.content !== "string"
+			? last.content.filter((part) => part.type === "image").length
+			: 0;
+	if (images > 0) return fauxAssistantMessage(`Echo: ${prompt} · ${images === 1 ? "1 image" : `${images} images`}`);
 	const call = (name: string, args: JsonObject) =>
 		fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
-	const read = /^read (\S+)/.exec(prompt);
+	if (prompt === "steps") {
+		return fauxAssistantMessage(
+			STEPS.map(([name, args]) => fauxToolCall(name, args)),
+			{ stopReason: "toolUse" },
+		);
+	}
+	const delegate = /^delegate (.+)$/.exec(prompt);
+	if (delegate?.[1]) {
+		return call("agent", {
+			description: delegate[1],
+			prompt: delegate[1],
+			subagent_type: "Explore",
+			run_in_background: false,
+		});
+	}
+	const think = /^think (.+)$/.exec(prompt);
+	if (think?.[1]) {
+		return fauxAssistantMessage([
+			fauxThinking(`Weighing ${think[1]}.\nThe ids start at 1, so the index is off by one.`),
+			fauxText(`Thought about ${think[1]}.`),
+		]);
+	}
+	if (prompt === "code") return fauxAssistantMessage(CODE);
+	if (prompt.startsWith("flaky")) {
+		flakyCalls += 1;
+		if (flakyCalls % 2 === 1)
+			return fauxAssistantMessage("", { stopReason: "error", errorMessage: "529 overloaded" });
+		return fauxAssistantMessage("Recovered after a retry.");
+	}
+	const read = /^read @?(\S+)/.exec(prompt);
 	if (read?.[1]) return call("read", { path: read[1] });
 	const run = /^run (.+)$/s.exec(prompt);
 	if (run?.[1]) return call("bash", { command: run[1] });
@@ -228,6 +328,8 @@ const opened: string[] = [];
 (globalThis as { diffraE2eOpened?: string[] }).diffraE2eOpened = opened;
 const notices: Notice[] = [];
 (globalThis as { diffraE2eNotices?: Notice[] }).diffraE2eNotices = notices;
+const openedPaths: string[] = [];
+(globalThis as { diffraE2eOpenedPaths?: string[] }).diffraE2eOpenedPaths = openedPaths;
 
 // Approvals the real flows reach only with a classifier model, a hook script or a sandbox helper.
 function approvalCase(name: string): ApprovalRequest {
@@ -283,6 +385,8 @@ function approvalCase(name: string): ApprovalRequest {
 const e2eDialogs: InlineExtension = {
 	name: "e2e-dialogs",
 	factory: (diffra) => {
+		// DIFFRA_E2E_SLOW_START makes sessions take two seconds to start, to see the composer while they do.
+		if (process.env.DIFFRA_E2E_SLOW_START) diffra.on("session_start", () => sleep(2000));
 		diffra.registerCommand("e2e-pick", {
 			handler: async (args, ctx) => {
 				const timeout = Number(args.trim()) || 30_000;
@@ -350,6 +454,10 @@ startApp({
 	},
 	trash: (path) => rm(path, { recursive: true, force: true }),
 	openExternal: (url) => opened.push(url),
+	openPath: async (path) => {
+		openedPaths.push(path);
+		return "";
+	},
 	extensions: [e2eDialogs],
 	notify: (notice) => notices.push(notice),
 });

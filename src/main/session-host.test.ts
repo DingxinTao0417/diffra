@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	type AssistantMessage,
 	type FauxProviderHandle,
 	type FauxResponseStep,
 	fauxAssistantMessage,
@@ -11,7 +12,7 @@ import {
 import { builtInExtensions, type InlineExtension, ModelRuntime } from "@diffra-ai/cli";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Decision } from "../shared/decisions.ts";
-import { applySessionEvent, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
+import { applySessionEvent, type SessionEvent, type SessionSnapshot, type TranscriptItem } from "../shared/session.ts";
 import { translate } from "../shared/strings.ts";
 import { ModelSettings } from "./model-settings.ts";
 import { SessionHost } from "./session-host.ts";
@@ -77,6 +78,11 @@ async function opened(view: { current: () => SessionSnapshot }): Promise<Decisio
 	return decision;
 }
 
+/** The transcript without the rows that close a turn (the files it edited, the reply's actions). */
+function shown(snapshot: SessionSnapshot): TranscriptItem[] {
+	return snapshot.items.filter((item) => item.kind !== "actions" && item.kind !== "turn_files");
+}
+
 /** Subscribes like a window would and keeps every event it receives. */
 function watch(target: SessionHost, id: string) {
 	const stream = target.stream(id);
@@ -105,23 +111,29 @@ describe("SessionHost", () => {
 		const view = watch(host, id);
 		host.prompt(id, "read hello.txt");
 		// prompt() returns before the run starts; wait for its last answer, then for the run to settle.
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "The file says hello." }), {
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "The file says hello." }), {
 			timeout: 10_000,
 		});
 		await vi.waitFor(() => expect(view.current().running).toBe(false));
 		const snapshot = view.current();
+		const reply = snapshot.items.at(-1);
 		expect(snapshot.items).toEqual([
-			{ kind: "user", id: expect.any(String), text: "read hello.txt", images: 0 },
+			{ kind: "user", id: expect.any(String), text: "read hello.txt", images: 0, files: [], skill: null },
 			{
 				kind: "tool",
 				id: expect.any(String),
-				name: "read",
-				summary: "hello.txt",
+				step: { kind: "read", path: "hello.txt", lines: null },
 				status: "done",
 				output: expect.stringContaining("hello from the file"),
+				startedAt: expect.any(Number),
+				durationMs: expect.any(Number),
 			},
 			{ kind: "text", id: expect.any(String), text: "The file says hello." },
+			{ kind: "actions", id: expect.any(String), entryId: expect.any(String), at: expect.any(Number) },
 		]);
+		// The reply's row forks at the reply's entry on the branch.
+		const entry = host.forkPoints(id).length === 1 && reply?.kind === "actions" ? reply.entryId : "";
+		expect(entry).not.toBe("");
 		// What the window received, applied to its snapshot, is exactly what main holds.
 		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(snapshot);
 		expect(snapshot.model).toMatchObject({ provider: "faux" });
@@ -153,7 +165,7 @@ describe("SessionHost", () => {
 		host.followUp(id, "later");
 		await vi.waitFor(() => expect(view.current().queue).toEqual({ steering: ["now"], followUp: ["later"] }));
 		await vi.waitFor(() => expect(host.list()[0]?.state).toBe("idle"), { timeout: 20_000 });
-		const items = view.current().items;
+		const items = shown(view.current());
 		expect(items.filter((item) => item.kind === "user").map((item) => item.text)).toEqual(["start", "now", "later"]);
 		expect(items.at(-1)).toMatchObject({ kind: "text", text: "Followed up." });
 		expect(view.current().queue).toEqual({ steering: [], followUp: [] });
@@ -167,7 +179,7 @@ describe("SessionHost", () => {
 		await vi.waitFor(() => expect(view.current().running).toBe(true));
 		await host.abort(id);
 		await vi.waitFor(() => expect(view.current().running).toBe(false));
-		expect(view.current().items.at(-1)).toMatchObject({ kind: "notice", level: "info", text: "Stopped" });
+		expect(shown(view.current()).at(-1)).toMatchObject({ kind: "notice", level: "info", text: "Stopped" });
 		expect(host.list()[0]?.state).toBe("idle");
 	});
 
@@ -177,7 +189,7 @@ describe("SessionHost", () => {
 		const view = watch(host, id);
 		host.prompt(id, "go");
 		await vi.waitFor(() => expect(host.list()[0]?.state).toBe("failed"), { timeout: 10_000 });
-		expect(view.current().items.at(-1)).toMatchObject({ kind: "notice", level: "error", text: "boom" });
+		expect(shown(view.current()).at(-1)).toMatchObject({ kind: "notice", level: "error", text: "boom" });
 	});
 
 	it("binds extensions in desktop mode and asks what they ask in the decision area", async () => {
@@ -248,7 +260,7 @@ describe("SessionHost", () => {
 		});
 		expect(host.list()[0]?.state).toBe("waiting");
 		host.answerDecision(id, first.id, { kind: "approval", answer: { kind: "once" } });
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Wrote one." }), {
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Wrote one." }), {
 			timeout: 10_000,
 		});
 		expect(readFileSync(join(workspace.folder, "one.txt"), "utf8")).toBe("one.txt written");
@@ -256,12 +268,12 @@ describe("SessionHost", () => {
 		host.prompt(id, "write two");
 		const second = await opened(view);
 		host.answerDecision(id, second.id, { kind: "approval", answer: { kind: "always" } });
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Wrote two." }), {
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Wrote two." }), {
 			timeout: 10_000,
 		});
 		// Edits are allowed for the rest of the session without changing the mode.
 		host.prompt(id, "write three");
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Wrote three." }), {
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Wrote three." }), {
 			timeout: 10_000,
 		});
 		expect(view.current().decisions).toEqual([]);
@@ -286,16 +298,17 @@ describe("SessionHost", () => {
 		host.prompt(id, "write x");
 		const decision = await opened(view);
 		host.answerDecision(id, decision.id, { kind: "approval", answer: { kind: "deny", feedback: "use y.txt" } });
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Understood." }), {
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Understood." }), {
 			timeout: 10_000,
 		});
 		expect(view.current().items).toContainEqual({
 			kind: "tool",
 			id: "w1",
-			name: "write",
-			summary: "x.txt",
+			step: { kind: "write", path: "x.txt" },
 			status: "failed",
 			output: expect.stringContaining("The user said: use y.txt"),
+			startedAt: expect.any(Number),
+			durationMs: expect.any(Number),
 		});
 		expect(existsSync(join(workspace.folder, "x.txt"))).toBe(false);
 	}, 30_000);
@@ -338,9 +351,9 @@ describe("SessionHost", () => {
 		const file = decision.kind === "plan" ? decision.planFile : null;
 		expect(file).toBe(join(workspace.folder, ".diffra", "plans", "ipc-layer.md"));
 		expect(host.planFile(id, decision.id)).toBe(file);
-		expect(view.current().items.at(-1)).toMatchObject({ kind: "plan", id: "p1", status: { kind: "waiting" } });
+		expect(shown(view.current()).at(-1)).toMatchObject({ kind: "plan", id: "p1", status: { kind: "waiting" } });
 		host.answerDecision(id, decision.id, { kind: "plan", answer: { kind: "approve", mode: "auto", goal: false } });
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Implementing." }), {
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Implementing." }), {
 			timeout: 10_000,
 		});
 		expect(view.current().items).toContainEqual({
@@ -377,7 +390,7 @@ describe("SessionHost", () => {
 		expect(decision).toMatchObject({ kind: "questions", questions: [{ question: "Which?", multiSelect: false }] });
 		expect(host.list()[0]?.state).toBe("question");
 		host.answerDecision(id, decision.id, { kind: "questions", answers: [{ kind: "options", labels: ["B"] }] });
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Thanks." }), {
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Thanks." }), {
 			timeout: 10_000,
 		});
 		expect(view.current().items).toContainEqual(
@@ -411,7 +424,7 @@ describe("SessionHost", () => {
 		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.prompt(id, "one");
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "First." }));
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "First." }));
 		host.prompt(id, "/fresh");
 		await vi.waitFor(() => expect(view.events.at(-1)).toMatchObject({ kind: "moved" }));
 		const moved = view.events.at(-1);
@@ -422,7 +435,7 @@ describe("SessionHost", () => {
 		const nextView = watch(host, next);
 		expect(nextView.initial.items).toEqual([]);
 		host.prompt(next, "two");
-		await vi.waitFor(() => expect(nextView.current().items.at(-1)).toMatchObject({ text: "Second." }));
+		await vi.waitFor(() => expect(shown(nextView.current()).at(-1)).toMatchObject({ text: "Second." }));
 		expect(host.list()[0]?.title).toBe("two");
 		expect(nextView.events.reduce(applySessionEvent, nextView.initial)).toEqual(nextView.current());
 	});
@@ -440,11 +453,12 @@ describe("SessionHost", () => {
 		const { host } = start([fauxAssistantMessage("Again.")]);
 		expect(await host.open(file, workspace.id)).toBe(id);
 		const view = watch(host, id);
+		expect(view.initial.items.map((item) => item.kind)).toEqual(["user", "text", "actions"]);
 		expect(view.initial.items.map((item) => (item.kind === "user" || item.kind === "text" ? item.text : ""))).toEqual(
-			["one", "First."],
+			["one", "First.", ""],
 		);
 		host.prompt(id, "two");
-		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Again." }));
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Again." }));
 	});
 
 	it("reports a run that ends while no window shows the session", async () => {
@@ -452,6 +466,209 @@ describe("SessionHost", () => {
 		const id = await host.create(workspace.id, workspace.folder);
 		host.prompt(id, "go");
 		await vi.waitFor(() => expect(unseen).toHaveBeenCalledWith(id), { timeout: 10_000 });
+	});
+});
+
+describe("SessionHost turns, compaction and messages", () => {
+	// A 1×1 PNG: the SDK decodes and resizes images before the model sees them.
+	const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+	function settings(extra: Record<string, unknown>) {
+		writeFileSync(
+			join(root, "agent", "settings.json"),
+			JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1", ...extra }),
+		);
+	}
+
+	async function settled(view: { current: () => SessionSnapshot }) {
+		await vi.waitFor(() => expect(view.current().items.at(-1)?.kind).toBe("actions"), { timeout: 10_000 });
+		await vi.waitFor(() => expect(view.current().running).toBe(false));
+	}
+
+	it("records the files each turn edited, refuses an undo that would lose a later change, and undoes", async () => {
+		const edit = (from: string, to: string) =>
+			fauxAssistantMessage([fauxToolCall("edit", { path: "hello.txt", edits: [{ oldText: from, newText: to }] })], {
+				stopReason: "toolUse",
+			});
+		const { host } = start([
+			edit("hello", "goodbye"),
+			fauxAssistantMessage("Edited."),
+			edit("goodbye", "farewell"),
+			fauxAssistantMessage("Edited again."),
+		]);
+		const file = join(workspace.folder, "hello.txt");
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "edit once");
+		await settled(view);
+		host.prompt(id, "edit twice");
+		await vi.waitFor(
+			() => expect(view.current().items.filter((item) => item.kind === "turn_files")).toHaveLength(2),
+			{
+				timeout: 10_000,
+			},
+		);
+		await settled(view);
+		const [first, second] = view.current().items.filter((item) => item.kind === "turn_files");
+		if (first?.kind !== "turn_files" || second?.kind !== "turn_files") throw new Error("No turn cards.");
+		expect(first).toMatchObject({
+			files: [{ path: "hello.txt", kind: "modified", additions: 1, deletions: 1, undoable: true }],
+			undone: false,
+		});
+		expect(readFileSync(file, "utf8")).toBe("farewell from the file");
+
+		expect(await host.undoTurn(id, first.turnId)).toEqual({
+			kind: "refused",
+			reason: "later-turn",
+			paths: ["hello.txt"],
+		});
+		writeFileSync(file, "changed by hand");
+		expect(await host.undoTurn(id, second.turnId)).toEqual({
+			kind: "refused",
+			reason: "changed-on-disk",
+			paths: ["hello.txt"],
+		});
+		writeFileSync(file, "farewell from the file");
+		expect(await host.undoTurn(id, second.turnId)).toEqual({ kind: "undone" });
+		expect(await host.undoTurn(id, first.turnId)).toEqual({ kind: "undone" });
+		expect(readFileSync(file, "utf8")).toBe("hello from the file");
+		expect(view.current().items.filter((item) => item.kind === "turn_files")).toMatchObject([
+			{ undone: true },
+			{ undone: true },
+		]);
+		expect(host.turnFile(id, first.turnId, "hello.txt")).toBe(file);
+		expect(() => host.turnFile(id, first.turnId, "other.txt")).toThrow("The turn changed no file other.txt.");
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	}, 30_000);
+
+	it("compacts the context into a summary row, shows the compaction meanwhile, and says when it fails", async () => {
+		settings({ compaction: { keepRecentTokens: 1 } });
+		// The summary takes a moment, long enough to send a message meanwhile.
+		const summary = () =>
+			new Promise<AssistantMessage>((resolve) =>
+				setTimeout(() => resolve(fauxAssistantMessage("## Goal\nTest the desktop.")), 300),
+			);
+		const { host } = start([
+			fauxAssistantMessage("First."),
+			fauxAssistantMessage("Second."),
+			summary,
+			summary,
+			fauxAssistantMessage("After."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "one");
+		await settled(view);
+		host.prompt(id, "two");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Second." }), {
+			timeout: 10_000,
+		});
+		await settled(view);
+		host.compact(id, "keep the goal");
+		// A message sent while the context is compacted waits in the queue until the compaction ends.
+		await vi.waitFor(() => expect(view.current().activity).toEqual({ kind: "compacting" }));
+		host.prompt(id, "after");
+		expect(view.current().queue.followUp).toEqual(["after"]);
+		await vi.waitFor(() => expect(view.current().items.some((item) => item.kind === "summary")).toBe(true), {
+			timeout: 10_000,
+		});
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "After." }), {
+			timeout: 10_000,
+		});
+		await settled(view);
+		expect(view.current().queue.followUp).toEqual([]);
+		expect(view.current().items.find((item) => item.kind === "summary")).toEqual({
+			kind: "summary",
+			id: expect.any(String),
+			source: "compaction",
+			text: expect.stringContaining("## Goal\nTest the desktop."),
+			tokensBefore: expect.any(Number),
+		});
+		expect(view.events).toContainEqual({ kind: "activity", activity: { kind: "compacting" } });
+		expect(view.current().activity).toEqual({ kind: "idle" });
+
+		host.compact(id, null);
+		await vi.waitFor(() =>
+			expect(view.current().items.at(-1)).toMatchObject({
+				kind: "notice",
+				level: "error",
+				text: /^Compaction failed/,
+			}),
+		);
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	}, 30_000);
+
+	it("retries a request that failed with an overload, with a retry line and the session retrying meanwhile", async () => {
+		settings({ retry: { baseDelayMs: 50 } });
+		const { host } = start([
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: "529 overloaded" }),
+			fauxAssistantMessage("Recovered."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "hello");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Recovered." }), {
+			timeout: 10_000,
+		});
+		expect(shown(view.current())).toContainEqual({
+			kind: "notice",
+			id: expect.any(String),
+			level: "warning",
+			text: "Retrying (1/3) in 1s · 529 overloaded",
+		});
+		expect(view.events).toContainEqual({
+			kind: "activity",
+			activity: expect.objectContaining({ kind: "retrying", attempt: 1, maxAttempts: 3, error: "529 overloaded" }),
+		});
+		expect(view.current().activity).toEqual({ kind: "idle" });
+	});
+
+	it("sends attached images to the model with the message, and names them in the transcript", async () => {
+		let images = -1;
+		const { host } = start([
+			(context) => {
+				const last = context.messages.findLast((message) => message.role === "user");
+				images =
+					last && typeof last.content !== "string"
+						? last.content.filter((part) => part.type === "image").length
+						: 0;
+				return fauxAssistantMessage("Seen.");
+			},
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, 'What is this?\n\n<file name="dot.png"></file>', [{ mimeType: "image/png", data: PIXEL }]);
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Seen." }), {
+			timeout: 10_000,
+		});
+		expect(images).toBe(1);
+		expect(view.current().items[0]).toEqual({
+			kind: "user",
+			id: expect.any(String),
+			text: "What is this?",
+			images: 1,
+			files: ["dot.png"],
+			skill: null,
+		});
+	});
+
+	it("lists the session's commands: its extensions' commands and prompt templates", async () => {
+		mkdirSync(join(root, "agent", "prompts"), { recursive: true });
+		writeFileSync(
+			join(root, "agent", "prompts", "fix-tests.md"),
+			"---\ndescription: Fix failing tests\n---\nFix them.",
+		);
+		const deploy: InlineExtension = (diffra) => {
+			diffra.registerCommand("deploy", { description: "Deploy the app", handler: async () => {} });
+		};
+		const { host } = start([], [deploy]);
+		const id = await host.create(workspace.id, workspace.folder);
+		expect(host.commands(id)).toEqual(
+			expect.arrayContaining([
+				{ name: "deploy", description: "Deploy the app", source: "extension", hint: null },
+				{ name: "fix-tests", description: "Fix failing tests", source: "prompt", hint: null },
+			]),
+		);
 	});
 });
 

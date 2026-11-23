@@ -1,5 +1,5 @@
-// Finds files by name in a workspace folder for the search palette: a bounded walk that skips version
-// control, dependencies and build output, kept for a short while so typing reuses one walk.
+// Finds files by name in a workspace folder for the search palette and `@` in the composer: a bounded walk
+// that skips version control, dependencies and build output, kept for a short while so typing reuses one walk.
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -23,6 +23,44 @@ export class FileIndex {
 			if (byName.length >= limit) break;
 		}
 		return [...byName, ...byFolder].slice(0, limit);
+	}
+
+	/**
+	 * Files and folders (`docs/`) for `@`: paths that start with the text first, then those whose last part
+	 * does, then those that contain it, shallow ones first. An empty text lists the folder's top level.
+	 */
+	async complete(folder: string, text: string, limit: number): Promise<Array<{ path: string; folder: boolean }>> {
+		const query = text.trim().toLowerCase().replaceAll("\\", "/");
+		const files = await this.files(folder);
+		const folders = new Set<string>();
+		for (const file of files) {
+			for (let end = file.indexOf("/"); end !== -1; end = file.indexOf("/", end + 1))
+				folders.add(file.slice(0, end + 1));
+		}
+		const rank = (path: string): number => {
+			const lower = path.toLowerCase();
+			const name = lower.slice(lower.lastIndexOf("/", lower.length - 2) + 1);
+			if (lower.startsWith(query)) return 0;
+			if (name.startsWith(query)) return 1;
+			return lower.includes(query) ? 2 : -1;
+		};
+		const depth = (path: string) => path.split("/").filter(Boolean).length;
+		return [
+			...[...folders].map((path) => ({ path, folder: true })),
+			...files.map((path) => ({ path, folder: false })),
+		]
+			.map((hit) => ({ hit, rank: query === "" ? (depth(hit.path) === 1 ? 0 : -1) : rank(hit.path) }))
+			.filter(({ rank }) => rank !== -1)
+			.sort(
+				(a, b) =>
+					a.rank - b.rank ||
+					depth(a.hit.path) - depth(b.hit.path) ||
+					// Among matches the shorter path is the closer one; the top level lists in name order.
+					(query === "" ? 0 : a.hit.path.length - b.hit.path.length) ||
+					a.hit.path.localeCompare(b.hit.path),
+			)
+			.slice(0, limit)
+			.map(({ hit }) => hit);
 	}
 
 	private async files(folder: string): Promise<string[]> {

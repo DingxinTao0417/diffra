@@ -1,78 +1,188 @@
 // The message box: Enter sends; while a run goes on Enter steers it, Alt Enter queues for after it, and
 // Stop ends it. Messages waiting to steer or follow show above the box, and an approval or an extension's
-// question docks above it while the box waits. In a session, ＋ and Shift Tab switch plan mode on and off
-// (the plan chip also ends it), and the approval control picks the tier. The model control opens the model
-// menu, also with Ctrl L (Cmd L on macOS).
-import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from "react";
+// question docks above it while the box waits. ＋ attaches files (also Ctrl U, a paste or a drop anywhere on
+// the window) and, in a session, switches plan mode (also Shift Tab) and starts a goal, a skill or a prompt
+// template; `/` and `@` complete commands and files. Attached images get a warning when the model can't read
+// them. The approval control picks the tier; the model control opens the model menu, also with Ctrl L.
+import {
+	type ClipboardEvent,
+	type KeyboardEvent,
+	type ReactElement,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import type { SessionQueue } from "../../shared/session.ts";
 import { MODE_KEYS } from "../decision/approval-text.ts";
 import { useT } from "../i18n.tsx";
-import { Menu } from "../ui/Menu.tsx";
+import { Menu, type MenuEntry } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
 import { ApprovalControl, type ApprovalControls } from "./ApprovalControl.tsx";
+import { type AttachFailure, type Attachment, foldPaste, type Outgoing, outgoing, readFiles } from "./attachments.ts";
+import { CompletionList, type CompletionSource, type Edit, useCompletion } from "./Completion.tsx";
+import type { CommandOption } from "./commands.ts";
 
-/** The model control: its text ("opus-5-5 · High") and what opens the model menu above it. */
+/** The model control: its text ("opus-5-5 · High"), what opens the model menu, and whether it reads images. */
 export interface ModelControl {
 	text: string;
 	open: (anchor: PopoverAnchor) => void;
+	/** The model's id, for the warning about images; null when no model is known yet. */
+	id: string | null;
+	image: boolean;
 }
+
+type PlusMenu = { kind: "main" | "skills" | "prompts"; anchor: PopoverAnchor };
 
 export function Composer({
 	disabled,
+	starting,
 	queue,
 	model,
 	approval,
 	dock,
+	status,
 	replaced,
 	run,
+	completion,
+	draft,
+	onTyped,
 	onSend,
 }: {
 	disabled: boolean;
+	/** The session is being created or opened: typing works, sending waits. */
+	starting: boolean;
 	queue: SessionQueue | null;
 	model: ModelControl | null;
 	/** The session's approval mode; null on the new-session page, where the default mode applies. */
 	approval: ApprovalControls | null;
 	/** What docks above the box (an approval, an extension's question); the box waits while it is there. */
 	dock: ReactElement | null;
+	/** Notes over the box: a compaction or a retry with its Cancel, the files a run changes. */
+	status: ReactElement | null;
 	/** The dock takes the box's place (questions, a plan approval); what was typed stays for later. */
 	replaced: boolean;
 	/** Set while a run goes on. */
-	run: { onQueue: (text: string) => void; onStop: () => void } | null;
-	onSend: (text: string) => void;
+	run: { onQueue: (message: Outgoing) => void; onStop: () => void } | null;
+	/** What `/` and `@` complete from; null where there is nothing to complete. */
+	completion: CompletionSource | null;
+	/** Text the box starts with, such as the message a fork was made before. */
+	draft: string;
+	/** Hears what is in the box, as it changes. */
+	onTyped?: (text: string) => void;
+	onSend: (message: Outgoing) => void;
 }) {
 	const t = useT();
-	const [text, setText] = useState("");
-	const [plus, setPlus] = useState<PopoverAnchor | null>(null);
+	const [text, setText] = useState(draft);
+	const [caret, setCaret] = useState(draft.length);
+	const [attachments, setAttachments] = useState<Attachment[]>([]);
+	const [failures, setFailures] = useState<AttachFailure[]>([]);
+	const [plus, setPlus] = useState<PlusMenu | null>(null);
+	const [commands, setCommands] = useState<CommandOption[]>([]);
 	const control = useRef<HTMLButtonElement>(null);
+	const input = useRef<HTMLTextAreaElement>(null);
+	const picker = useRef<HTMLInputElement>(null);
+	// Where the caret goes after a completion rewrote the text.
+	const pendingCaret = useRef<number | null>(null);
 	const waiting = dock !== null;
-	const ready = text.trim() !== "" && !disabled && !waiting;
+	const message = outgoing(text, attachments);
+	const ready = message !== null && !disabled && !waiting && !starting;
 	const open = model?.open;
 	const planning = approval?.state.mode === "plan";
+	const blind =
+		model !== null && model.id !== null && !model.image && attachments.some((item) => item.kind === "image");
+	const complete = useCompletion(waiting ? null : completion, { text, caret });
 	const togglePlan = () => {
 		if (planning) approval?.leavePlan();
 		else approval?.setMode("plan");
 	};
 
+	useEffect(() => onTyped?.(text), [text, onTyped]);
+
+	useLayoutEffect(() => {
+		const element = input.current;
+		if (element && pendingCaret.current !== null) {
+			element.setSelectionRange(pendingCaret.current, pendingCaret.current);
+			pendingCaret.current = null;
+		}
+	});
+
+	const attach = (files: readonly File[]) => {
+		readFiles(files)
+			.then(({ attached, failed }) => {
+				setAttachments((current) => [...current, ...attached]);
+				setFailures(failed);
+			})
+			.catch((error: unknown) => console.error("Attaching failed", error));
+	};
+
+	// Ctrl L opens the model menu and Ctrl U attaches (Cmd on macOS).
 	useEffect(() => {
-		if (!open) return;
 		const onKey = (event: globalThis.KeyboardEvent) => {
 			const mod = window.diffra.platform === "darwin" ? event.metaKey : event.ctrlKey;
-			if (!mod || event.key.toLowerCase() !== "l" || !control.current) return;
-			event.preventDefault();
-			open({ kind: "above", rect: control.current.getBoundingClientRect() });
+			const key = event.key.toLowerCase();
+			if (!mod || (key !== "l" && key !== "u")) return;
+			if (key === "l" && open && control.current) {
+				event.preventDefault();
+				open({ kind: "above", rect: control.current.getBoundingClientRect() });
+			}
+			if (key === "u" && !waiting && !replaced) {
+				event.preventDefault();
+				picker.current?.click();
+			}
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	}, [open]);
+	}, [open, waiting, replaced]);
 
-	const submit = (queueIt: boolean) => {
-		if (!ready) return;
+	// Files dropped anywhere on the window are attached; the window never opens them.
+	const attachDropped = useRef(attach);
+	attachDropped.current = attach;
+	useEffect(() => {
+		const onDragOver = (event: DragEvent) => {
+			if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+		};
+		const onDrop = (event: DragEvent) => {
+			const files = [...(event.dataTransfer?.files ?? [])];
+			if (files.length === 0) return;
+			event.preventDefault();
+			if (!waiting && !replaced) attachDropped.current(files);
+		};
+		window.addEventListener("dragover", onDragOver);
+		window.addEventListener("drop", onDrop);
+		return () => {
+			window.removeEventListener("dragover", onDragOver);
+			window.removeEventListener("drop", onDrop);
+		};
+	}, [waiting, replaced]);
+
+	const edit = (next: Edit) => {
+		setText(next.text);
+		setCaret(next.caret);
+		pendingCaret.current = next.caret;
+		input.current?.focus();
+	};
+
+	// `typed` is the text a picked command just put in the box, which the state does not hold yet.
+	const submit = (queueIt: boolean, typed = text) => {
+		const sent = outgoing(typed, attachments);
+		if (!sent || disabled || waiting || starting) return;
 		setText("");
-		if (queueIt && run) run.onQueue(text.trim());
-		else onSend(text.trim());
+		setCaret(0);
+		setAttachments([]);
+		setFailures([]);
+		if (queueIt && run) run.onQueue(sent);
+		else onSend(sent);
 	};
 
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		const completed = complete.keyDown(event);
+		if (completed?.kind === "handled") return;
+		if (completed?.kind === "picked") {
+			if (completed.send) submit(event.altKey, completed.edit.text);
+			else edit(completed.edit);
+			return;
+		}
 		if (event.key === "Tab" && event.shiftKey && approval) {
 			event.preventDefault();
 			togglePlan();
@@ -84,6 +194,30 @@ export function Composer({
 		submit(event.altKey);
 	};
 
+	// Images in the clipboard are attached, and long text folds into a chip.
+	const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+		const files = [...event.clipboardData.files];
+		if (files.length > 0) {
+			event.preventDefault();
+			attach(files);
+			return;
+		}
+		const folded = foldPaste(event.clipboardData.getData("text/plain"));
+		if (folded) {
+			event.preventDefault();
+			setAttachments((current) => [...current, folded]);
+		}
+	};
+
+	const openPlus = (anchor: PopoverAnchor) => {
+		setPlus({ kind: "main", anchor });
+		completion
+			?.commands()
+			.then(setCommands)
+			.catch((error: unknown) => console.error("Listing the commands failed", error));
+	};
+	const insert = (command: string) => edit({ text: `/${command} ${text}`, caret: command.length + 2 });
+
 	const queued = queue
 		? [
 				...queue.steering.map((text) => ({ text, steer: true })),
@@ -92,6 +226,7 @@ export function Composer({
 		: [];
 	return (
 		<div className="composer">
+			{status}
 			{queued.length > 0 && (
 				<ul className="queue" aria-label={t("composer.queueLabel")}>
 					{queued.map((entry, index) => (
@@ -108,96 +243,248 @@ export function Composer({
 			)}
 			{dock}
 			{!replaced && (
-				<div className="cbox">
-					<textarea
-						className="cin"
-						rows={2}
-						aria-label={t("composer.label")}
-						placeholder={
-							waiting
-								? t("composer.placeholderWaiting")
-								: run
-									? t("composer.placeholderRunning")
-									: t("composer.placeholder")
-						}
-						value={text}
-						disabled={waiting}
-						onChange={(event) => setText(event.target.value)}
-						onKeyDown={onKeyDown}
-					/>
-					<div className="cbar">
-						{approval && (
+				<div className="cbox-wrap">
+					<CompletionList completion={complete} onPick={edit} />
+					<div className="cbox">
+						{attachments.length > 0 && (
+							<ul className="attachments" aria-label={t("composer.attachments")}>
+								{attachments.map((attachment) => (
+									<AttachmentChip
+										key={attachment.id}
+										attachment={attachment}
+										onRemove={() =>
+											setAttachments((current) => current.filter(({ id }) => id !== attachment.id))
+										}
+									/>
+								))}
+							</ul>
+						)}
+						<textarea
+							ref={input}
+							className="cin"
+							rows={2}
+							aria-label={t("composer.label")}
+							placeholder={
+								waiting
+									? t("composer.placeholderWaiting")
+									: run
+										? t("composer.placeholderRunning")
+										: t("composer.placeholder")
+							}
+							value={text}
+							disabled={waiting}
+							onChange={(event) => {
+								setText(event.target.value);
+								setCaret(event.target.selectionStart);
+							}}
+							onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+							onKeyDown={onKeyDown}
+							onPaste={onPaste}
+						/>
+						<input
+							ref={picker}
+							type="file"
+							multiple
+							hidden
+							aria-hidden="true"
+							tabIndex={-1}
+							onChange={(event) => {
+								attach([...(event.target.files ?? [])]);
+								event.target.value = "";
+							}}
+						/>
+						<div className="cbar">
 							<button
 								type="button"
 								className="btn ghost sm icon"
 								aria-label={t("composer.add")}
 								aria-haspopup="menu"
+								disabled={waiting}
 								onClick={(event) =>
-									setPlus({ kind: "above", rect: event.currentTarget.getBoundingClientRect() })
+									openPlus({ kind: "above", rect: event.currentTarget.getBoundingClientRect() })
 								}
 							>
 								＋
 							</button>
-						)}
-						{planning && (
 							<button
 								type="button"
-								className="plan-chip"
-								aria-label={t("composer.leavePlan")}
-								title={t("composer.leavePlan")}
-								onClick={approval?.leavePlan}
+								className="btn ghost sm"
+								aria-label={t("composer.attachMenu")}
+								disabled={waiting}
+								onClick={() => picker.current?.click()}
 							>
-								{t(MODE_KEYS.plan)} ✕
+								{t("composer.attach")}
 							</button>
-						)}
-						{approval && <ApprovalControl controls={approval} />}
-						<span className="sp" />
-						{model && (
-							<button
-								ref={control}
-								type="button"
-								className="ctl"
-								aria-haspopup="dialog"
-								aria-label={t("composer.model", { model: model.text })}
-								onClick={(event) =>
-									model.open({ kind: "above", rect: event.currentTarget.getBoundingClientRect() })
-								}
-							>
-								{model.text} ▾
-							</button>
-						)}
-						{run ? (
-							<button
-								type="button"
-								className="btn sm danger"
-								aria-label={t("composer.stop")}
-								onClick={run.onStop}
-							>
-								■ {t("composer.stop")}
-							</button>
-						) : (
-							<button type="button" className="btn sm primary" disabled={!ready} onClick={() => submit(false)}>
-								{t("composer.send")}
-							</button>
-						)}
+							{planning && (
+								<button
+									type="button"
+									className="plan-chip"
+									aria-label={t("composer.leavePlan")}
+									title={t("composer.leavePlan")}
+									onClick={approval?.leavePlan}
+								>
+									{t(MODE_KEYS.plan)} ✕
+								</button>
+							)}
+							{approval && <ApprovalControl controls={approval} />}
+							{starting ? (
+								<output className="row g4 grow xs muted">
+									<span className="spin" aria-hidden="true" />
+									{t("composer.starting")}
+								</output>
+							) : blind && model?.id ? (
+								<output className="xs warn grow">{t("composer.noImages", { model: model.id })}</output>
+							) : (
+								<span className="sp" />
+							)}
+							{model && (
+								<button
+									ref={control}
+									type="button"
+									className="ctl"
+									aria-haspopup="dialog"
+									aria-label={t("composer.model", { model: model.text })}
+									onClick={(event) =>
+										model.open({ kind: "above", rect: event.currentTarget.getBoundingClientRect() })
+									}
+								>
+									{model.text} ▾
+								</button>
+							)}
+							{run ? (
+								<button
+									type="button"
+									className="btn sm danger"
+									aria-label={t("composer.stop")}
+									onClick={run.onStop}
+								>
+									■ {t("composer.stop")}
+								</button>
+							) : (
+								<button
+									type="button"
+									className="btn sm primary"
+									disabled={!ready}
+									onClick={() => submit(false)}
+								>
+									{t("composer.send")}
+								</button>
+							)}
+						</div>
 					</div>
+					{failures.length > 0 && (
+						<p className="note warn sm attach-failed" role="alert">
+							{failures
+								.map(({ name, reason }) =>
+									t(reason === "too-large" ? "composer.tooLarge" : "composer.notText", { name }),
+								)
+								.join(" ")}
+						</p>
+					)}
 				</div>
 			)}
 			{plus && (
 				<Menu
-					anchor={plus}
+					// Skills and prompt templates replace the menu's entries: a new menu focuses its first one.
+					key={plus.kind}
+					anchor={plus.anchor}
 					label={t("composer.add")}
 					onClose={() => setPlus(null)}
-					entries={[
-						{
-							kind: "item",
-							label: planning ? t("composer.leavePlan") : t("composer.plan"),
-							hint: t("composer.planKey"),
-							onSelect: togglePlan,
-						},
-					]}
+					entries={plusEntries(plus, commands, t, {
+						attach: () => picker.current?.click(),
+						plan: approval ? { planning, toggle: togglePlan } : null,
+						insert,
+						open: (kind) => setPlus({ kind, anchor: plus.anchor }),
+					})}
 				/>
 			)}
 		</div>
 	);
+}
+
+function AttachmentChip({ attachment, onRemove }: { attachment: Attachment; onRemove: () => void }) {
+	const t = useT();
+	const name =
+		attachment.kind === "paste" ? t("composer.pasted", { count: String(attachment.lines) }) : attachment.name;
+	return (
+		<li className="attach">
+			{attachment.kind === "image" && (
+				<img
+					className="attach-thumb"
+					src={`data:${attachment.image.mimeType};base64,${attachment.image.data}`}
+					alt=""
+				/>
+			)}
+			<span className={attachment.kind === "file" ? "mono ell" : "ell"}>{name}</span>
+			<button
+				type="button"
+				className="attach-x"
+				aria-label={t("composer.removeAttachment", { name })}
+				onClick={onRemove}
+			>
+				✕
+			</button>
+		</li>
+	);
+}
+
+// The ＋ menu: attach, plan mode and a goal on top; skills and prompt templates open lists of their own in
+// its place (picking closes a menu, and the list opens right after).
+function plusEntries(
+	menu: PlusMenu,
+	commands: CommandOption[],
+	t: ReturnType<typeof useT>,
+	handlers: {
+		attach: () => void;
+		plan: { planning: boolean; toggle: () => void } | null;
+		insert: (command: string) => void;
+		open: (kind: "skills" | "prompts") => void;
+	},
+): MenuEntry[] {
+	const session = commands.flatMap((option) => (option.kind === "session" ? [option.command] : []));
+	const skills = session.filter((command) => command.source === "skill");
+	const prompts = session.filter((command) => command.source === "prompt");
+	if (menu.kind !== "main") {
+		return (menu.kind === "skills" ? skills : prompts).map((command) => ({
+			kind: "item",
+			label: command.source === "skill" ? command.name.replace(/^skill:/, "") : command.name,
+			onSelect: () => handlers.insert(command.name),
+		}));
+	}
+	const goal = session.find((command) => command.source === "extension" && command.name === "goal");
+	const entries: MenuEntry[] = [
+		{
+			kind: "item",
+			label: t("composer.attachMenu"),
+			hint: t(window.diffra.platform === "darwin" ? "composer.attachKeyMac" : "composer.attachKey"),
+			onSelect: handlers.attach,
+		},
+	];
+	const plan = handlers.plan;
+	if (plan) {
+		entries.push({
+			kind: "item",
+			label: plan.planning ? t("composer.leavePlan") : t("composer.plan"),
+			hint: t("composer.planKey"),
+			onSelect: plan.toggle,
+		});
+	}
+	if (goal) entries.push({ kind: "item", label: t("composer.goal"), onSelect: () => handlers.insert(goal.name) });
+	if (skills.length > 0) {
+		entries.push({
+			kind: "item",
+			label: t("composer.skills"),
+			detail: `${skills.length} ▸`,
+			onSelect: () => handlers.open("skills"),
+		});
+	}
+	if (prompts.length > 0) {
+		entries.push({
+			kind: "item",
+			label: t("composer.prompts"),
+			detail: `${prompts.length} ▸`,
+			onSelect: () => handlers.open("prompts"),
+		});
+	}
+	return entries;
 }

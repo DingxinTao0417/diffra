@@ -6,6 +6,7 @@ import type { AppInfo, ImportPreview, SessionSummary, TrustPrompt, WindowState, 
 import { type Actions, ActionsContext, type SignInStart, useActions, type View } from "./actions.tsx";
 import { DeleteDialog } from "./dialogs/DeleteDialog.tsx";
 import { ExportDialog } from "./dialogs/ExportDialog.tsx";
+import { ForkDialog } from "./dialogs/ForkDialog.tsx";
 import { ImportDialog } from "./dialogs/ImportDialog.tsx";
 import { MissingFolderDialog } from "./dialogs/MissingFolderDialog.tsx";
 import { RenameDialog } from "./dialogs/RenameDialog.tsx";
@@ -40,6 +41,7 @@ type Overlay =
 	| { kind: "trust"; prompt: TrustPrompt; done: () => void }
 	| { kind: "missing"; session: SessionSummary; folder: string }
 	| { kind: "rename"; session: SessionSummary }
+	| { kind: "fork"; session: SessionSummary }
 	| { kind: "info"; sessionId: string }
 	| { kind: "export"; session: SessionSummary }
 	| { kind: "delete"; session: SessionSummary }
@@ -106,15 +108,18 @@ export function Shell({
 					})
 					.catch(report);
 			},
-			startSession: async (workspace, location, model, text) => {
+			startSession: async (workspace, location, model, message) => {
 				const prompt = await request("trust.check", { folder: workspace.folder });
 				if (prompt) await new Promise<void>((done) => setOverlay({ kind: "trust", prompt, done }));
 				const { sessionId } = await request("session.create", { workspaceId: workspace.id, location, model });
-				await request("session.prompt", { sessionId, text });
-				navigate({ kind: "session", sessionId });
+				await request("session.prompt", { sessionId, ...message });
+				return sessionId;
 			},
 			sessionMenu: (session, anchor, lastReply) => setOverlay({ kind: "session-menu", session, anchor, lastReply }),
 			rename: (session) => setOverlay({ kind: "rename", session }),
+			forkFrom: (session) => setOverlay({ kind: "fork", session }),
+			exportSession: (session) => setOverlay({ kind: "export", session }),
+			sessionInfo: (sessionId) => setOverlay({ kind: "info", sessionId }),
 			workspaceMenu: (workspace, anchor) => setOverlay({ kind: "workspace-menu", workspace, anchor }),
 			newWorkspace: () => {
 				request("workspace.pickFolder", {})
@@ -289,6 +294,7 @@ function OverlayView({
 					onClose={close}
 					entries={sessionMenuEntries(overlay.session, overlay.lastReply, t, {
 						rename: () => setOverlay({ kind: "rename", session: overlay.session }),
+						fork: () => setOverlay({ kind: "fork", session: overlay.session }),
 						info: () => setOverlay({ kind: "info", sessionId: overlay.session.id }),
 						exportIt: () => setOverlay({ kind: "export", session: overlay.session }),
 						deleteIt: () => setOverlay({ kind: "delete", session: overlay.session }),
@@ -331,6 +337,8 @@ function OverlayView({
 			);
 		case "rename":
 			return <RenameDialog session={overlay.session} onClose={close} />;
+		case "fork":
+			return <ForkDialog session={overlay.session} onClose={close} />;
 		case "info":
 			return <SessionInfoDialog sessionId={overlay.sessionId} onClose={close} />;
 		case "export":

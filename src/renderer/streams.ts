@@ -1,7 +1,7 @@
 // Stores fed by main's streams, read in components with useSyncExternalStore. A store follows its stream
 // while some component reads it and stops when the last one unmounts; it holds no state while stopped.
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import type { AppCommand, StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
+import type { AppCommand, DesktopSettings, StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
 import type { ModelsSnapshot, SignInState } from "../shared/models.ts";
 import { applySessionEvent, type SessionSnapshot } from "../shared/session.ts";
 
@@ -71,6 +71,13 @@ const models = new StreamStore("models", null, (_state, event) => event);
 /** Providers, available models, model defaults and custom providers; null until main has sent them. */
 export function useModels(): ModelsSnapshot | null {
 	return useSyncExternalStore(models.subscribe, models.getSnapshot);
+}
+
+const settings = new StreamStore("settings", null, (_state, event) => event);
+
+/** The desktop's own settings, such as the transcript detail level; null until main has sent them. */
+export function useDesktopSettings(): DesktopSettings | null {
+	return useSyncExternalStore(settings.subscribe, settings.getSnapshot);
 }
 
 const sessions = new Map<string, StreamStore<"session">>();

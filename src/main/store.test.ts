@@ -26,10 +26,20 @@ describe("DesktopStore", () => {
 
 	it("saves changes and reads them back", () => {
 		const store = DesktopStore.open(file);
-		store.update((state) => ({ ...state, settings: { language: "en" } }));
+		store.update((state) => ({ ...state, settings: { language: "en", transcriptDetail: "verbose" } }));
 		const reopened = DesktopStore.open(file);
 		expect(reopened.opening).toEqual({ kind: "loaded" });
-		expect(reopened.state.settings.language).toBe("en");
+		expect(reopened.state.settings).toEqual({ language: "en", transcriptDetail: "verbose" });
+	});
+
+	it("reads a file from before the transcript detail setting, which then is unset", () => {
+		writeFileSync(
+			file,
+			JSON.stringify({ version: 3, settings: { language: "zh-CN" }, workspaces: [], sessions: {} }),
+		);
+		const store = DesktopStore.open(file);
+		expect(store.opening).toEqual({ kind: "loaded" });
+		expect(store.state.settings.transcriptDetail).toBeUndefined();
 	});
 
 	it("writes through a temp file and leaves no temp file behind", () => {

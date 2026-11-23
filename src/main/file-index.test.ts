@@ -32,4 +32,23 @@ describe("FileIndex", () => {
 		expect([...found].sort()).toEqual(["docs/sandbox.md", "sandbox-notes/readme.md", "src/core/sandbox/policy.ts"]);
 		expect(await new FileIndex().search(folder, "  ", 10)).toEqual([]);
 	});
+
+	it("completes @ paths with files and folders, those that start with the text first", async () => {
+		const index = new FileIndex();
+		expect(await index.complete(folder, "src/core/sa", 10)).toEqual([
+			{ path: "src/core/sandbox/", folder: true },
+			{ path: "src/core/sandbox/policy.ts", folder: false },
+		]);
+		expect(await index.complete(folder, "sandbox", 3)).toEqual([
+			{ path: "sandbox-notes/", folder: true },
+			{ path: "sandbox-notes/readme.md", folder: false },
+			{ path: "docs/sandbox.md", folder: false },
+		]);
+		// Nothing typed yet: the folder's top level.
+		expect(await index.complete(folder, "", 10)).toEqual([
+			{ path: "docs/", folder: true },
+			{ path: "sandbox-notes/", folder: true },
+			{ path: "src/", folder: true },
+		]);
+	});
 });

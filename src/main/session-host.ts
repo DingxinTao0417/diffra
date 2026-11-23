@@ -22,9 +22,23 @@ import {
 	SettingsManager,
 } from "@diffra-ai/cli";
 import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
-import type { DecisionAnswer, SessionDetails, SessionState } from "../shared/ipc.ts";
+import type {
+	DecisionAnswer,
+	ForkPoint,
+	ImageAttachment,
+	SessionDetails,
+	SessionState,
+	SlashCommand,
+	UndoResult,
+} from "../shared/ipc.ts";
 import type { CacheWarming, CatalogRefresh, ModelRef, ModelSummary, ThinkingLevel } from "../shared/models.ts";
-import { applySessionEvent, type NoticeLevel, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
+import {
+	applySessionEvent,
+	type NoticeLevel,
+	type SessionEvent,
+	type SessionQueue,
+	type SessionSnapshot,
+} from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
 import { DecisionQueue } from "./decisions.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
@@ -32,6 +46,7 @@ import { firstLine } from "./session-catalog.ts";
 import { measureMessages } from "./session-details.ts";
 import { Stream } from "./streams.ts";
 import { TranscriptMapper } from "./transcript.ts";
+import { shortPath } from "./transcript-steps.ts";
 import { createDesktopUIContext } from "./ui-bridge.ts";
 
 export interface SessionHostOptions {
@@ -116,13 +131,86 @@ export class SessionHost {
 	}
 
 	/** Sends a message: it starts a run, or steers the run that is going on. */
-	prompt(id: string, text: string): void {
-		this.require(id).send(text, "steer");
+	prompt(id: string, text: string, images: ImageAttachment[] = []): void {
+		this.require(id).send(text, images, "steer");
 	}
 
 	/** Sends a message for after the current run, or starts a run when none is going on. */
-	followUp(id: string, text: string): void {
-		this.require(id).send(text, "followUp");
+	followUp(id: string, text: string, images: ImageAttachment[] = []): void {
+		this.require(id).send(text, images, "followUp");
+	}
+
+	/** Compacts a session's context; how it went shows in its transcript. */
+	compact(id: string, instructions: string | null): void {
+		// compaction_end reports a failure into the transcript; the rejection says the same.
+		this.require(id)
+			.session.compact(instructions ?? undefined)
+			.catch(() => {});
+	}
+
+	/** Cancels a compaction or a retry the session waits for. */
+	cancelActivity(id: string): void {
+		const session = this.require(id).session;
+		if (session.isCompacting) session.abortCompaction();
+		if (session.isRetrying) session.abortRetry();
+	}
+
+	/** Restores the files a turn changed, unless the SDK refuses; paths come back relative to the session's folder. */
+	async undoTurn(id: string, turnId: string): Promise<UndoResult> {
+		const session = this.require(id).session;
+		const result = await session.undoTurn(turnId);
+		if (result.kind === "undone") return { kind: "undone" };
+		const cwd = session.sessionManager.getCwd();
+		return { kind: "refused", reason: result.reason, paths: result.paths.map((path) => shortPath(path, cwd)) };
+	}
+
+	/** The absolute path of a file a turn changed, given as the transcript shows it. */
+	turnFile(id: string, turnId: string, path: string): string {
+		const session = this.require(id).session;
+		const cwd = session.sessionManager.getCwd();
+		const file = session
+			.getTurnFileChanges()
+			.find((turn) => turn.turnId === turnId)
+			?.files.find((changed) => shortPath(changed.path, cwd) === path);
+		if (!file) throw new Error(`The turn changed no file ${path}.`);
+		return file.path;
+	}
+
+	/** The user messages of an open session's branch, which it can be forked before. */
+	forkPoints(id: string): ForkPoint[] {
+		return this.require(id).session.getUserMessagesForForking();
+	}
+
+	/** The `/` commands an open session has: its extensions' commands, prompt templates and skills. */
+	commands(id: string): SlashCommand[] {
+		const session = this.require(id).session;
+		const skills = session.settingsManager.getEnableSkillCommands() ? session.resourceLoader.getSkills().skills : [];
+		return [
+			...session.extensionRunner.getRegisteredCommands().map(
+				(command): SlashCommand => ({
+					name: command.invocationName,
+					description: command.description ?? null,
+					source: "extension",
+					hint: null,
+				}),
+			),
+			...session.promptTemplates.map(
+				(template): SlashCommand => ({
+					name: template.name,
+					description: template.description || null,
+					source: "prompt",
+					hint: template.argumentHint ?? null,
+				}),
+			),
+			...skills.map(
+				(skill): SlashCommand => ({
+					name: `skill:${skill.name}`,
+					description: skill.description || null,
+					source: "skill",
+					hint: null,
+				}),
+			),
+		];
 	}
 
 	/** Stops the current run and waits until the session is idle. */
@@ -336,6 +424,12 @@ class HostedSession {
 	private runState: "idle" | "running" | "failed" = "idle";
 	private active = Date.now();
 	private unsubscribe: (() => void) | undefined;
+	// Messages sent while the context is being compacted, oldest first.
+	private readonly held: Array<{
+		text: string;
+		attachments: ImageAttachment[];
+		streamingBehavior: "steer" | "followUp";
+	}> = [];
 
 	constructor(
 		workspaceId: string,
@@ -348,7 +442,7 @@ class HostedSession {
 		this.options = options;
 		this.onMoved = onMoved;
 		this.id = runtime.session.sessionId;
-		this.mapper = new TranscriptMapper(options.t("notice.stopped"));
+		this.mapper = this.createMapper();
 		this.decisions = new DecisionQueue((change) => {
 			this.publish(change);
 			this.options.onChange();
@@ -440,10 +534,19 @@ class HostedSession {
 			this.notice(diagnostic.type, diagnostic.message);
 	}
 
-	/** Starts a run, or queues the text the given way while one is going on. */
-	send(text: string, streamingBehavior: "steer" | "followUp"): void {
-		// prompt() resolves when the run ends; a refusal (no model, compaction running) goes into the transcript.
-		this.session.prompt(text, { streamingBehavior }).catch((error: unknown) => {
+	/**
+	 * Starts a run, or queues the message the given way while one is going on. While the context is being
+	 * compacted the SDK takes no message: it waits here, listed with the queue, until the compaction ends.
+	 */
+	send(text: string, attachments: ImageAttachment[], streamingBehavior: "steer" | "followUp"): void {
+		if (this.session.isCompacting) {
+			this.held.push({ text, attachments, streamingBehavior });
+			this.publish({ kind: "queue", queue: this.queueState() });
+			return;
+		}
+		const images = attachments.map((image) => ({ type: "image" as const, ...image }));
+		// prompt() resolves when the run ends; a refusal (no model) goes into the transcript.
+		this.session.prompt(text, { streamingBehavior, images }).catch((error: unknown) => {
 			this.notice("error", error instanceof Error ? error.message : String(error));
 		});
 	}
@@ -466,7 +569,7 @@ class HostedSession {
 			const previous = this.stream;
 			const from = this.id;
 			this.id = id;
-			this.mapper = new TranscriptMapper(this.options.t("notice.stopped"));
+			this.mapper = this.createMapper();
 			this.snapshot = this.read();
 			this.stream = new Stream("session", id, () => this.snapshot);
 			this.onMoved(from, id);
@@ -481,8 +584,33 @@ class HostedSession {
 		this.publish(this.mapper.notice(level, text));
 	}
 
+	private createMapper(): TranscriptMapper {
+		return new TranscriptMapper({
+			t: this.options.t,
+			cwd: this.session.sessionManager.getCwd(),
+			lastReply: () => {
+				const branch = this.session.sessionManager.getBranch();
+				for (let index = branch.length - 1; index >= 0; index -= 1) {
+					const entry = branch[index];
+					if (entry?.type === "message" && entry.message.role === "assistant") {
+						return { entryId: entry.id, at: entry.message.timestamp };
+					}
+				}
+				return undefined;
+			},
+		});
+	}
+
 	private onEvent(event: AgentSessionEvent): void {
-		for (const change of this.mapper.map(event)) this.publish(change);
+		for (const change of this.mapper.map(event)) {
+			this.publish(change.kind === "queue" ? { kind: "queue", queue: this.queueState() } : change);
+		}
+		// The SDK takes messages again once compaction_end is out (it clears its state before the event).
+		if (event.type === "compaction_end" && this.held.length > 0) {
+			const held = this.held.splice(0);
+			for (const message of held) this.send(message.text, message.attachments, message.streamingBehavior);
+			this.publish({ kind: "queue", queue: this.queueState() });
+		}
 		// Extensions and commands can switch the model too; the SDK sends no event for that.
 		if (event.type === "thinking_level_changed" || event.type === "agent_start" || event.type === "agent_settled") {
 			this.publishModel();
@@ -500,7 +628,7 @@ class HostedSession {
 	private publish(event: SessionEvent): void {
 		this.snapshot = applySessionEvent(this.snapshot, event);
 		this.stream.publish(event);
-		if (this.title === null && event.kind === "item_added" && event.item.kind === "user") {
+		if (this.title === null && event.kind === "item_added" && event.item.kind === "user" && event.item.text !== "") {
 			this.setTitle(event.item.text);
 		}
 	}
@@ -508,13 +636,27 @@ class HostedSession {
 	private read(): SessionSnapshot {
 		const session = this.session;
 		return {
-			items: this.mapper.itemsFor(session.messages),
+			items: this.mapper.itemsFor(
+				session.sessionManager.getBranch(),
+				session.getTurnFileChanges(),
+				session.isStreaming,
+			),
 			running: session.isStreaming,
-			queue: { steering: [...session.getSteeringMessages()], followUp: [...session.getFollowUpMessages()] },
+			activity: { kind: session.isCompacting ? "compacting" : "idle" },
+			queue: this.queueState(),
 			...this.modelState(),
 			decisions: this.decisions.list(),
 			approval: this.approvalState(),
 			movedTo: null,
+		};
+	}
+
+	// The SDK's queue, and after it the messages that wait for a compaction to end.
+	private queueState(): SessionQueue {
+		const session = this.session;
+		return {
+			steering: [...session.getSteeringMessages()],
+			followUp: [...session.getFollowUpMessages(), ...this.held.map((message) => message.text)],
 		};
 	}
 

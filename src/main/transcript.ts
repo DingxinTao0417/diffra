@@ -1,52 +1,171 @@
-// Turns the SDK's session messages and events into transcript items and the events that change them.
-// Text streams as deltas: a long answer crosses IPC once, in pieces, not in full on every token. The agent's
-// questions and plans are cards instead of tool rows (transcript-cards.ts).
-import type { AgentSession, AgentSessionEvent } from "@diffra-ai/cli";
-import type { NoticeLevel, SessionEvent, TranscriptItem } from "../shared/session.ts";
+// Turns the SDK's session entries and events into transcript items and the events that change them. Text
+// and thinking stream as deltas: a long answer crosses IPC once, in pieces, not in full on every token. The
+// agent's questions and plans are cards (transcript-cards.ts), subagents rows of their own
+// (transcript-agents.ts), and other tool calls steps that say what they work on (transcript-steps.ts). A
+// session read from disk shows its whole branch: compactions and branch summaries are rows where they happened.
+import {
+	type AgentSession,
+	type AgentSessionEvent,
+	parseSkillBlock,
+	type SessionEntry,
+	type TurnFileChanges,
+} from "@diffra-ai/cli";
+import type { NoticeLevel, SessionActivity, SessionEvent, TranscriptItem } from "../shared/session.ts";
+import type { StringKey } from "../shared/strings.ts";
+import {
+	AGENT_NOTIFICATION_TYPE,
+	AGENT_TOOL_NAME,
+	type AgentItem,
+	agentNotification,
+	startAgent,
+	updateAgent,
+} from "./transcript-agents.ts";
 import { type CardItem, cardTool, endCard, startCard } from "./transcript-cards.ts";
+import { endStep, field, shortPath, startStep, stringField } from "./transcript-steps.ts";
 
 type AgentMessage = AgentSession["messages"][number];
 type AssistantMessage = Extract<AgentMessage, { role: "assistant" }>;
 type UserMessage = Extract<AgentMessage, { role: "user" }>;
+type CustomMessage = Extract<AgentMessage, { role: "custom" }>;
+type ToolResultMessage = Extract<AgentMessage, { role: "toolResult" }>;
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
-type ToolResult = { isError: boolean; output: string; details: unknown };
+type ItemEvent = Extract<SessionEvent, { kind: "item_added" | "item_changed" }>;
 type ItemAdded = Extract<SessionEvent, { kind: "item_added" }>;
 type AssistantMessageEvent = Extract<AgentSessionEvent, { type: "message_update" }>["assistantMessageEvent"];
+type Translate = (key: StringKey, values?: Record<string, string>) => string;
+type ToolResult = { isError: boolean; output: string; details: unknown; endedAt: number; durationMs: number | null };
+type Retry = { attempt: number; maxAttempts: number; delayMs: number; errorMessage: string };
+
+/** What a mapper needs from its session besides events. */
+export interface TranscriptOptions {
+	/** Looks up the strings main writes into transcripts, in the interface language. */
+	t: Translate;
+	/** The session's folder: paths inside it show relative to it. */
+	cwd: string;
+	/** The newest assistant message on the session's branch, for the reply a run ended with. */
+	lastReply: () => { entryId: string; at: number } | undefined;
+}
+
+// The record of the files a turn changed (turn-files.ts in the SDK, which exports only its types).
+const TURN_FILES_ENTRY = "diffra.turn-files";
+// The shell tools' notification when a background command ended by itself (background-tasks.ts in the SDK).
+const COMMAND_NOTIFICATION_TYPE = "background-command-notification";
 
 /** Maps one session's SDK events; it numbers the items it creates, so keep one per hosted session. */
 export class TranscriptMapper {
-	private readonly stoppedText: string;
+	private readonly options: TranscriptOptions;
 	private nextId = 0;
-	// The assistant message being streamed: its item key and the text blocks that already have items.
-	private assistant: { key: string; started: Set<number> } | undefined;
+	// The assistant message being streamed: its item key, the blocks that have items, when each thinking
+	// block started, and how long finished ones took.
+	private assistant: Streaming | undefined;
+	// Calls that still run, and subagents that run on in the background, by task id.
 	private readonly tools = new Map<string, ToolItem>();
-	// Cards whose call still runs.
 	private readonly cards = new Map<string, CardItem>();
+	private readonly agents = new Map<string, AgentItem>();
+	private readonly background = new Map<string, AgentItem>();
+	private readonly turns = new Set<string>();
+	// Whether the run that goes on wrote an assistant message, and the notice of its last failed request.
+	private replied = false;
+	private failure: Extract<TranscriptItem, { kind: "notice" }> | undefined;
 
-	/** `stoppedText` is the notice shown when the user stops a run, in the interface language. */
-	constructor(stoppedText: string) {
-		this.stoppedText = stoppedText;
+	constructor(options: TranscriptOptions) {
+		this.options = options;
 	}
 
-	/** Items for the messages a session already has: when it opens, and after the SDK replaced it. */
-	itemsFor(messages: readonly AgentMessage[]): TranscriptItem[] {
+	/**
+	 * Items for a session's branch (root first) and the files its turns changed: when it opens, and after the
+	 * SDK replaced it. While a run goes on, the row under its reply waits for the run to end.
+	 */
+	itemsFor(branch: readonly SessionEntry[], turns: readonly TurnFileChanges[], running: boolean): TranscriptItem[] {
 		this.assistant = undefined;
+		this.failure = undefined;
 		this.tools.clear();
 		this.cards.clear();
+		this.agents.clear();
+		this.background.clear();
+		this.turns.clear();
 		const results = new Map<string, ToolResult>();
-		for (const message of messages) {
-			if (message.role === "toolResult") {
-				results.set(message.toolCallId, {
-					isError: message.isError,
-					output: tail(message.content.map((part) => (part.type === "text" ? part.text : "")).join("")),
-					details: message.details,
-				});
+		for (const entry of branch) {
+			if (entry.type === "message" && entry.message.role === "toolResult") {
+				results.set(entry.message.toolCallId, storedResult(entry.message));
 			}
 		}
 		const items: TranscriptItem[] = [];
-		for (const message of messages) {
-			if (message.role === "user") items.push(this.userItem(message));
-			if (message.role === "assistant") items.push(...this.assistantItems(message, results));
+		const apply = (change: ItemEvent) => {
+			const index = items.findIndex((item) => item.id === change.item.id);
+			if (index === -1) items.push(change.item);
+			else items[index] = change.item;
+		};
+		let reply: { entryId: string; at: number } | undefined;
+		const endReply = () => {
+			if (reply) items.push({ kind: "actions", id: this.newId("r"), ...reply });
+			reply = undefined;
+		};
+		let turn = 0;
+		for (const entry of branch) {
+			switch (entry.type) {
+				case "message": {
+					const message = entry.message;
+					if (message.role === "user") {
+						endReply();
+						this.failure = undefined;
+						items.push(this.userItem(message));
+					} else if (message.role === "assistant") {
+						// A request that failed and has a later answer in the same run was retried.
+						const failed = this.takeFailure();
+						if (failed) {
+							const text = this.options.t("notice.retried", { error: failed.text });
+							items[items.indexOf(failed)] = { ...failed, level: "warning", text };
+						}
+						items.push(...this.assistantItems(message, results));
+						reply = { entryId: entry.id, at: message.timestamp };
+					} else if (message.role === "bashExecution") {
+						items.push({
+							kind: "tool",
+							id: this.newId("b"),
+							step: { kind: "command", shell: "bash", command: message.command, outcome: null },
+							status: message.exitCode === 0 ? "done" : "failed",
+							output: tail(message.output),
+							startedAt: message.timestamp,
+							durationMs: null,
+						});
+					}
+					break;
+				}
+				case "custom_message":
+					if (entry.display) {
+						const at = Date.parse(entry.timestamp);
+						for (const change of this.customItems(entry.customType, entry.content, entry.details, at)) {
+							apply(change);
+						}
+					}
+					break;
+				case "compaction":
+					endReply();
+					items.push(this.summary("compaction", entry.summary, entry.tokensBefore));
+					break;
+				case "branch_summary":
+					endReply();
+					items.push(this.summary("branch", entry.summary, null));
+					break;
+				case "custom": {
+					// One record per turn that changed files, in the order getTurnFileChanges() lists them.
+					const changes = entry.customType === TURN_FILES_ENTRY ? turns[turn] : undefined;
+					if (changes) {
+						turn += 1;
+						this.turns.add(changes.turnId);
+						items.push(this.turnItem(changes));
+					}
+					break;
+				}
+			}
+		}
+		// While a run goes on its reply row waits for the run's end, and its last failed request for a retry.
+		if (running) {
+			this.replied = reply !== undefined;
+		} else {
+			endReply();
+			this.failure = undefined;
 		}
 		return items;
 	}
@@ -56,55 +175,64 @@ export class TranscriptMapper {
 		switch (event.type) {
 			case "message_start":
 				if (event.message.role === "user") return [{ kind: "item_added", item: this.userItem(event.message) }];
-				if (event.message.role === "assistant") this.assistant = { key: this.newId("a"), started: new Set() };
+				if (event.message.role === "custom") {
+					const { customType, content, details, display, timestamp } = event.message;
+					return display ? this.customItems(customType, content, details, timestamp) : [];
+				}
+				if (event.message.role === "assistant") {
+					this.assistant = {
+						key: this.newId("a"),
+						started: new Set(),
+						thinkingFrom: new Map(),
+						thought: new Map(),
+					};
+				}
 				return [];
 			case "message_update":
 				return this.assistantDelta(event.assistantMessageEvent);
 			case "message_end":
-				return event.message.role === "assistant" ? this.assistantEnd(event.message) : [];
-			case "tool_execution_start": {
+				if (event.message.role !== "assistant") return [];
+				this.replied = true;
+				return this.assistantEnd(event.message);
+			case "tool_execution_start":
 				// Calls a tool makes inside its own run (nested tool calls) are not rows of their own.
 				if (event.parentToolCallId !== undefined) return [];
-				const card = startCard(event.toolCallId, event.toolName, event.args);
-				if (card) {
-					this.cards.set(card.id, card);
-					return [{ kind: "item_added", item: card }];
-				}
-				const item: ToolItem = {
-					kind: "tool",
-					id: event.toolCallId,
-					name: event.toolName,
-					summary: summarize(event.args),
-					status: "running",
-					output: "",
-				};
-				this.tools.set(item.id, item);
-				return [{ kind: "item_added", item }];
-			}
+				return this.toolStart(event.toolCallId, event.toolName, event.args);
 			case "tool_execution_update":
 				if (event.parentToolCallId !== undefined) return [];
-				return this.toolChanged(event.toolCallId, { output: resultText(event.partialResult) });
-			case "tool_execution_end": {
+				return this.toolUpdate(event.toolCallId, event.partialResult);
+			case "tool_execution_end":
 				if (event.parentToolCallId !== undefined) return [];
-				const card = this.cards.get(event.toolCallId);
-				if (card) {
-					this.cards.delete(card.id);
-					return [
-						{
-							kind: "item_changed",
-							item: this.cardEnd(card, { ...toolResult(event.result), isError: event.isError }),
-						},
-					];
-				}
-				return this.toolChanged(event.toolCallId, {
-					status: event.isError ? "failed" : "done",
-					output: resultText(event.result),
-				});
+				return this.toolEnd(event.toolCallId, event.result, event.isError);
+			case "turn_files": {
+				const item = this.turnItem(event.turn);
+				if (this.turns.has(event.turn.turnId)) return [{ kind: "item_changed", item }];
+				this.turns.add(event.turn.turnId);
+				return [{ kind: "item_added", item }];
 			}
+			case "compaction_start":
+				return [activity({ kind: "compacting" })];
+			case "compaction_end":
+				return [activity({ kind: "idle" }), ...this.compactionEnd(event)];
+			case "auto_retry_start":
+				return [retrying(event), this.failed("warning", this.retryText(event))];
+			case "auto_retry_end": {
+				if (event.success) return [activity({ kind: "idle" })];
+				const text = this.options.t("notice.retryFailed", {
+					attempts: String(event.attempt),
+					error: event.finalError ?? "",
+				});
+				return [activity({ kind: "idle" }), this.failed("error", text)];
+			}
+			case "summarization_retry_scheduled":
+				return [retrying(event), this.notice("warning", this.retryText(event))];
+			case "summarization_retry_attempt_start":
+				return event.source === "compaction" ? [activity({ kind: "compacting" })] : [];
 			case "agent_start":
 				return [{ kind: "run", running: true }];
 			case "agent_settled":
-				return [{ kind: "run", running: false }];
+				this.failure = undefined;
+				return [...this.replyEnd(), { kind: "run", running: false }];
 			case "queue_update":
 				return [{ kind: "queue", queue: { steering: [...event.steering], followUp: [...event.followUp] } }];
 			default:
@@ -122,14 +250,55 @@ export class TranscriptMapper {
 		return `${prefix}${this.nextId}`;
 	}
 
+	// A failed request shows as an error notice; when the SDK retries it, or gives up retrying, that notice
+	// says so instead of a second line about the same failure.
+	private failed(level: NoticeLevel, text: string): SessionEvent {
+		const shown = this.takeFailure();
+		return shown ? { kind: "item_changed", item: { ...shown, level, text } } : this.notice(level, text);
+	}
+
+	private takeFailure(): Extract<TranscriptItem, { kind: "notice" }> | undefined {
+		const failure = this.failure;
+		this.failure = undefined;
+		return failure;
+	}
+
+	private retryText(retry: Retry): string {
+		return this.options.t("notice.retrying", {
+			attempt: String(retry.attempt),
+			max: String(retry.maxAttempts),
+			seconds: String(Math.ceil(retry.delayMs / 1000)),
+			error: retry.errorMessage,
+		});
+	}
+
 	private userItem(message: UserMessage): TranscriptItem {
 		const parts =
 			typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+		const text = parts.map((part) => (part.type === "text" ? part.text : "")).join("");
+		const skill = parseSkillBlock(text);
+		const { rest, files } = attachedFiles(skill ? (skill.userMessage ?? "") : text);
 		return {
 			kind: "user",
 			id: this.newId("u"),
-			text: parts.map((part) => (part.type === "text" ? part.text : "")).join(""),
+			text: rest,
 			images: parts.filter((part) => part.type === "image").length,
+			files,
+			skill: skill?.name ?? null,
+		};
+	}
+
+	private summary(source: "compaction" | "branch", text: string, tokensBefore: number | null): TranscriptItem {
+		return { kind: "summary", id: this.newId("s"), source, text, tokensBefore };
+	}
+
+	private turnItem(turn: TurnFileChanges): TranscriptItem {
+		return {
+			kind: "turn_files",
+			id: `turn:${turn.turnId}`,
+			turnId: turn.turnId,
+			files: turn.files.map((file) => ({ ...file, path: shortPath(file.path, this.options.cwd) })),
+			undone: turn.undone,
 		};
 	}
 
@@ -140,23 +309,40 @@ export class TranscriptMapper {
 			if (block.type === "text" && block.text.trim() !== "") {
 				items.push({ kind: "text", id: `${key}.${index}`, text: block.text });
 			}
-			if (block.type === "toolCall") {
-				// A call without a result was cut off (the app quit or the run was stopped mid-call).
-				const result = results.get(block.id) ?? { isError: true, output: "", details: undefined };
-				const card = startCard(block.id, block.name, block.arguments);
-				if (card) {
-					items.push(this.cardEnd(card, result));
-					return;
-				}
-				items.push({
-					kind: "tool",
-					id: block.id,
-					name: block.name,
-					summary: summarize(block.arguments),
-					status: result.isError ? "failed" : "done",
-					output: result.output,
-				});
+			if (block.type === "thinking" && block.thinking.trim() !== "") {
+				items.push({ kind: "thinking", id: `${key}.${index}`, text: block.thinking, durationMs: null });
 			}
+			if (block.type !== "toolCall") return;
+			// A call without a result was cut off (the app quit or the run was stopped mid-call).
+			const result = results.get(block.id) ?? {
+				isError: true,
+				output: "",
+				details: undefined,
+				endedAt: message.timestamp,
+				durationMs: null,
+			};
+			const card = startCard(block.id, block.name, block.arguments);
+			if (card) {
+				items.push(this.cardEnd(card, result));
+				return;
+			}
+			const startedAt = result.endedAt - (result.durationMs ?? 0);
+			if (block.name === AGENT_TOOL_NAME) {
+				const started = startAgent(block.id, block.arguments, startedAt);
+				const { item, taskId } = updateAgent(started, result.details, result.isError);
+				if (taskId) this.background.set(taskId, item);
+				items.push(item);
+				return;
+			}
+			items.push({
+				kind: "tool",
+				id: block.id,
+				step: endStep(startStep(block.name, block.arguments, this.options.cwd), result.details, result.output),
+				status: result.isError ? "failed" : "done",
+				output: result.output,
+				startedAt,
+				durationMs: result.durationMs,
+			});
 		});
 		const ending = this.ending(message);
 		if (ending) items.push(ending.item);
@@ -166,28 +352,62 @@ export class TranscriptMapper {
 	private assistantDelta(event: AssistantMessageEvent): SessionEvent[] {
 		const assistant = this.assistant;
 		if (!assistant) return [];
-		if (event.type === "text_start") {
-			assistant.started.add(event.contentIndex);
-			return [
-				{ kind: "item_added", item: { kind: "text", id: `${assistant.key}.${event.contentIndex}`, text: "" } },
-			];
+		const id = (index: number) => `${assistant.key}.${index}`;
+		switch (event.type) {
+			case "text_start":
+				assistant.started.add(event.contentIndex);
+				return [{ kind: "item_added", item: { kind: "text", id: id(event.contentIndex), text: "" } }];
+			case "thinking_start":
+				assistant.started.add(event.contentIndex);
+				assistant.thinkingFrom.set(event.contentIndex, Date.now());
+				return [
+					{
+						kind: "item_added",
+						item: { kind: "thinking", id: id(event.contentIndex), text: "", durationMs: null },
+					},
+				];
+			case "text_delta":
+			case "thinking_delta":
+				if (!assistant.started.has(event.contentIndex)) return [];
+				return [{ kind: "text_delta", id: id(event.contentIndex), delta: event.delta }];
+			case "thinking_end": {
+				const from = assistant.thinkingFrom.get(event.contentIndex);
+				if (from === undefined) return [];
+				const durationMs = Date.now() - from;
+				assistant.thought.set(event.contentIndex, durationMs);
+				return [
+					{
+						kind: "item_changed",
+						item: { kind: "thinking", id: id(event.contentIndex), text: event.content, durationMs },
+					},
+				];
+			}
+			default:
+				return [];
 		}
-		if (event.type === "text_delta" && assistant.started.has(event.contentIndex)) {
-			return [{ kind: "text_delta", id: `${assistant.key}.${event.contentIndex}`, delta: event.delta }];
-		}
-		return [];
 	}
 
-	// The final message replaces what the deltas built, and adds text blocks that never streamed.
+	// The final message replaces what the deltas built, and adds blocks that never streamed.
 	private assistantEnd(message: AssistantMessage): SessionEvent[] {
-		const assistant = this.assistant ?? { key: this.newId("a"), started: new Set<number>() };
+		const assistant = this.assistant ?? {
+			key: this.newId("a"),
+			started: new Set<number>(),
+			thinkingFrom: new Map<number, number>(),
+			thought: new Map<number, number>(),
+		};
 		this.assistant = undefined;
 		const events: SessionEvent[] = [];
 		message.content.forEach((block, index) => {
-			if (block.type !== "text") return;
-			const item: TranscriptItem = { kind: "text", id: `${assistant.key}.${index}`, text: block.text };
+			const id = `${assistant.key}.${index}`;
+			const item: TranscriptItem | undefined =
+				block.type === "text"
+					? { kind: "text", id, text: block.text }
+					: block.type === "thinking"
+						? { kind: "thinking", id, text: block.thinking, durationMs: assistant.thought.get(index) ?? null }
+						: undefined;
+			if (!item) return;
 			if (assistant.started.has(index)) events.push({ kind: "item_changed", item });
-			else if (block.text.trim() !== "") events.push({ kind: "item_added", item });
+			else if (item.text.trim() !== "") events.push({ kind: "item_added", item });
 		});
 		const ending = this.ending(message);
 		if (ending) events.push(ending);
@@ -196,9 +416,85 @@ export class TranscriptMapper {
 
 	// A run the user stopped or that failed ends with a notice saying so.
 	private ending(message: AssistantMessage): ItemAdded | undefined {
-		if (message.stopReason === "aborted") return this.notice("info", this.stoppedText);
-		if (message.stopReason === "error") return this.notice("error", message.errorMessage ?? "Error");
-		return undefined;
+		if (message.stopReason === "aborted") return this.notice("info", this.options.t("notice.stopped"));
+		if (message.stopReason !== "error") return undefined;
+		const failure = {
+			kind: "notice" as const,
+			id: this.newId("n"),
+			level: "error" as const,
+			text: message.errorMessage ?? "Error",
+		};
+		this.failure = failure;
+		return { kind: "item_added", item: failure };
+	}
+
+	private toolStart(id: string, name: string, args: unknown): SessionEvent[] {
+		const card = startCard(id, name, args);
+		if (card) {
+			this.cards.set(card.id, card);
+			return [{ kind: "item_added", item: card }];
+		}
+		if (name === AGENT_TOOL_NAME) {
+			const item = startAgent(id, args, Date.now());
+			this.agents.set(id, item);
+			return [{ kind: "item_added", item }];
+		}
+		const item: ToolItem = {
+			kind: "tool",
+			id,
+			step: startStep(name, args, this.options.cwd),
+			status: "running",
+			output: "",
+			startedAt: Date.now(),
+			durationMs: null,
+		};
+		this.tools.set(id, item);
+		return [{ kind: "item_added", item }];
+	}
+
+	private toolUpdate(id: string, partial: unknown): SessionEvent[] {
+		const agent = this.agents.get(id);
+		if (agent) {
+			const { item } = updateAgent(agent, field(partial, "details"), false);
+			this.agents.set(id, item);
+			return [{ kind: "item_changed", item }];
+		}
+		const current = this.tools.get(id);
+		if (!current) return [];
+		const item = { ...current, output: resultText(partial) };
+		this.tools.set(id, item);
+		return [{ kind: "item_changed", item }];
+	}
+
+	private toolEnd(id: string, result: unknown, isError: boolean): SessionEvent[] {
+		const details = field(result, "details");
+		const output = resultText(result);
+		const card = this.cards.get(id);
+		if (card) {
+			this.cards.delete(id);
+			const ended = this.cardEnd(card, { isError, output, details, endedAt: Date.now(), durationMs: null });
+			return [{ kind: "item_changed", item: ended }];
+		}
+		const agent = this.agents.get(id);
+		if (agent) {
+			this.agents.delete(id);
+			const { item, taskId } = updateAgent(agent, details, isError);
+			const ended: AgentItem = item.status === "running" ? { ...item, status: "done" } : item;
+			if (taskId) this.background.set(taskId, ended);
+			return [{ kind: "item_changed", item: ended }];
+		}
+		// Only running calls are kept: a finished call never changes again.
+		const current = this.tools.get(id);
+		if (!current) return [];
+		this.tools.delete(id);
+		const item: ToolItem = {
+			...current,
+			step: endStep(current.step, details, output),
+			status: isError ? "failed" : "done",
+			output,
+			durationMs: Date.now() - current.startedAt,
+		};
+		return [{ kind: "item_changed", item }];
 	}
 
 	// A card whose call failed, or whose result does not say how it ended, is a tool row like the others.
@@ -208,23 +504,105 @@ export class TranscriptMapper {
 			ended ?? {
 				kind: "tool",
 				id: card.id,
-				name: cardTool(card),
-				summary: "",
+				step: { kind: "other", name: cardTool(card), summary: "" },
 				status: result.isError ? "failed" : "done",
 				output: result.output,
+				startedAt: result.endedAt,
+				durationMs: result.durationMs,
 			}
 		);
 	}
 
-	// Only running calls are kept: a finished call never changes again.
-	private toolChanged(id: string, change: Partial<Pick<ToolItem, "status" | "output">>): SessionEvent[] {
-		const current = this.tools.get(id);
-		if (!current) return [];
-		const item = { ...current, ...change };
-		if (item.status === "running") this.tools.set(id, item);
-		else this.tools.delete(id);
-		return [{ kind: "item_changed", item }];
+	// Notifications about subagents and background commands are system lines; a subagent's also ends its
+	// row. Other messages show with their type.
+	private customItems(
+		customType: string,
+		content: CustomMessage["content"],
+		details: unknown,
+		at: number,
+	): ItemEvent[] {
+		const t = this.options.t;
+		const ended = customType === AGENT_NOTIFICATION_TYPE ? agentNotification(details) : undefined;
+		if (ended) {
+			const changes: ItemEvent[] = [];
+			const row = this.background.get(ended.taskId);
+			if (row) {
+				this.background.delete(ended.taskId);
+				const item: AgentItem = { ...row, status: ended.status, durationMs: Math.max(0, at - row.startedAt) };
+				changes.push({ kind: "item_changed", item });
+			}
+			const values = { description: ended.description };
+			if (ended.status === "done") changes.push(this.notice("success", t("notice.agentDone", values)));
+			else if (ended.status === "failed") changes.push(this.notice("error", t("notice.agentFailed", values)));
+			else changes.push(this.notice("warning", t("notice.agentCancelled", values)));
+			return changes;
+		}
+		const command = customType === COMMAND_NOTIFICATION_TYPE ? stringField(details, "command") : undefined;
+		if (command !== undefined) {
+			const label = command.trim().split("\n")[0] ?? "";
+			const code = field(details, "exitCode");
+			if (typeof code === "number") {
+				const text = t("notice.commandExited", { command: label, code: String(code) });
+				return [this.notice(code === 0 ? "success" : "error", text)];
+			}
+			const error = stringField(details, "error") ?? "";
+			return [this.notice("error", t("notice.commandFailed", { command: label, error }))];
+		}
+		const text =
+			typeof content === "string"
+				? content
+				: content.map((part) => (part.type === "text" ? part.text : "")).join("");
+		if (text.trim() === "") return [];
+		return [{ kind: "item_added", item: { kind: "custom", id: this.newId("c"), customType, text } }];
 	}
+
+	private compactionEnd(event: Extract<AgentSessionEvent, { type: "compaction_end" }>): SessionEvent[] {
+		if (event.result) {
+			const { summary, tokensBefore } = event.result;
+			return [{ kind: "item_added", item: this.summary("compaction", summary, tokensBefore) }];
+		}
+		if (event.aborted) return [this.notice("info", this.options.t("notice.compactionCancelled"))];
+		return event.errorMessage ? [this.notice("error", event.errorMessage)] : [];
+	}
+
+	// The row under the reply a run ended with; a run that wrote no assistant message has none.
+	private replyEnd(): SessionEvent[] {
+		if (!this.replied) return [];
+		this.replied = false;
+		const reply = this.options.lastReply();
+		return reply ? [{ kind: "item_added", item: { kind: "actions", id: this.newId("r"), ...reply } }] : [];
+	}
+}
+
+interface Streaming {
+	key: string;
+	started: Set<number>;
+	thinkingFrom: Map<number, number>;
+	thought: Map<number, number>;
+}
+
+function activity(value: SessionActivity): SessionEvent {
+	return { kind: "activity", activity: value };
+}
+
+function retrying(retry: Retry): SessionEvent {
+	return activity({
+		kind: "retrying",
+		attempt: retry.attempt,
+		maxAttempts: retry.maxAttempts,
+		at: Date.now() + retry.delayMs,
+		error: retry.errorMessage,
+	});
+}
+
+// Files the composer attached: `<file name="…">…</file>` blocks, as the CLI writes `@file` arguments.
+function attachedFiles(text: string): { rest: string; files: string[] } {
+	const files: string[] = [];
+	const rest = text.replace(/<file name="([^"]*)">[\s\S]*?<\/file>\n?/g, (_block, name: string) => {
+		files.push(name.split(/[\\/]/).at(-1) ?? name);
+		return "";
+	});
+	return { rest: rest.trim(), files };
 }
 
 // Rows keep the end of long output: that is where commands report how they ended.
@@ -234,43 +612,20 @@ function tail(text: string): string {
 	return text.length > OUTPUT_LIMIT ? text.slice(-OUTPUT_LIMIT) : text;
 }
 
-// Trust boundary: the SDK types tool results as `any`.
-function toolResult(result: unknown): Omit<ToolResult, "isError"> {
-	const details = typeof result === "object" && result !== null && "details" in result ? result.details : undefined;
-	return { output: resultText(result), details };
+function storedResult(message: ToolResultMessage): ToolResult {
+	return {
+		isError: message.isError,
+		output: tail(message.content.map((part) => (part.type === "text" ? part.text : "")).join("")),
+		details: message.details,
+		endedAt: message.timestamp,
+		durationMs: message.durationMs ?? null,
+	};
 }
 
 // Trust boundary: the SDK types tool results and partial results as `any`.
 function resultText(result: unknown): string {
-	if (typeof result !== "object" || result === null || !("content" in result) || !Array.isArray(result.content)) {
-		return "";
-	}
-	const parts: unknown[] = result.content;
-	return tail(
-		parts
-			.map((part) =>
-				typeof part === "object" && part !== null && "text" in part && typeof part.text === "string"
-					? part.text
-					: "",
-			)
-			.join(""),
-	);
-}
-
-// The argument that best names what a tool call works on, in order of preference.
-const SUMMARY_ARGS = ["command", "path", "file_path", "pattern", "query", "url", "description"];
-const SUMMARY_LIMIT = 200;
-
-// Trust boundary: tool arguments come from the model.
-function summarize(args: unknown): string {
-	if (typeof args !== "object" || args === null) return "";
-	const values = new Map(Object.entries(args));
-	for (const name of SUMMARY_ARGS) {
-		const value = values.get(name);
-		if (typeof value === "string" && value.trim() !== "") {
-			const line = value.trim().split("\n")[0] ?? "";
-			return line.length > SUMMARY_LIMIT ? `${line.slice(0, SUMMARY_LIMIT)}…` : line;
-		}
-	}
-	return "";
+	const content = field(result, "content");
+	if (!Array.isArray(content)) return "";
+	const parts: unknown[] = content;
+	return tail(parts.map((part) => stringField(part, "text") ?? "").join(""));
 }

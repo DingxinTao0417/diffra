@@ -17,7 +17,30 @@ export type Language = "zh-CN" | "en";
 
 const Id = Type.String({ minLength: 1 });
 const SessionId = Type.Object({ sessionId: Id });
-const SessionText = Type.Object({ sessionId: Id, text: Type.String({ minLength: 1 }) });
+
+/** The detail levels of the transcript: thinking hidden, thinking shown, or every step open. */
+export const TRANSCRIPT_DETAILS = ["normal", "thinking", "verbose"] as const;
+export type TranscriptDetail = (typeof TRANSCRIPT_DETAILS)[number];
+
+/** An image the composer attaches: base64 data in a format models read. */
+export const ImageAttachmentSchema = Type.Object({
+	mimeType: Type.Union([
+		Type.Literal("image/png"),
+		Type.Literal("image/jpeg"),
+		Type.Literal("image/gif"),
+		Type.Literal("image/webp"),
+	]),
+	// About 20 MB of image; the SDK resizes images to what the model takes before sending them.
+	data: Type.String({ minLength: 1, maxLength: 28_000_000 }),
+});
+export type ImageAttachment = Static<typeof ImageAttachmentSchema>;
+
+// A message for the session: its text, with attached files written into it, and its images.
+const SessionMessage = Type.Object({
+	sessionId: Id,
+	text: Type.String({ minLength: 1 }),
+	images: Type.Array(ImageAttachmentSchema, { maxItems: 20 }),
+});
 const WorkspaceLook = {
 	name: Type.String({ minLength: 1, maxLength: 80 }),
 	icon: Type.String({ minLength: 1, maxLength: 2 }),
@@ -140,9 +163,9 @@ export const requestSchemas = {
 		how: Type.Union([Type.Literal("continue"), Type.Literal("fork")]),
 	}),
 	/** Starts a run, or steers the run that is going on. */
-	"session.prompt": SessionText,
+	"session.prompt": SessionMessage,
 	/** Queues a message for after the current run, or starts a run. */
-	"session.followUp": SessionText,
+	"session.followUp": SessionMessage,
 	"session.abort": SessionId,
 	"session.rename": Type.Object({ sessionId: Id, name: Type.String({ minLength: 1, maxLength: 200 }) }),
 	"session.flags": Type.Object({ sessionId: Id, flags: SessionFlagsSchema }),
@@ -167,6 +190,32 @@ export const requestSchemas = {
 	}),
 	/** Ends plan mode, back to the mode before it. */
 	"session.leavePlanMode": SessionId,
+	/** Compacts the session's context, with instructions for the summary or none. */
+	"session.compact": Type.Object({ sessionId: Id, instructions: Type.Union([AnswerText, Type.Null()]) }),
+	/** Cancels what the session does besides a run: a compaction or a retry it waits for. */
+	"session.cancelActivity": SessionId,
+	/** Restores the files a turn changed to how they were before it. */
+	"session.undoTurn": Type.Object({ sessionId: Id, turnId: Id }),
+	/** Opens a file a turn changed in the system's app for it. */
+	"session.openTurnFile": Type.Object({ sessionId: Id, turnId: Id, path: Id }),
+	/** The user messages a session can be forked before, oldest first. */
+	"session.forkPoints": SessionId,
+	/** Forks a new session before a user message (its text goes back to the composer) or at a reply. */
+	"session.fork": Type.Object({
+		sessionId: Id,
+		entryId: Id,
+		position: Type.Union([Type.Literal("before"), Type.Literal("at")]),
+	}),
+	/** The `/` commands of a session: its extensions' commands, prompt templates and skills. */
+	"session.commands": SessionId,
+	/** Files and folders whose path contains the query, for `@` in the composer. */
+	"files.complete": Type.Object({
+		scope: Type.Union([
+			Type.Object({ kind: Type.Literal("session"), sessionId: Id }),
+			Type.Object({ kind: Type.Literal("workspace"), workspaceId: Id }),
+		]),
+		query: Type.String({ maxLength: 300 }),
+	}),
 	/** The models a session (or, with null, a new session) can use. */
 	"models.list": Type.Object({ sessionId: SessionOrApp }),
 	/** Refreshes the model catalogs over the network; the model menu does it each time it opens. */
@@ -183,6 +232,7 @@ export const requestSchemas = {
 	}),
 	"settings.hideExtraUsageWarning": Type.Object({}),
 	"settings.permissions": Type.Object({}),
+	"settings.setTranscriptDetail": Type.Object({ detail: Type.Enum([...TRANSCRIPT_DETAILS]) }),
 	/** Sets the approval mode new sessions start in, in the user's settings. */
 	"settings.setApprovalMode": Type.Object({ mode: ApprovalTierSchema }),
 	/** Starts a sign-in; the window follows it on the `signIn` stream. */
@@ -341,6 +391,44 @@ export interface PermissionSettings {
 	file: string;
 }
 
+/** Why "Undo this turn" changed no file, as the SDK refuses it. */
+export type UndoRefusal =
+	| "running"
+	| "not-found"
+	| "already-undone"
+	| "later-turn"
+	| "changed-on-disk"
+	| "not-undoable";
+
+/** What undoing a turn did; a refusal names the files that caused it, relative to the session's folder. */
+export type UndoResult = { kind: "undone" } | { kind: "refused"; reason: UndoRefusal; paths: string[] };
+
+/** A user message a session can be forked before. */
+export interface ForkPoint {
+	entryId: string;
+	text: string;
+}
+
+/** A `/` command: an extension's command, a prompt template or a skill (`skill:<name>`). */
+export interface SlashCommand {
+	name: string;
+	description: string | null;
+	source: "extension" | "prompt" | "skill";
+	/** What the command takes after its name, such as `<file>`. */
+	hint: string | null;
+}
+
+/** A file or folder for `@`, relative to the session's or workspace's folder. */
+export interface FileHit {
+	path: string;
+	folder: boolean;
+}
+
+/** The desktop's own settings that windows follow while they change. */
+export interface DesktopSettings {
+	transcriptDetail: TranscriptDetail;
+}
+
 /** What each request resolves to when it succeeds. */
 export interface RequestResults {
 	"app.info": AppInfo;
@@ -379,6 +467,15 @@ export interface RequestResults {
 	"session.openPlanFile": null;
 	"session.setApprovalMode": null;
 	"session.leavePlanMode": null;
+	"session.compact": null;
+	"session.cancelActivity": null;
+	"session.undoTurn": UndoResult;
+	"session.openTurnFile": null;
+	"session.forkPoints": ForkPoint[];
+	/** The fork, and the text of the message it was forked before, for the composer. */
+	"session.fork": { sessionId: string; text: string | null };
+	"session.commands": SlashCommand[];
+	"files.complete": FileHit[];
 	"models.list": ModelSummary[];
 	"models.refresh": CatalogRefresh;
 	"models.reload": null;
@@ -389,6 +486,7 @@ export interface RequestResults {
 	"settings.setCacheWarming": null;
 	"settings.hideExtraUsageWarning": null;
 	"settings.permissions": PermissionSettings;
+	"settings.setTranscriptDetail": null;
 	"settings.setApprovalMode": null;
 	"auth.signIn": { signInId: string };
 	"auth.answer": null;
@@ -431,6 +529,8 @@ export interface Streams {
 	models: { key: null; snapshot: ModelsSnapshot; event: ModelsSnapshot };
 	/** One sign-in, keyed by its id; each event is its new state. */
 	signIn: { key: string; snapshot: SignInState; event: SignInState };
+	/** The desktop's own settings; each event is the whole new snapshot. */
+	settings: { key: null; snapshot: DesktopSettings; event: DesktopSettings };
 }
 
 export type StreamName = keyof Streams;

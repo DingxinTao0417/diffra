@@ -1,0 +1,245 @@
+/* The transcript's steps, thoughts, subagents, turn cards, message actions, summaries and system lines, and
+   the composer's attachments, completion list and status notes. */
+
+/* Steps */
+.tag {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	max-width: 280px;
+	height: 20px;
+	padding: 0 6px;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	background: var(--surface2);
+	color: var(--muted);
+	font-family: var(--mono);
+	font-size: 11px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.tli .arg.err {
+	color: var(--err);
+}
+.tli .fact {
+	flex: none;
+}
+.ic.warn {
+	color: var(--warn);
+	font-weight: 700;
+}
+.ic.faint {
+	color: var(--faint);
+}
+.tli.thought {
+	cursor: default;
+}
+.tli-diff {
+	margin: 4px 0 6px 22px;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+}
+.tli-diff .diff {
+	border: 0;
+}
+
+/* Thoughts at the Thinking and Verbose levels */
+.think-block {
+	display: flex;
+	flex-direction: column;
+}
+.think-b {
+	padding: 2px 0 2px 22px;
+	color: var(--muted);
+	font-size: 12.5px;
+	font-style: italic;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.think-b.clamp {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+
+/* Subagents */
+.agent {
+	display: flex;
+	flex-direction: column;
+}
+.agent > .tli {
+	cursor: default;
+}
+.agent-dot {
+	width: 14px;
+	height: 14px;
+	flex: none;
+	border-radius: 50%;
+}
+
+/* System lines, records and summaries */
+.sysline {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 2px 0;
+	color: var(--muted);
+	font-size: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.sysline.err {
+	color: var(--err);
+}
+.sysline.warn {
+	color: var(--warn);
+}
+.sysline.faint {
+	color: var(--faint);
+}
+.dot.ok {
+	background: var(--ok);
+}
+.dot.warn {
+	background: var(--warn);
+}
+.dot.info {
+	background: var(--info);
+}
+.boxed {
+	padding: 10px 12px;
+	border: 1px dashed var(--border2);
+	border-radius: 10px;
+	background: var(--surface);
+	overflow-wrap: anywhere;
+}
+.boxed .badge {
+	align-self: flex-start;
+}
+.umsg-files {
+	align-items: center;
+	margin-bottom: 6px;
+}
+.thumb {
+	width: 40px;
+	height: 40px;
+	flex: none;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: linear-gradient(135deg, var(--surface2), var(--border2));
+}
+
+/* The end of a turn */
+.efc-note {
+	display: block;
+	margin: 8px 12px 2px;
+}
+.msgact {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	margin-top: -6px;
+	color: var(--faint);
+	font-size: 11.5px;
+}
+.msgact .btn {
+	color: var(--muted);
+}
+
+/* Code blocks: shiki's colors for the system's mode */
+.md pre.code span[style] {
+	color: var(--hl-light, inherit);
+}
+@media (prefers-color-scheme: dark) {
+	.md pre.code span[style] {
+		color: var(--hl-dark, inherit);
+	}
+}
+
+/* Composer: status notes, the completion list and attachments */
+.session-status {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+.row.center {
+	justify-content: center;
+}
+.pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	height: 28px;
+	padding: 0 12px;
+	border: 1px solid var(--border2);
+	border-radius: 999px;
+	background: var(--surface);
+	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+	font-size: 12px;
+}
+.cbox-wrap {
+	position: relative;
+}
+.pop.complete {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 6px);
+	left: 0;
+	max-width: none;
+	max-height: 280px;
+	z-index: 20;
+}
+.attachments {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0;
+	padding: 12px 14px 0;
+	list-style: none;
+}
+.attach {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 260px;
+	height: 26px;
+	padding: 0 4px 0 8px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface2);
+	font-size: 12px;
+}
+.attach:has(.attach-thumb) {
+	height: 44px;
+	padding-left: 2px;
+}
+.attach-thumb {
+	width: 40px;
+	height: 40px;
+	flex: none;
+	border-radius: 5px;
+	object-fit: cover;
+}
+.attach-x {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: none;
+	color: var(--faint);
+	font-size: 10px;
+	cursor: pointer;
+}
+.attach-x:hover {
+	background: var(--hover);
+	color: var(--text);
+}
+.attach-failed {
+	margin: 6px 0 0;
+}

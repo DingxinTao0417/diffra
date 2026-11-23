@@ -7,6 +7,7 @@ import type { MenuEntry } from "../ui/Menu.tsx";
 /** What the menu needs from the window: its dialogs, opening a session, and reporting a failure. */
 export interface SessionMenuHandlers {
 	rename(): void;
+	fork(): void;
 	info(): void;
 	exportIt(): void;
 	deleteIt(): void;
@@ -63,6 +64,22 @@ export function sessionMenuEntries(
 			onSelect: () => {
 				request("session.clone", { sessionId: session.id })
 					.then(({ sessionId }) => handlers.openSession(sessionId))
+					.catch(handlers.report);
+			},
+		},
+		{ kind: "item", label: t("menu.session.fork"), onSelect: handlers.fork },
+		{
+			kind: "item",
+			label: t("menu.session.compact"),
+			// Compacting needs the session's runtime: it opens first, and the window goes to it.
+			onSelect: () => {
+				request("session.open", { sessionId: session.id })
+					.then((result) => {
+						handlers.openSession(session.id);
+						if (result.kind === "opened")
+							return request("session.compact", { sessionId: session.id, instructions: null });
+						return null;
+					})
 					.catch(handlers.report);
 			},
 		},

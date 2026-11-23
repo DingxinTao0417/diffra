@@ -3,10 +3,10 @@
 // giving up, a hook), offers Explain for commands and tools, and Deny with an optional note for the agent.
 import { type ReactNode, useState } from "react";
 import type { Approval, ApprovalRemember, Decision } from "../../shared/decisions.ts";
-import type { DiffLines } from "../../shared/diff.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
+import { Diff } from "../ui/Diff.tsx";
 import type { DecisionProps } from "./DecisionArea.tsx";
 
 type Explanation = { kind: "none" } | { kind: "loading" } | { kind: "done"; text: string } | { kind: "failed" };
@@ -234,39 +234,6 @@ function Command({ command }: { command: string }) {
 				</button>
 			)}
 		</>
-	);
-}
-
-function Diff({ diff }: { diff: DiffLines }) {
-	const t = useT();
-	return (
-		<figure className="diff" aria-label={t("approval.diff")}>
-			{diff.lines.map((line, index) =>
-				line.kind === "gap" ? (
-					// Lines have no identity of their own; their place in the diff is fixed.
-					// biome-ignore lint/suspicious/noArrayIndexKey: see above
-					<div key={index} className="dl gap">
-						<span className="n">⋯</span>
-					</div>
-				) : (
-					// biome-ignore lint/suspicious/noArrayIndexKey: see above
-					<div key={index} className={`dl ${line.kind}`}>
-						<span className="n">{line.number}</span>
-						<span className={line.kind === "add" ? "ok" : line.kind === "del" ? "err" : undefined}>
-							{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
-						</span>
-						<span>{line.text}</span>
-					</div>
-				),
-			)}
-			{diff.hidden > 0 && (
-				<div className="dl gap">
-					<span className="n">⋯</span>
-					<span />
-					<span>{t("approval.moreLines", { count: String(diff.hidden) })}</span>
-				</div>
-			)}
-		</figure>
 	);
 }
 

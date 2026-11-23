@@ -4,6 +4,7 @@ import { createContext, useContext } from "react";
 import type { RunLocation, SessionSummary, Workspace } from "../shared/ipc.ts";
 import type { ModelRef, SignInMethod } from "../shared/models.ts";
 import type { ModelMenuTarget } from "./models/ModelMenu.tsx";
+import type { Outgoing } from "./session/attachments.ts";
 import type { PopoverAnchor } from "./ui/Popover.tsx";
 
 /** What the main card shows. A home page with a workspace id starts its session there. */
@@ -28,10 +29,19 @@ export interface Actions {
 	navigate(view: View): void;
 	/** Opens a listed session, asking where to run it when its folder is gone. */
 	openSession(id: string): void;
-	/** Starts a session with its first message, asking for trust first when the folder needs it. */
-	startSession(workspace: Workspace, location: RunLocation, model: ModelRef | null, text: string): Promise<void>;
+	/** Starts a session with its first message, asking for trust first when the folder needs it; returns its id. */
+	startSession(
+		workspace: Workspace,
+		location: RunLocation,
+		model: ModelRef | null,
+		message: Outgoing,
+	): Promise<string>;
 	sessionMenu(session: SessionSummary, anchor: PopoverAnchor, lastReply?: string): void;
 	rename(session: SessionSummary): void;
+	/** Opens the dialog that forks a session before one of its messages. */
+	forkFrom(session: SessionSummary): void;
+	exportSession(session: SessionSummary): void;
+	sessionInfo(sessionId: string): void;
 	workspaceMenu(workspace: Workspace, anchor: PopoverAnchor): void;
 	/** Picks a folder and opens the new-workspace dialog for it. */
 	newWorkspace(): void;

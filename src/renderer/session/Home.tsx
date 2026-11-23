@@ -1,7 +1,7 @@
 // The new-session page: describe a task to start a session. The workspace and the model are picked in the
 // title ("Work in <workspace> with <model>"), where the session runs (the folder itself, a new or existing
 // worktree, a pull request's branch) under the box.
-import { type MouseEvent, useEffect, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { RunLocation, Workspace, WorkspaceGit } from "../../shared/ipc.ts";
 import { type ModelSummary, modelKey } from "../../shared/models.ts";
 import { useActions } from "../actions.tsx";
@@ -12,7 +12,10 @@ import { request } from "../request.ts";
 import { WorkspaceIcon } from "../sidebar/WorkspaceIcon.tsx";
 import { useModels } from "../streams.ts";
 import { Popover, type PopoverAnchor } from "../ui/Popover.tsx";
+import type { Outgoing } from "./attachments.ts";
+import type { CompletionSource } from "./Completion.tsx";
 import { Composer } from "./Composer.tsx";
+import { leaveDraft } from "./drafts.ts";
 
 type Picker = { kind: "workspace"; anchor: PopoverAnchor } | { kind: "location"; anchor: PopoverAnchor } | null;
 
@@ -35,9 +38,23 @@ export function Home({
 	// The model picked for this session; until then it starts with the default model.
 	const [model, setModel] = useState<ModelSummary | null>(null);
 	const catalog = useModels();
+	// What is typed while the session starts goes with it into the session's box.
+	const typed = useRef("");
 	const workspace = workspaces.find(({ id }) => id === chosenId) ?? workspaces[0];
 	// The workspace list is re-sent on every session change; git is read again only for another workspace.
 	const gitWorkspaceId = workspace && !workspace.missing ? workspace.id : null;
+	// Before the session exists only `@` completes, from the workspace folder; commands belong to a session.
+	const completion = useMemo<CompletionSource | null>(
+		() =>
+			gitWorkspaceId === null
+				? null
+				: {
+						commands: async () => [],
+						files: (query) =>
+							request("files.complete", { scope: { kind: "workspace", workspaceId: gitWorkspaceId }, query }),
+					},
+		[gitWorkspaceId],
+	);
 
 	useEffect(() => {
 		setGit(null);
@@ -69,11 +86,18 @@ export function Home({
 		);
 	}
 
-	const start = async (text: string) => {
+	const start = async (message: Outgoing) => {
 		setStarting(true);
 		setError(null);
 		try {
-			await actions.startSession(workspace, location, model && { provider: model.provider, id: model.id }, text);
+			const sessionId = await actions.startSession(
+				workspace,
+				location,
+				model && { provider: model.provider, id: model.id },
+				message,
+			);
+			leaveDraft(sessionId, typed.current);
+			actions.navigate({ kind: "session", sessionId });
 		} catch (failure) {
 			setError(failure instanceof Error ? failure.message : String(failure));
 			setStarting(false);
@@ -117,14 +141,26 @@ export function Home({
 			<p className="muted">{t("home.subtitle")}</p>
 			{workspace.missing && <p className="note warn">{t("home.folderMissing", { folder: workspace.folder })}</p>}
 			<Composer
-				disabled={starting || workspace.missing}
+				disabled={workspace.missing}
+				starting={starting}
 				queue={null}
-				model={{ text: shown ? modelControlText(shown, thinking, t) : modelText, open: openModels }}
+				model={{
+					text: shown ? modelControlText(shown, thinking, t) : modelText,
+					open: openModels,
+					id: shown?.id ?? null,
+					image: shown?.image ?? true,
+				}}
 				approval={null}
 				dock={null}
+				status={null}
 				replaced={false}
 				run={null}
-				onSend={(text) => void start(text)}
+				completion={completion}
+				draft=""
+				onTyped={(text) => {
+					typed.current = text;
+				}}
+				onSend={(message) => void start(message)}
 			/>
 			<div className="footrow">
 				<button type="button" className="foot-btn" aria-haspopup="dialog" onClick={open("workspace")}>

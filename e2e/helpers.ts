@@ -4,8 +4,8 @@
 // prompts that call other tools and the commands of its test extension. Its dialogs answer from the
 // environment: the folder picker with the project folder, exports save to `exports`, imports read
 // DIFFRA_E2E_IMPORT, and deletions remove files instead of using the system trash. Fake providers (Browser
-// Cloud, Device Hub, Key Works) sign in without a network; links the app opens and the notifications it
-// shows are recorded, not opened or shown.
+// Cloud, Device Hub, Key Works) sign in without a network; links and files the app opens and the notifications
+// it shows are recorded, not opened or shown.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -116,6 +116,11 @@ export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Wor
 /** The links the app asked the system browser to open. */
 export function openedLinks(app: ElectronApplication): Promise<string[] | undefined> {
 	return app.evaluate(() => (globalThis as { diffraE2eOpened?: string[] }).diffraE2eOpened);
+}
+
+/** The files and folders the app asked the system to open. */
+export function openedPaths(app: ElectronApplication): Promise<string[] | undefined> {
+	return app.evaluate(() => (globalThis as { diffraE2eOpenedPaths?: string[] }).diffraE2eOpenedPaths);
 }
 
 /** The titles and texts of the system notifications the app showed. */
