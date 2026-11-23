@@ -15,6 +15,7 @@ import "./styles/panel.css";
 import "./styles/changes.css";
 import "./styles/files.css";
 import "./styles/tools.css";
+import "./styles/support.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";

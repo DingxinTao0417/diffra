@@ -28,6 +28,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@diffra-ai/cli";
+import { goalWorks, type SessionActivity } from "../shared/app-shell.ts";
 import type { BrowserState } from "../shared/browser.ts";
 import type { ReviewComment } from "../shared/changes.ts";
 import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
@@ -103,6 +104,8 @@ export interface SessionHostOptions {
 	onMoved?: (from: string, to: string) => void;
 	/** A run ended while no window showed the session. */
 	onUnseenRun: (id: string) => void;
+	/** A run ended that the user did not stop, or a goal stopped working; the app tells the user unless they look. */
+	onRunEnd?: (id: string, end: RunEnd) => void;
 	/** A session opened a decision; the app tells the user when no window shows it. */
 	onDecision: (id: string, decision: Decision) => void;
 	/** Whether sessions in a folder load its project resources. */
@@ -131,6 +134,12 @@ export interface FilesSources {
 	treeStatus: (cwd: string) => Promise<TreeStatus | null>;
 	search: (folder: string, query: string, limit: number) => Promise<string[]>;
 }
+
+/**
+ * How a run or a goal ended: a run that finished or failed while no goal works on (a goal's runs end one after the
+ * other), or a goal that is complete or stopped (paused, blocked or out of budget).
+ */
+export type RunEnd = "done" | "failed" | "goal-complete" | "goal-stopped";
 
 /** An open session as the sidebar sees it. */
 export interface OpenSession {
@@ -171,6 +180,23 @@ export class SessionHost {
 	/** The open sessions, in the order they were opened. */
 	list(): OpenSession[] {
 		return [...this.sessions.values()].map((session) => session.describe());
+	}
+
+	/** What the open sessions do, for the tray and the question before quitting. */
+	activity(): SessionActivity[] {
+		return [...this.sessions.values()].map((session) => session.activity());
+	}
+
+	/** Pauses the goals that work, as `/goal pause` in each session. */
+	pauseGoals(): void {
+		for (const session of this.sessions.values()) {
+			if (goalWorks(session.activity().goal)) this.goal(session.id, { kind: "pause" });
+		}
+	}
+
+	/** The SDK session of an open session, for a problem report about it. */
+	agentSession(id: string): AgentSession {
+		return this.require(id).session;
 	}
 
 	isOpen(id: string): boolean {
@@ -967,6 +993,17 @@ class HostedSession {
 		};
 	}
 
+	/** What the session does, for the tray and the question before quitting. */
+	activity(): SessionActivity {
+		return {
+			id: this.id,
+			title: this.title,
+			state: this.state(),
+			goal: this.goal.kind === "goal" ? this.goal.status : null,
+			loops: this.scheduled,
+		};
+	}
+
 	/** Whether the session's folder is trusted: it loads the project's resources, and Full access is allowed. */
 	trusted(): boolean {
 		return this.options.trusted(this.session.sessionManager.getCwd());
@@ -1352,6 +1389,7 @@ class HostedSession {
 		if (this.scheduled === scheduled) return;
 		this.scheduled = scheduled;
 		this.publish({ kind: "loops", loops: this.loopsState() });
+		this.options.onChange();
 	}
 
 	// The goal extension changed its status line: a set or edit this app run sent made the objective the goal's, and a
@@ -1370,8 +1408,14 @@ class HostedSession {
 
 	private changeGoal(goal: GoalState): void {
 		if (JSON.stringify(goal) === JSON.stringify(this.goal)) return;
+		const worked = this.goal.kind === "goal" && goalWorks(this.goal.status);
 		this.goal = goal;
 		this.publish({ kind: "goal", goal });
+		this.options.onChange();
+		// A goal the user cleared ends without a word; one that completes or stops on its own is news.
+		if (worked && goal.kind === "goal" && !goalWorks(goal.status)) {
+			this.options.onRunEnd?.(this.id, goal.status === "complete" ? "goal-complete" : "goal-stopped");
+		}
 	}
 
 	private notice(level: NoticeLevel, text: string): void {
@@ -1424,6 +1468,7 @@ class HostedSession {
 			this.browser?.runEnded();
 			this.setRunState(this.lastRunFailed() ? "failed" : "idle");
 			if (!this.stream.hasSubscribers) this.options.onUnseenRun(this.id);
+			this.reportRunEnd();
 		}
 		if (event.type === "session_info_changed" && event.name) this.setTitle(event.name);
 	}
@@ -1534,6 +1579,13 @@ class HostedSession {
 	private titleFromSession(): string | null {
 		const firstUser = this.snapshot.items.find((item) => item.kind === "user");
 		return this.session.sessionName ?? (firstUser ? firstLine(firstUser.text) : null);
+	}
+
+	// A run the user stopped is no news, and a goal's runs end one after another while it works.
+	private reportRunEnd(): void {
+		const stopReason = this.session.messages.findLast((message) => message.role === "assistant")?.stopReason;
+		if (stopReason === "aborted" || (this.goal.kind === "goal" && goalWorks(this.goal.status))) return;
+		this.options.onRunEnd?.(this.id, stopReason === "error" ? "failed" : "done");
 	}
 
 	private lastRunFailed(): boolean {

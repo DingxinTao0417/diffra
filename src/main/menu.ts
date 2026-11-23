@@ -1,16 +1,23 @@
 // The application menu: the system menu bar on macOS, and the menus the window bar opens on Windows.
 import { app, type BrowserWindow, Menu, type MenuItemConstructorOptions, shell } from "electron";
 import type { Language, Platform, RequestParams } from "../shared/ipc.ts";
+import type { SettingsPage } from "../shared/settings.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { sendCommand } from "./windows.ts";
 
 export type TopMenu = RequestParams<"app.menu">["menu"];
 
+/** What the menu asks the app for: a new main window, and a settings page in the main window. */
+export interface MenuActions {
+	newWindow(): void;
+	settings(page: SettingsPage): void;
+}
+
 /**
- * Builds the menu in the interface language. Session commands go to the focused window; reload and
- * developer tools exist only in development.
+ * Builds the menu in the interface language. Session commands go to the focused window, Settings, About and Report
+ * a problem to the main window; reload and developer tools exist only in development.
  */
-export function buildMenu(language: Language, platform: Platform, actions: { newWindow(): void }): Menu {
+export function buildMenu(language: Language, platform: Platform, actions: MenuActions): Menu {
 	const t = (key: StringKey) => translate(language, key);
 	const mac = platform === "darwin";
 	const separator: MenuItemConstructorOptions = { type: "separator" };
@@ -18,14 +25,18 @@ export function buildMenu(language: Language, platform: Platform, actions: { new
 	const settings: MenuItemConstructorOptions = {
 		label: t("menu.settings"),
 		accelerator: "CmdOrCtrl+,",
-		click: () => sendCommand({ kind: "settings" }),
+		click: () => actions.settings("general"),
+	};
+	const about: MenuItemConstructorOptions = {
+		label: t(mac ? "menu.app.about" : "menu.help.about"),
+		click: () => actions.settings("about"),
 	};
 	const appMenu: MenuItemConstructorOptions[] = mac
 		? [
 				{
 					label: app.name,
 					submenu: [
-						{ role: "about", label: t("menu.app.about") },
+						about,
 						separator,
 						settings,
 						separator,
@@ -95,7 +106,11 @@ export function buildMenu(language: Language, platform: Platform, actions: { new
 		{
 			id: "help",
 			label: t("menu.help"),
-			submenu: [{ label: t("menu.help.website"), click: () => void shell.openExternal("https://diffra.dev") }],
+			submenu: [
+				{ label: t("menu.help.website"), click: () => void shell.openExternal("https://diffra.dev") },
+				{ label: t("menu.help.report"), click: () => actions.settings("report") },
+				...(mac ? [] : [separator, about]),
+			],
 		},
 	]);
 }

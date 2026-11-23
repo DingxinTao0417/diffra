@@ -1,5 +1,6 @@
 // Trust this folder? Shown before the first message of a session in a folder with project settings or
-// extensions that nobody decided about yet. Closing it is "Don't trust", for this app run only.
+// extensions that nobody decided about yet. Closing it is "Don't trust", for this app run only. The first-run
+// setup's trust step asks with the same options.
 import { useState } from "react";
 import type { TrustChoice, TrustPrompt } from "../../shared/ipc.ts";
 import type { StringKey } from "../../shared/strings.ts";
@@ -19,7 +20,6 @@ export function TrustDialog({ prompt, onDone }: { prompt: TrustPrompt; onDone: (
 	const t = useT();
 	const actions = useActions();
 	const [choice, setChoice] = useState<TrustChoice>("trust");
-	const offered = CHOICES.filter((option) => option.choice !== "trust-parent" || prompt.parent !== null);
 
 	const decide = (answer: TrustChoice) => {
 		request("trust.decide", { folder: prompt.folder, choice: answer }).catch(actions.report).finally(onDone);
@@ -37,25 +37,41 @@ export function TrustDialog({ prompt, onDone }: { prompt: TrustPrompt; onDone: (
 			}
 		>
 			<p className="muted">{t("trust.body", { resources: prompt.resources.join(", ") })}</p>
-			<fieldset className="opts" aria-label={t("trust.title")}>
-				{offered.map((option) => (
-					<label key={option.choice} className="opt">
-						<input
-							type="radio"
-							className="radio"
-							name="TrustDialog"
-							checked={choice === option.choice}
-							onChange={() => setChoice(option.choice)}
-						/>
-						<span>
-							{t(option.label)}
-							{option.choice === "trust-parent" && prompt.parent && (
-								<span className="mono xs muted"> {prompt.parent}</span>
-							)}
-						</span>
-					</label>
-				))}
-			</fieldset>
+			<TrustOptions prompt={prompt} choice={choice} onChange={setChoice} />
 		</Dialog>
+	);
+}
+
+/** The question's answers as options; Trust the parent folder only where the folder has a parent. */
+export function TrustOptions({
+	prompt,
+	choice,
+	onChange,
+}: {
+	prompt: TrustPrompt;
+	choice: TrustChoice;
+	onChange: (choice: TrustChoice) => void;
+}) {
+	const t = useT();
+	return (
+		<fieldset className="opts" aria-label={t("trust.title")}>
+			{CHOICES.filter((option) => option.choice !== "trust-parent" || prompt.parent !== null).map((option) => (
+				<label key={option.choice} className="opt">
+					<input
+						type="radio"
+						className="radio"
+						name="trust-choice"
+						checked={choice === option.choice}
+						onChange={() => onChange(option.choice)}
+					/>
+					<span>
+						{t(option.label)}
+						{option.choice === "trust-parent" && prompt.parent && (
+							<span className="mono xs muted"> {prompt.parent}</span>
+						)}
+					</span>
+				</label>
+			))}
+		</fieldset>
 	);
 }

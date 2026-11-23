@@ -65,7 +65,7 @@ test("Settings opens on General, and every built page shows its board's states",
 	await expect(page.getByRole("textbox", { name: "Search model" })).toHaveValue("dashscope/qwen-search");
 	await expect(page.locator("#setting-search-model")).toHaveClass(/\bro\b/);
 	await expect(page.locator("#setting-queue")).not.toHaveClass(/\bro\b/);
-	await expect(page.getByRole("switch", { name: "Start at login" })).toBeDisabled();
+	await expect(page.getByRole("switch", { name: "Start at login" })).toHaveAttribute("aria-checked", "false");
 	await page.getByRole("button", { name: "Open settings.json" }).click();
 	await expect.poll(async () => (await startedEditors(app))?.at(-1)?.target).toBe(join(dir, "agent", "settings.json"));
 
@@ -139,9 +139,9 @@ test("Settings opens on General, and every built page shows its board's states",
 		.click();
 	await expect.poll(async () => (await startedEditors(app))?.at(-1)?.target).toBe(join(project, "AGENTS.md"));
 
-	// Pages of S13 stay listed but disabled.
-	await expect(nav(page).getByRole("button", { name: "About & updates" })).toBeDisabled();
-	await expect(nav(page).getByRole("button", { name: "Report a problem" })).toBeDisabled();
+	// The pages of S13 are built too (support.spec.ts goes through them).
+	await expect(nav(page).getByRole("button", { name: "About & updates" })).toBeEnabled();
+	await expect(nav(page).getByRole("button", { name: "Report a problem" })).toBeEnabled();
 	expect(errors).toEqual([]);
 	await close();
 });

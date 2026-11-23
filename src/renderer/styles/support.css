@@ -1,0 +1,102 @@
+/* The app shell's and support pages' parts: the first-run setup's steps and pages, the tray menu's preview on
+   Settings › General, About & updates and Report a problem. */
+
+.onboarding-nav {
+	gap: 6px;
+	padding: 28px 16px;
+}
+.onboarding-brand {
+	padding: 0 6px 16px;
+}
+.onboarding-note {
+	padding: 0 6px;
+}
+.page.onboarding {
+	padding-top: 56px;
+}
+.page.onboarding > * {
+	max-width: 900px;
+}
+.onboarding-choose {
+	align-self: flex-start;
+}
+.onboarding-name {
+	max-width: 240px;
+}
+.onboarding-look > .seg {
+	align-self: flex-start;
+}
+.onboarding-picker > .seg {
+	align-self: flex-start;
+}
+.onboarding-picker .pick-list {
+	max-height: 360px;
+	overflow-y: auto;
+}
+.tool-badge {
+	margin-left: 6px;
+}
+.tool-detail {
+	max-width: 55%;
+	text-align: right;
+}
+
+/* The tray menu drawn as the board's popover, in the page instead of over it. */
+.pop.tray-preview {
+	position: static;
+	width: 320px;
+	max-height: none;
+	margin: 0;
+	list-style: none;
+}
+.tray-head {
+	padding: 8px 12px 4px;
+}
+.tray-sep {
+	border-top: 1px solid var(--border);
+}
+.tray-note {
+	flex: 1 1 240px;
+}
+
+.release > summary {
+	cursor: pointer;
+}
+.release {
+	flex-direction: column;
+	align-items: stretch;
+}
+.release-body {
+	padding: 4px 0 0 16px;
+}
+.release-body h3 {
+	margin: 8px 0 2px;
+	color: var(--muted);
+	font-size: 12px;
+}
+.about-notes {
+	border-top: 1px solid var(--border);
+}
+
+.report-main {
+	flex: 3 1 480px;
+	min-width: 0;
+}
+.report-side {
+	flex: 2 1 320px;
+	min-width: 0;
+}
+.report-file > summary {
+	cursor: pointer;
+	padding: 4px 0;
+}
+.report-text {
+	max-height: 280px;
+	overflow: auto;
+}
+.report-summary {
+	white-space: pre-wrap;
+}
+.report-write {
+	align-self: flex-start;
+}

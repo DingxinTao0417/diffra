@@ -4,7 +4,7 @@
 import { type Static, type TSchema, Type } from "typebox";
 import type { Language } from "./ipc.ts";
 
-/** The settings pages, in the navigation's order (MCP servers is a tab of Extensions); About and Report are not built yet. */
+/** The settings pages, in the navigation's order (MCP servers is a tab of Extensions). */
 export const SETTINGS_PAGES = [
 	"general",
 	"appearance",
@@ -19,6 +19,8 @@ export const SETTINGS_PAGES = [
 	"extensions",
 	"mcp",
 	"hooks",
+	"about",
+	"report",
 ] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
@@ -186,6 +188,7 @@ export const DesktopChangeSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("codeFont"), value: Type.Enum([...CODE_FONTS]) }),
 	Type.Object({ kind: Type.Literal("sendWhileRunning"), value: Type.Enum([...SEND_WHILE_RUNNING]) }),
 	Type.Object({ kind: Type.Literal("enterKey"), value: Type.Enum([...ENTER_KEYS]) }),
+	Type.Object({ kind: Type.Literal("autoUpdate"), value: Type.Boolean() }),
 ]);
 export type DesktopChange = Static<typeof DesktopChangeSchema>;
 
@@ -204,6 +207,10 @@ export interface DesktopLook {
 	enterKey: EnterKey;
 	/** The CLI's `outputPad`: compact transcripts when 0. */
 	density: "comfortable" | "compact";
+	/** Check the release feed for updates at start and every few hours. */
+	autoUpdate: boolean;
+	/** Whether the system starts the app at login; null where this build cannot set it (unpackaged). */
+	startAtLogin: boolean | null;
 }
 
 /** A saved trust decision of the CLI's trust store. */

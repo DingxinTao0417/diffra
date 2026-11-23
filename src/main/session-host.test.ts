@@ -1628,3 +1628,75 @@ describe("SessionHost session tools", () => {
 		expect(without.loops(other)).toEqual({ kind: "off", reason: "extension" });
 	});
 });
+
+describe("SessionHost app shell", () => {
+	// A host that records how runs and goals end, for the notifications.
+	function shellHost(
+		responses: FauxResponseStep[],
+		faux = fauxProvider(),
+		extensionFactories: InlineExtension[] = [],
+	) {
+		faux.setResponses(responses);
+		const ends: Array<[string, string]> = [];
+		host = new SessionHost({
+			t: (key, values) => translate("en", key, values),
+			onChange: () => {},
+			onUnseenRun: () => {},
+			onDecision: () => {},
+			onRunEnd: (id, end) => ends.push([id, end]),
+			trusted: () => true,
+			extensionFactories,
+			registerProviders: (modelRuntime) => modelRuntime.registerNativeProvider(faux.provider),
+		});
+		return { host, ends };
+	}
+
+	it("tells when a run finished or failed, but not when the user stopped it", async () => {
+		const { host, ends } = shellHost(
+			[
+				fauxAssistantMessage("Done."),
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "Faux failure" }),
+				fauxAssistantMessage(SLOW),
+			],
+			fauxProvider({ tokensPerSecond: 20 }),
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		host.prompt(id, "first");
+		await vi.waitFor(() => expect(ends).toEqual([[id, "done"]]), { timeout: 10_000 });
+		host.prompt(id, "second");
+		await vi.waitFor(
+			() =>
+				expect(ends).toEqual([
+					[id, "done"],
+					[id, "failed"],
+				]),
+			{ timeout: 10_000 },
+		);
+		host.prompt(id, "third");
+		await vi.waitFor(() => expect(host.activity()[0]?.state).toBe("running"));
+		await host.abort(id);
+		await vi.waitFor(() => expect(host.activity()[0]?.state).toBe("idle"));
+		expect(ends).toHaveLength(2);
+	}, 30_000);
+
+	it("says what each open session does: its state, title, goal and loops", async () => {
+		const cron = builtInExtensions.filter(({ name }) => name === "cron");
+		const { host } = shellHost(
+			[fauxAssistantMessage(SLOW), fauxAssistantMessage("Looping.")],
+			fauxProvider({ tokensPerSecond: 40 }),
+			cron,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		expect(host.activity()).toEqual([{ id, title: null, state: "idle", goal: null, loops: false }]);
+		host.prompt(id, "a long answer");
+		await vi.waitFor(() =>
+			expect(host.activity()).toEqual([{ id, title: "a long answer", state: "running", goal: null, loops: false }]),
+		);
+		await vi.waitFor(() => expect(host.activity()[0]?.state).toBe("idle"), { timeout: 20_000 });
+		host.loop(id, "check the build", { kind: "every", count: 7, unit: "minutes" });
+		await vi.waitFor(() => expect(host.activity()[0]?.loops).toBe(true), { timeout: 10_000 });
+		// No goal works, so pausing goals sends nothing.
+		host.pauseGoals();
+		expect(host.activity()[0]?.goal).toBeNull();
+	}, 30_000);
+});

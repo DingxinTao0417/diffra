@@ -14,6 +14,7 @@ import {
 	type SideTaskSnapshot,
 	type SubagentLog,
 } from "../shared/session.ts";
+import type { UpdateState } from "../shared/support.ts";
 
 type Snapshot<S extends StreamName> = Streams[S]["snapshot"];
 
@@ -95,6 +96,13 @@ const packages = new StreamStore("packages", null, (_state, event) => event);
 /** The package install, update or removal that runs or ran last; null until main has sent it. */
 export function usePackageTask(): PackageTask | null {
 	return useSyncExternalStore(packages.subscribe, packages.getSnapshot);
+}
+
+const update = new StreamStore("update", null, (_state, event) => event);
+
+/** Where the app's own update stands; null until main has sent it. */
+export function useUpdate(): UpdateState | null {
+	return useSyncExternalStore(update.subscribe, update.getSnapshot);
 }
 
 const sessions = new Map<string, StreamStore<"session">>();

@@ -42,10 +42,15 @@ export interface Launched {
 /**
  * Starts the app in a new temporary folder, or again in `dir` to see what the last run left. `settings` are
  * the CLI's user settings to start with (such as `approvalMode` or `sandbox`), next to the faux model as the
- * default.
+ * default. The first-run setup counts as done unless `onboarding` asks for it.
  */
 export async function launch(
-	options: { dir?: string; env?: Record<string, string>; settings?: Record<string, unknown> } = {},
+	options: {
+		dir?: string;
+		env?: Record<string, string>;
+		settings?: Record<string, unknown>;
+		onboarding?: boolean;
+	} = {},
 ): Promise<Launched> {
 	const dir = options.dir ?? mkdtempSync(join(tmpdir(), "diffra-e2e-"));
 	const project = join(dir, "project");
@@ -53,7 +58,10 @@ export async function launch(
 		mkdirSync(project);
 		mkdirSync(join(dir, "exports"));
 		writeFileSync(join(project, "hello.txt"), "hello from the file");
-		writeFileSync(join(dir, "desktop-state.json"), JSON.stringify({ version: 1, settings: { language: "en" } }));
+		writeFileSync(
+			join(dir, "desktop-state.json"),
+			JSON.stringify({ version: 1, settings: { language: "en", onboarded: !options.onboarding } }),
+		);
 		writeFileSync(join(dir, "gitconfig"), "[user]\n\tname = Diffra Test\n\temail = test@example.invalid\n");
 	}
 	mkdirSync(join(dir, "tmp"), { recursive: true });

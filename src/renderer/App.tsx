@@ -3,6 +3,7 @@
 // settings as they change.
 import { useEffect, useState } from "react";
 import type { AppInfo, WindowState } from "../shared/ipc.ts";
+import { SETTINGS_PAGES, type SettingsPage } from "../shared/settings.ts";
 import { LanguageProvider } from "./i18n.tsx";
 import { PanelWindow } from "./PanelWindow.tsx";
 import { Shell } from "./Shell.tsx";
@@ -63,15 +64,19 @@ export function App() {
 					info={{ ...info, language }}
 					windowState={windowState}
 					sessionOnly={shown.kind === "session" ? shown.sessionId : null}
+					startPage={shown.kind === "main" ? shown.page : null}
 				/>
 			)}
 		</LanguageProvider>
 	);
 }
 
-// A session window's address ends in #session=<id>, a popped-out panel's in #panel=<id>.
-function windowKind(): { kind: "main" } | { kind: "session" | "panel"; sessionId: string } {
+// A session window's address ends in #session=<id>, a popped-out panel's in #panel=<id>, and a main window opened at
+// a settings page in #settings=<page>.
+function windowKind(): { kind: "main"; page: SettingsPage | null } | { kind: "session" | "panel"; sessionId: string } {
+	const settings = /^#settings=(.+)$/.exec(window.location.hash)?.[1];
+	if (settings) return { kind: "main", page: SETTINGS_PAGES.find((page) => page === settings) ?? null };
 	const match = /^#(session|panel)=(.+)$/.exec(window.location.hash);
-	if (!match?.[2]) return { kind: "main" };
+	if (!match?.[2]) return { kind: "main", page: null };
 	return { kind: match[1] === "panel" ? "panel" : "session", sessionId: decodeURIComponent(match[2]) };
 }

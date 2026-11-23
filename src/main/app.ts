@@ -1,15 +1,21 @@
 // The main process: data folder, single instance, navigation rules, sessions, models and sign-in, git and gh for
 // the Changes pane, the sessions' terminal tabs, the browser's profile, the Files pane's editor and file manager,
-// the settings pages (with Extensions, MCP servers and Hooks), IPC, menu and windows.
-import { existsSync } from "node:fs";
+// the settings pages (with Extensions, MCP servers and Hooks), the app shell (tray, closing the last window, start
+// at login, the question before quitting, notifications), the first-run setup, problem reports, updates, IPC,
+// menu and windows.
+import { existsSync, readFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
 	builtInExtensions,
 	createMcpExtension,
 	getAgentDir,
+	getPackageDir,
 	type InlineExtension,
 	type ModelRuntime,
+	SettingsManager,
+	VERSION,
 } from "@diffra-ai/cli";
 import {
 	app,
@@ -24,15 +30,19 @@ import {
 	session,
 	shell,
 } from "electron";
+import { quitQuestion, trayEntries } from "../shared/app-shell.ts";
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
 import type { McpView } from "../shared/extensions.ts";
-import type { DesktopSettings, Platform } from "../shared/ipc.ts";
+import type { AppCommand, DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
+import type { FolderChoice } from "../shared/onboarding.ts";
 import { PANES, type PanelState } from "../shared/panes.ts";
-import type { SettingsFile } from "../shared/settings.ts";
+import type { SettingsFile, SettingsPage } from "../shared/settings.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
+import { type AboutInfo, parseChangelog } from "../shared/support.ts";
 import { BrowserService } from "./browser-service.ts";
 import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
+import { reportGateway, uploadReport } from "./bug-report.ts";
 import { CliSettings, type ProjectContext } from "./cli-settings.ts";
 import { type EditorLaunch, editorLaunch, startEditor } from "./editor.ts";
 import { Extensions } from "./extensions.ts";
@@ -56,19 +66,26 @@ import {
 import { buildMenu, popupMenu } from "./menu.ts";
 import { ModelCatalog, refreshCatalogs } from "./model-catalog.ts";
 import { ModelSettings } from "./model-settings.ts";
-import { decisionNotifier, type Notice, showNotice } from "./notifications.ts";
+import { type Notice, type SessionWindows, sessionNotifier, showNotice, showSession } from "./notifications.ts";
+import { folderName, needsOnboarding, recentFolders } from "./onboarding.ts";
 import { samePath } from "./paths.ts";
 import { Permissions } from "./permission-settings.ts";
+import { ProblemReports, type ReportUploader } from "./problem-reports.ts";
 import { ProjectTrust } from "./project-trust.ts";
+import { type ConfirmQuit, QuitGuard, quitDialog } from "./quitting.ts";
 import { createDispatcher } from "./requests.ts";
 import { SessionCatalog } from "./session-catalog.ts";
-import { SessionHost } from "./session-host.ts";
+import { type RunEnd, SessionHost } from "./session-host.ts";
 import { previewImport, SessionDirectory } from "./sessions.ts";
+import { loginShellPath } from "./shell-path.ts";
 import { SignIns } from "./sign-in.ts";
 import { DesktopStore } from "./store.ts";
 import { Stream } from "./streams.ts";
 import { readSubagentFiles } from "./subagent-files.ts";
+import { checkTools } from "./tool-check.ts";
 import { runTool, type ToolRunner } from "./tool-runner.ts";
+import { type CreateTray, createSystemTray, type TrayActions, trayTemplate } from "./tray.ts";
+import { electronUpdaterClient, UPDATE_FEEDS, type UpdateClient, Updater } from "./updater.ts";
 import {
 	commandStreams,
 	createMainWindow,
@@ -126,6 +143,22 @@ export interface AppOptions {
 	terminalEnv?: Record<string, string>;
 	/** What the gh sign-in terminal types (`gh auth login`); the end-to-end entry runs its fake gh instead. */
 	ghSignIn?: string;
+	/** Makes the tray icon; the end-to-end entry records its menu instead, so no test leaves an icon behind. */
+	createTray?: CreateTray;
+	/** Whether the system starts the app at login; the end-to-end entry records it. Unpackaged builds have none. */
+	loginItem?: LoginItem;
+	/** Asks before quitting while something goes on; the end-to-end entry records the question and answers it. */
+	confirmQuit?: ConfirmQuit;
+	/** The release feed; the end-to-end entry fakes it. Unpackaged builds and offline mode check nothing. */
+	updates?: UpdateClient;
+	/** Where problem reports go; the end-to-end entry records them, so no test uploads one. */
+	reports?: ReportUploader;
+}
+
+/** Whether the system starts the app at login, and changing it. */
+export interface LoginItem {
+	get(): boolean;
+	set(open: boolean): void;
 }
 
 const APP_ID = "dev.diffra.desktop";
@@ -141,6 +174,22 @@ const appUrlPrefix = rendererUrl ?? pathToFileURL(join(here, "../renderer/")).hr
 const REFRESH_ON_FOCUS_MS = 30_000;
 // `@` in the composer lists this many files and folders.
 const COMPLETION_LIMIT = 12;
+// macOS asks the login shell for its PATH once at start; a slow profile gets this long.
+const LOGIN_SHELL_TIMEOUT_MS = 3000;
+// Automatic update checks: at start, then this often while the app runs.
+const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+// An upload of a report gives up after this long.
+const REPORT_UPLOAD_TIMEOUT_MS = 120_000;
+// The setup's workspace step offers this many folders of the CLI's sessions, and About this many agent releases.
+const RECENT_FOLDERS = 5;
+const RELEASES_SHOWN = 6;
+// The notification titles of a run's or a goal's end.
+const RUN_END_TITLES: Record<RunEnd, StringKey> = {
+	done: "notify.finished",
+	failed: "notify.failed",
+	"goal-complete": "notify.goalComplete",
+	"goal-stopped": "notify.goalStopped",
+};
 
 /** Starts the app; the process quits instead when another instance already runs. */
 export function startApp(options: AppOptions): void {
@@ -155,6 +204,20 @@ export function startApp(options: AppOptions): void {
 
 function start(options: AppOptions): void {
 	let mainWindow: BrowserWindow | undefined;
+	// Set once the app is ready: bringing the main window up, and what closing the last window does.
+	let showMain: (() => void) | undefined;
+	let quitWithLastWindow = () => platform !== "darwin";
+	// macOS: an app started from the Finder lacks the login shell's PATH (Homebrew's git, gh and node).
+	const pathReady =
+		platform === "darwin"
+			? loginShellPath(
+					process.env.SHELL || userInfo().shell || "/bin/zsh",
+					process.env.PATH ?? "",
+					LOGIN_SHELL_TIMEOUT_MS,
+				).then((path) => {
+					process.env.PATH = path;
+				})
+			: Promise.resolve();
 	const dialogs: AppDialogs = { ...systemDialogs, ...options.dialogs };
 	const openExternal = options.openExternal ?? ((url: string) => void shell.openExternal(url));
 	const openPath = options.openPath ?? ((path: string) => shell.openPath(path));
@@ -165,11 +228,7 @@ function start(options: AppOptions): void {
 		if (url.startsWith("https://") || url.startsWith("http://")) openExternal(url);
 	};
 
-	app.on("second-instance", () => {
-		if (!mainWindow || mainWindow.isDestroyed()) return;
-		if (mainWindow.isMinimized()) mainWindow.restore();
-		mainWindow.focus();
-	});
+	app.on("second-instance", () => showMain?.());
 
 	// App windows never navigate away or open popups; web links go to the system browser. The Browser pane's pages
 	// are in the browser's profile and follow its rules (browser-service.ts).
@@ -186,12 +245,14 @@ function start(options: AppOptions): void {
 		});
 	});
 
+	// Without this handler Electron quits with the last window; with the tray the app may keep running.
 	app.on("window-all-closed", () => {
-		if (platform !== "darwin") app.quit();
+		if (quitWithLastWindow()) app.quit();
 	});
 
 	app.whenReady()
 		.then(async () => {
+			await pathReady;
 			session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 			setUpBrowserProfile();
 			const store = DesktopStore.open(join(app.getPath("userData"), "desktop-state.json"));
@@ -202,6 +263,7 @@ function start(options: AppOptions): void {
 			} else if (store.opening.kind === "invalid") {
 				console.warn(`desktop-state.json could not be read; moved it to ${store.opening.movedTo}.`);
 			}
+			quitWithLastWindow = () => (store.state.settings.closeLastWindow ?? "tray") === "quit";
 			// The interface language can change while the app runs (Settings › General); everything reads it when it shows.
 			let language = resolveLanguage(store.state.settings.language, app.getPreferredSystemLanguages());
 			nativeTheme.themeSource = store.state.settings.appearance ?? "system";
@@ -214,10 +276,27 @@ function start(options: AppOptions): void {
 						? window.loadURL(hash ? `${rendererUrl}#${hash}` : rendererUrl)
 						: window.loadFile(rendererHtml, hash ? { hash } : undefined),
 			};
-			const openMainWindow = () => {
-				mainWindow = createMainWindow(windowOptions);
+			const openMainWindow = (hash?: string) => {
+				mainWindow = createMainWindow(windowOptions, hash);
 			};
-			Menu.setApplicationMenu(buildMenu(language, platform, { newWindow: openMainWindow }));
+			// Brings the main window up, or opens one, and sends it a command; a new window opens at a settings page.
+			const showMainWindow = (command?: Extract<AppCommand, { kind: "settings" | "new-session" }>) => {
+				const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+				if (!window) {
+					openMainWindow(command?.kind === "settings" ? `settings=${command.page}` : undefined);
+					return;
+				}
+				if (window.isMinimized()) window.restore();
+				window.show();
+				window.focus();
+				if (command) commandStreams.get(window.webContents.id)?.publish(command);
+			};
+			showMain = () => showMainWindow();
+			const menuActions = {
+				newWindow: () => openMainWindow(),
+				settings: (page: SettingsPage) => showMainWindow({ kind: "settings", page }),
+			};
+			Menu.setApplicationMenu(buildMenu(language, platform, menuActions));
 
 			const agentDir = getAgentDir();
 			const trust = new ProjectTrust(agentDir);
@@ -225,6 +304,9 @@ function start(options: AppOptions): void {
 			const permissions = new Permissions(agentDir);
 			const cliSettings = new CliSettings(agentDir);
 			const t = (key: StringKey, values?: Record<string, string>) => translate(language, key, values);
+			// DIFFRA_OFFLINE as the SDK reads it: nothing goes over the network for updates or reports.
+			const offline = /^(1|true|yes)$/i.test(process.env.DIFFRA_OFFLINE ?? "");
+			const loginItem = options.loginItem ?? (app.isPackaged ? systemLoginItem : null);
 			// Panels popped out into windows of their own, by session id.
 			const panelWindows = new Map<string, BrowserWindow>();
 			const models = await ModelCatalog.create({
@@ -243,6 +325,18 @@ function start(options: AppOptions): void {
 						? { ...extension, factory: createMcpExtension({ openUrl: openIfWeb }) }
 						: extension,
 			);
+			const sessionWindows: SessionWindows = {
+				host: () => host,
+				mainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined),
+				openSessionWindow: (sessionId) => createSessionWindow(windowOptions, sessionId),
+			};
+			const notifySession = sessionNotifier({
+				...sessionWindows,
+				t,
+				notify: (notice) => {
+					if (store.state.settings.notifications !== false) (options.notify ?? showNotice)(notice);
+				},
+			});
 			const host: SessionHost = new SessionHost({
 				t,
 				onChange: () => publish(),
@@ -253,15 +347,9 @@ function start(options: AppOptions): void {
 					panelWindows.set(to, window);
 				},
 				onUnseenRun: (id) => directory.markUnread(id),
-				onDecision: decisionNotifier({
-					host: () => host,
-					t,
-					notify: (notice) => {
-						if (store.state.settings.notifications !== false) (options.notify ?? showNotice)(notice);
-					},
-					mainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined),
-					openSessionWindow: (sessionId) => createSessionWindow(windowOptions, sessionId),
-				}),
+				onDecision: (id, decision) =>
+					notifySession(id, decision.kind === "questions" ? "notify.question" : "notify.approval"),
+				onRunEnd: (id, end) => notifySession(id, RUN_END_TITLES[end]),
 				trusted: (cwd) => trust.trusted(cwd),
 				extensionFactories: [...builtIns, ...(options.extensions ?? [])],
 				registerProviders: options.registerProviders,
@@ -317,7 +405,71 @@ function start(options: AppOptions): void {
 				},
 			});
 			const workspacesStream = new Stream("workspaces", null, () => directory.snapshot());
-			const publish = () => workspacesStream.publish(directory.snapshot());
+			const publish = () => {
+				workspacesStream.publish(directory.snapshot());
+				refreshTray();
+			};
+			// The tray's menu follows the open sessions; it is built again only when what it shows changed.
+			const trayActions: TrayActions = {
+				openSession: (sessionId) => showSession(sessionWindows, sessionId),
+				newSession: () => showMainWindow({ kind: "new-session" }),
+				open: () => showMainWindow(),
+				pauseGoals: () => host.pauseGoals(),
+				quit: () => app.quit(),
+			};
+			const tray = (options.createTray ?? createSystemTray(platform))(() => showMainWindow());
+			let trayShown = "";
+			const refreshTray = () => {
+				const entries = trayEntries(host.activity());
+				const shown = JSON.stringify([language, entries]);
+				if (shown === trayShown) return;
+				trayShown = shown;
+				tray.show(trayTemplate(entries, t, trayActions));
+			};
+			const quitGuard = new QuitGuard(
+				() => quitQuestion(host.activity()),
+				options.confirmQuit ?? quitDialog(t, () => BrowserWindow.getFocusedWindow() ?? sessionWindows.mainWindow()),
+				// Kept running with no window open (the last one closed with Quit set): show the sessions again.
+				() => {
+					if (BrowserWindow.getAllWindows().length === 0) openMainWindow();
+				},
+			);
+			const updateStream = new Stream("update", null, () => updater.state);
+			const feed = UPDATE_FEEDS[process.platform];
+			const updater = new Updater(
+				options.updates ?? (app.isPackaged && !offline && feed ? electronUpdaterClient(feed) : null),
+				!app.isPackaged ? "unpackaged" : offline ? "offline" : "platform",
+				(state) => updateStream.publish(state),
+			);
+			const reports = new ProblemReports({
+				agentDir,
+				desktopVersion: app.getVersion(),
+				host,
+				runtime: models.runtime,
+				globalSettings: () => SettingsManager.create(agentDir, agentDir).getGlobalSettings(),
+				uploader: options.reports ?? {
+					host: new URL(reportGateway()).host,
+					offline: () => offline,
+					upload: (files, token) =>
+						uploadReport(files, reportGateway(), token, AbortSignal.timeout(REPORT_UPLOAD_TIMEOUT_MS)),
+				},
+			});
+			// The setup shows until it is finished or skipped, when needsOnboarding says it is needed at all.
+			let onboarding = needsOnboarding(
+				agentDir,
+				models.models().length > 0,
+				store.state.settings.onboarded === true,
+			);
+			// The folder sessions are kept in: the `sessionDir` setting, or the agent folder's.
+			const sessionsDir = async () =>
+				(await cliSettings.read(null)).settings.sessionDir.value ?? join(agentDir, "sessions");
+			const toolChecks = async () =>
+				checkTools({
+					agentDir,
+					shellPath: (await cliSettings.read(null)).settings.shellPath.value ?? undefined,
+					offline,
+					runTool: tools,
+				});
 			const desktopSettings = (): DesktopSettings => {
 				const paneWidths: DesktopSettings["paneWidths"] = {};
 				for (const pane of PANES) {
@@ -326,6 +478,8 @@ function start(options: AppOptions): void {
 				}
 				const saved = store.state.settings;
 				return {
+					autoUpdate: saved.autoUpdate ?? true,
+					startAtLogin: loginItem?.get() ?? null,
 					transcriptDetail: saved.transcriptDetail ?? "normal",
 					paneWidths,
 					language,
@@ -365,7 +519,10 @@ function start(options: AppOptions): void {
 			const followPanel = (sessionId: string, panel: PanelState) => {
 				if (!panel.poppedOut) panelWindows.get(sessionId)?.close();
 			};
-			stopSessionsBeforeQuit(host);
+			stopSessionsBeforeQuit(host, () => {
+				tray.destroy();
+				updater.stop();
+			});
 			// Only the file this window picked may be imported.
 			const pickedImports = new WeakMap<BrowserWindow, string>();
 			// Trust boundary: the settings pages name a project folder, which must be a workspace's folder or worktree.
@@ -455,7 +612,7 @@ function start(options: AppOptions): void {
 			};
 
 			const dispatch = createDispatcher<BrowserWindow>({
-				"app.info": () => ({ version: app.getVersion(), platform, language }),
+				"app.info": () => ({ version: app.getVersion(), platform, language, onboarding }),
 				"app.menu": ({ menu: name, x, y }, window) => {
 					const menu = Menu.getApplicationMenu();
 					if (menu) popupMenu(menu, name, window, x, y);
@@ -465,6 +622,75 @@ function start(options: AppOptions): void {
 					copy(text);
 					return null;
 				},
+				"app.trayMenu": () => trayEntries(host.activity()),
+				"app.setStartAtLogin": ({ open }) => {
+					if (!loginItem) throw new Error("Start at login works in the installed app.");
+					loginItem.set(open);
+					settingsStream.publish(desktopSettings());
+					return null;
+				},
+				"onboarding.folders": async () => {
+					const workspaces = store.state.workspaces.filter(({ folder }) => existsSync(folder));
+					const choices: Array<Omit<FolderChoice, "branch">> = [
+						...workspaces.map((workspace) => ({
+							folder: workspace.folder,
+							name: toWorkspace(workspace).name,
+							workspaceId: workspace.id,
+						})),
+						...recentFolders(await sessionsDir(), RECENT_FOLDERS)
+							.filter((folder) => !workspaces.some((workspace) => samePath(workspace.folder)(folder)))
+							.map((folder) => ({ folder, name: folderName(folder), workspaceId: null })),
+					];
+					return Promise.all(
+						choices.map(async (choice) => ({
+							...choice,
+							branch: (await readWorkspaceGit(choice.folder)).branch,
+						})),
+					);
+				},
+				"onboarding.tools": () => toolChecks(),
+				"onboarding.finish": () => {
+					onboarding = false;
+					store.update((state) => ({ ...state, settings: { ...state.settings, onboarded: true } }));
+					return null;
+				},
+				"about.info": async (): Promise<AboutInfo> => {
+					const { sandbox } = await permissions.read(null);
+					const agentPackage = getPackageDir();
+					// Trust boundary: a file of an installed package.
+					const manifest: unknown = JSON.parse(readFileSync(join(agentPackage, "package.json"), "utf8"));
+					const license =
+						typeof manifest === "object" && manifest !== null && "license" in manifest ? manifest.license : null;
+					return {
+						version: app.getVersion(),
+						agentVersion: VERSION,
+						agentLicense: typeof license === "string" ? license : "",
+						agentDir,
+						sessionsDir: await sessionsDir(),
+						tools: await toolChecks(),
+						sandbox: { mode: sandbox.mode, network: sandbox.network, windows: sandbox.windows },
+						releases: parseChangelog(readFileSync(join(agentPackage, "CHANGELOG.md"), "utf8"), RELEASES_SHOWN),
+						offline,
+					};
+				},
+				"about.openFolder": async ({ folder }) => {
+					const error = await openPath(folder === "agent" ? agentDir : await sessionsDir());
+					if (error) throw new Error(error);
+					return null;
+				},
+				"update.check": () => {
+					updater.check().catch((error: unknown) => console.error("The update check failed", error));
+					return null;
+				},
+				"update.install": async () => {
+					if (await quitGuard.ask()) updater.install();
+					return null;
+				},
+				"report.info": () => reports.info(),
+				"report.summarize": ({ sessionId, description }) => reports.summarize(sessionId, description),
+				"report.build": (draft) => reports.build(draft),
+				"report.save": ({ reportId }, window) => reports.save(reportId, (name) => dialogs.saveFile(window, name)),
+				"report.send": ({ reportId }) => reports.send(reportId),
 				"window.new": () => {
 					openMainWindow();
 					return null;
@@ -987,7 +1213,8 @@ function start(options: AppOptions): void {
 					store.update((state) => ({ ...state, settings: { ...state.settings, [change.kind]: change.value } }));
 					if (change.kind === "language") {
 						language = resolveLanguage(change.value, app.getPreferredSystemLanguages());
-						Menu.setApplicationMenu(buildMenu(language, platform, { newWindow: openMainWindow }));
+						Menu.setApplicationMenu(buildMenu(language, platform, menuActions));
+						refreshTray();
 					}
 					if (change.kind === "appearance") nativeTheme.themeSource = change.value;
 					settingsStream.publish(desktopSettings());
@@ -1151,6 +1378,7 @@ function start(options: AppOptions): void {
 				if (stream === "models") return models.stream;
 				if (stream === "settings") return settingsStream;
 				if (stream === "packages") return extensions.stream;
+				if (stream === "update") return updateStream;
 				if (stream === "session" && typeof key === "string") return host.stream(key);
 				if (stream === "signIn" && typeof key === "string") return signIns.stream(key);
 				if (stream === "side" && typeof key === "string") return host.sideStream(key);
@@ -1174,6 +1402,8 @@ function start(options: AppOptions): void {
 
 			app.on("browser-window-focus", () => directory.refreshIfOlder(REFRESH_ON_FOCUS_MS));
 			openMainWindow();
+			refreshTray();
+			updater.startAutomatic(() => store.state.settings.autoUpdate !== false, UPDATE_INTERVAL_MS);
 			directory.refresh().catch((error: unknown) => console.error("Failed to list the sessions", error));
 			app.on("activate", () => {
 				if (BrowserWindow.getAllWindows().length === 0) openMainWindow();
@@ -1185,11 +1415,17 @@ function start(options: AppOptions): void {
 		});
 }
 
-// Sessions write their files and credentials as they go; quitting waits until every runtime has stopped.
-function stopSessionsBeforeQuit(host: SessionHost): void {
+// Sessions write their files and credentials as they go; quitting waits until every runtime has stopped. `cleanup`
+// removes what must not outlive the app, such as the tray icon.
+function stopSessionsBeforeQuit(host: SessionHost, cleanup: () => void): void {
 	let stopped = false;
+	let cleaned = false;
 	app.on("will-quit", (event) => {
 		if (stopped) return;
+		if (!cleaned) {
+			cleaned = true;
+			cleanup();
+		}
 		event.preventDefault();
 		host
 			.dispose()
@@ -1202,6 +1438,11 @@ function stopSessionsBeforeQuit(host: SessionHost): void {
 			});
 	});
 }
+
+const systemLoginItem: LoginItem = {
+	get: () => app.getLoginItemSettings().openAtLogin,
+	set: (open) => app.setLoginItemSettings({ openAtLogin: open }),
+};
 
 const systemDialogs: AppDialogs = {
 	async pickFolder(window) {

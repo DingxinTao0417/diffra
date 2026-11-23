@@ -14,7 +14,7 @@ export interface SettingsField {
 export const SETTINGS_FIELDS: readonly SettingsField[] = [
 	{ page: "general", id: "language", label: "general.language", help: "general.languageHelp" },
 	{ page: "general", id: "close", label: "general.close", help: "general.closeHelp" },
-	{ page: "general", id: "login", label: "general.login" },
+	{ page: "general", id: "login", label: "general.login", help: "general.loginHelp" },
 	{ page: "general", id: "notifications", label: "general.notifications", help: "general.notificationsHelp" },
 	{ page: "general", id: "detail", label: "general.detail", help: "general.detailHelp" },
 	{ page: "general", id: "send", label: "general.sendWhileRunning", help: "general.sendWhileRunningHelp" },
@@ -80,6 +80,9 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
 	{ page: "mcp", id: "mcp-exposure", label: "mcp.exposure", help: "mcp.exposureHelp" },
 	{ page: "hooks", id: "hooks-list", label: "settings.hooks", help: "hooks.intro" },
 	{ page: "hooks", id: "run-hooks", label: "hooks.run", help: "hooks.runLabel" },
+	{ page: "about", id: "auto-update", label: "about.autoCheck", help: "about.autoCheckHelp" },
+	{ page: "about", id: "environment", label: "about.environment" },
+	{ page: "report", id: "report-logs", label: "report.logs" },
 ];
 
 /** The fields whose label or help, as `translate` gives them, holds `query` (any case); none for an empty query. */

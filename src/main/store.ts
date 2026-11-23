@@ -29,6 +29,9 @@ const Settings = Type.Object({
 	codeFont: Type.Optional(Type.Enum([...CODE_FONTS])),
 	sendWhileRunning: Type.Optional(Type.Enum([...SEND_WHILE_RUNNING])),
 	enterKey: Type.Optional(Type.Enum([...ENTER_KEYS])),
+	autoUpdate: Type.Optional(Type.Boolean()),
+	/** First-run setup was finished or skipped; it never shows again. */
+	onboarded: Type.Optional(Type.Boolean()),
 });
 
 const WindowBounds = Type.Optional(

@@ -32,7 +32,8 @@ async function launch(state?: string) {
 	return { app, page, dir, errors, close };
 }
 
-const english = JSON.stringify({ version: 1, settings: { language: "en" } });
+// The first-run setup counts as done: these tests are about the frame (onboarding.spec.ts goes through the setup).
+const english = JSON.stringify({ version: 1, settings: { language: "en", onboarded: true } });
 
 async function background(page: Page) {
 	return page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -58,7 +59,9 @@ test("opens the frame: window bar, sidebar and the inset card", async () => {
 });
 
 test("shows the interface in the language from the settings", async () => {
-	const { page, close } = await launch(JSON.stringify({ version: 1, settings: { language: "zh-CN" } }));
+	const { page, close } = await launch(
+		JSON.stringify({ version: 1, settings: { language: "zh-CN", onboarded: true } }),
+	);
 	await expect(page.getByText("还没有工作区")).toBeVisible();
 	await expect(page.getByRole("button", { name: "显示或隐藏侧栏" })).toBeVisible();
 	if (windows) await expect(page.getByRole("button", { name: "文件", exact: true })).toBeVisible();

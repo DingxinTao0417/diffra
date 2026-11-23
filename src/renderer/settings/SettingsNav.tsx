@@ -1,6 +1,6 @@
 // The settings navigation that takes the sidebar's place: Back to sessions, the search, and the pages by group.
 // The search filters the pages by name and lists the fields of every page whose label or help holds the text; a
-// field opens its page scrolled to it. Pages that are not built yet stay listed, dimmed and disabled, so the frame
+// field opens its page scrolled to it. A page that is not built stays listed, dimmed and disabled, so the frame
 // reads as the canvas shows it.
 import { useState } from "react";
 import type { SettingsPage } from "../../shared/settings.ts";
@@ -24,6 +24,8 @@ export const PAGE_LABELS: Record<SettingsPage, StringKey> = {
 	extensions: "settings.extensions",
 	mcp: "extensions.mcp",
 	hooks: "settings.hooks",
+	about: "settings.about",
+	report: "settings.report",
 };
 
 const GROUPS: ReadonlyArray<{
@@ -60,8 +62,8 @@ const GROUPS: ReadonlyArray<{
 	{
 		label: "settings.groupDiffra",
 		pages: [
-			{ page: null, label: "settings.about" },
-			{ page: null, label: "settings.report" },
+			{ page: "about", label: "settings.about" },
+			{ page: "report", label: "settings.report" },
 		],
 	},
 ];

@@ -14,6 +14,11 @@
 // terminal runs a fake gh script there instead of gh; $VISUAL names a fake nano there too, so a terminal editor
 // opens in a Terminal tab without starting a real editor. The browser reaches no site off this machine: `*.test`
 // hosts resolve to 127.0.0.1, where the tests serve their pages, and every other name but localhost fails to resolve.
+// The app shell's system parts are recorders the tests read and drive through globals: the tray's menu (no icon is
+// made), the login item (no real one is set), the question before quitting (answered "quit" unless a test says
+// otherwise), the release feed (a fake update the test offers; installing is recorded, nothing is downloaded or run)
+// and problem reports (recorded, never uploaded). DIFFRA_E2E_FRESH starts with an empty agent folder, for the
+// first-run setup.
 // electron-vite builds it only in e2e mode; it is never packaged.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -33,12 +38,15 @@ import {
 	type TranscriptContext,
 } from "@diffra-ai/ai";
 import type { ApprovalRequest, InlineExtension, ToolCallApproval } from "@diffra-ai/cli";
-import { app } from "electron";
+import { app, type MenuItemConstructorOptions } from "electron";
+import type { QuitQuestion } from "../shared/app-shell.ts";
+import type { ReportFile } from "../shared/support.ts";
 import { startApp } from "./app.ts";
 import { COMMIT_MESSAGE_PROMPT } from "./commit-message.ts";
 import type { Notice } from "./notifications.ts";
 import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
 import { runTool, type ToolResult, type ToolRun, type ToolRunner } from "./tool-runner.ts";
+import type { UpdateFound } from "./updater.ts";
 
 // Sessions write to the agent folder; the tests must never touch the user's real ~/.diffra.
 const agentDir = process.env.DIFFRA_CODING_AGENT_DIR;
@@ -52,7 +60,7 @@ app.commandLine.appendSwitch(
 );
 
 // Sessions start with the faux model unless a test picks another; a relaunch keeps what the last run set.
-if (!existsSync(join(agentDir, "settings.json"))) makeFauxTheDefault(agentDir);
+if (!existsSync(join(agentDir, "settings.json")) && !process.env.DIFFRA_E2E_FRESH) makeFauxTheDefault(agentDir);
 
 // Terminal tabs' home, next to the agent folder in the test's folder, with the fake gh the sign-in terminal runs.
 const terminalHome = join(dirname(agentDir), "terminal-home");
@@ -143,6 +151,15 @@ const CODE = [
 	"```",
 ].join("\n");
 
+// The summary a problem report carries when the user asks the model for one.
+const BUG_SUMMARY = [
+	"## What the user was doing",
+	"Trying Diffra Desktop end to end.",
+	"",
+	"## What went wrong",
+	"The faux model answered with an echo.",
+].join("\n");
+
 // A goal turn's answer after its command: long enough (about two seconds) to see the goal active and pause it.
 const GOAL_ANSWER = Array.from({ length: 24 }, (_, line) => `Goal work, step ${line + 1}.`).join("\n");
 
@@ -203,6 +220,9 @@ function respond(context: TranscriptContext): AssistantMessage {
 	if (system && text(system.content) === COMMIT_MESSAGE_PROMPT) return fauxAssistantMessage("feat: list done todos");
 	if (system && text(system.content).startsWith("You are the independent verifier of a Goal")) {
 		return fauxAssistantMessage(VERDICT);
+	}
+	if (system && text(system.content).startsWith("You are helping a user file a bug report")) {
+		return fauxAssistantMessage(BUG_SUMMARY);
 	}
 	if (last?.role === "toolResult") {
 		const result = text(last.content).trim();
@@ -439,6 +459,22 @@ const copied: string[] = [];
 const editors: Array<{ program: string; args: string[]; target: string; cwd: string }> = [];
 (globalThis as { diffraE2eEditors?: typeof editors }).diffraE2eEditors = editors;
 
+// The tray's menu as the app last showed it; tests click its items through it.
+const tray = { menu: [] as MenuItemConstructorOptions[], destroyed: false };
+(globalThis as { diffraE2eTray?: typeof tray }).diffraE2eTray = tray;
+// Start at login: what the app set, and how often.
+const loginItem = { open: false, calls: [] as boolean[] };
+(globalThis as { diffraE2eLogin?: typeof loginItem }).diffraE2eLogin = loginItem;
+// The questions asked before quitting, and the answer the next one gets.
+const quitting = { answer: true, questions: [] as QuitQuestion[] };
+(globalThis as { diffraE2eQuit?: typeof quitting }).diffraE2eQuit = quitting;
+// The release feed: the update it offers (none until a test sets one), and what the app asked of it.
+const updates = { next: null as UpdateFound | null, checks: 0, installs: 0 };
+(globalThis as { diffraE2eUpdate?: typeof updates }).diffraE2eUpdate = updates;
+// Problem reports: whether uploading counts as offline, and the reports "sent".
+const reports = { offline: false, sent: [] as Array<{ files: ReportFile[]; token: string | undefined }> };
+(globalThis as { diffraE2eReports?: typeof reports }).diffraE2eReports = reports;
+
 // Approvals the real flows reach only with a classifier model, a hook script or a sandbox helper.
 function approvalCase(name: string): ApprovalRequest {
 	const call = (fields: Partial<ToolCallApproval>): ToolCallApproval => ({
@@ -671,6 +707,49 @@ startApp({
 	extensions: [e2eDialogs],
 	notify: (notice) => notices.push(notice),
 	runTool: e2eRunTool,
+	createTray: () => ({
+		show: (menu) => {
+			tray.menu = menu;
+		},
+		destroy: () => {
+			tray.destroyed = true;
+		},
+	}),
+	loginItem: {
+		get: () => loginItem.open,
+		set: (open) => {
+			loginItem.open = open;
+			loginItem.calls.push(open);
+		},
+	},
+	confirmQuit: async (question) => {
+		quitting.questions.push(question);
+		return quitting.answer;
+	},
+	updates: {
+		check: async () => {
+			updates.checks += 1;
+			return updates.next;
+		},
+		// A download that takes a moment, so the page shows its progress.
+		download: async (onProgress) => {
+			for (const percent of [0, 40, 100]) {
+				onProgress(percent);
+				await sleep(300);
+			}
+		},
+		install: () => {
+			updates.installs += 1;
+		},
+	},
+	reports: {
+		host: "bug-reports.test",
+		offline: () => reports.offline,
+		upload: async (files, token) => {
+			reports.sent.push({ files: [...files], token });
+			return { id: `br_e2e${reports.sent.length}` };
+		},
+	},
 	terminalEnv: { HOME: terminalHome },
 	// Quoted with forward slashes, as bash and zsh take a path; PowerShell would print it, never run a gh.
 	ghSignIn: `'${fakeGhScript.replaceAll("\\", "/")}' auth login`,

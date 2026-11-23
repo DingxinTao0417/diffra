@@ -19,14 +19,17 @@ export const windowStreams = new Map<number, Stream<"window">>();
 /** The `commands` stream of each open window, by its WebContents id. */
 export const commandStreams = new Map<number, Stream<"commands">>();
 
-/** Opens a window with the sidebar where the main window was last closed, or 1440×900 when that is off every screen. */
-export function createMainWindow(options: WindowOptions): BrowserWindow {
+/**
+ * Opens a window with the sidebar where the main window was last closed, or 1440×900 when that is off every screen;
+ * `hash` (`settings=about`) opens it at a settings page.
+ */
+export function createMainWindow(options: WindowOptions, hash?: string): BrowserWindow {
 	const saved = options.store.state.window;
 	const bounds =
 		saved && onSomeScreen(saved)
 			? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
 			: { width: 1440, height: 900 };
-	const window = createWindow(options, bounds, { width: 960, height: 640 }, undefined);
+	const window = createWindow(options, bounds, { width: 960, height: 640 }, hash);
 	if (saved?.maximized) window.maximize();
 	window.on("close", () => {
 		options.store.update((state) => ({

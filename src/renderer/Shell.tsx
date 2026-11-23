@@ -1,6 +1,6 @@
 // The window frame: window bar on top, sidebar (or the settings navigation) and the inset main card below
-// it. It keeps the navigation history and the one menu or dialog that is open, and provides the actions the
-// pages call.
+// it, or the first-run setup in their place until it is finished. It keeps the navigation history and the one menu
+// or dialog that is open, and provides the actions the pages call.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { paletteSession } from "../shared/files.ts";
 import type {
@@ -26,6 +26,7 @@ import { TrustDialog } from "./dialogs/TrustDialog.tsx";
 import { WorkspaceDialog } from "./dialogs/WorkspaceDialog.tsx";
 import { useT } from "./i18n.tsx";
 import { ModelMenu, type ModelMenuTarget } from "./models/ModelMenu.tsx";
+import { Onboarding } from "./onboarding/Onboarding.tsx";
 import { request } from "./request.ts";
 import { Home } from "./session/Home.tsx";
 import { mention } from "./session/mentions.ts";
@@ -51,6 +52,8 @@ import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { sessionMenuEntries } from "./sidebar/session-menu.ts";
 import { SignInDialog } from "./sign-in/SignInDialog.tsx";
 import { useCommands, useWorkspaces } from "./streams.ts";
+import { AboutPage } from "./support/AboutPage.tsx";
+import { ReportPage } from "./support/ReportPage.tsx";
 import { Menu } from "./ui/Menu.tsx";
 import type { PopoverAnchor } from "./ui/Popover.tsx";
 import { WindowBar } from "./WindowBar.tsx";
@@ -91,20 +94,32 @@ function changeHistory(history: History, change: HistoryChange): History {
 	}
 }
 
-/** `sessionOnly` makes a window that shows one session, without the sidebar ("Open in new window"). */
+/**
+ * `sessionOnly` makes a window that shows one session, without the sidebar ("Open in new window"); `startPage` opens
+ * a main window at a settings page (Help › About Diffra with no window open).
+ */
 export function Shell({
 	info,
 	windowState,
 	sessionOnly,
+	startPage,
 }: {
 	info: AppInfo;
 	windowState: WindowState;
 	sessionOnly: string | null;
+	startPage: SettingsPage | null;
 }) {
 	const t = useT();
 	const [sidebarOpen, setSidebarOpen] = useState(sessionOnly === null);
+	const [onboarding, setOnboarding] = useState(info.onboarding && sessionOnly === null);
 	const [history, dispatchHistory] = useReducer(changeHistory, {
-		entries: [sessionOnly ? { kind: "session", sessionId: sessionOnly } : { kind: "home", workspaceId: null }],
+		entries: [
+			sessionOnly
+				? { kind: "session", sessionId: sessionOnly }
+				: startPage
+					? { kind: "settings", page: startPage }
+					: { kind: "home", workspaceId: null },
+		],
 		index: 0,
 	});
 	const [overlay, setOverlay] = useState<Overlay>({ kind: "none" });
@@ -202,7 +217,7 @@ export function Shell({
 	}, [sessionOnly, actions]);
 
 	const openSettings = useCallback(
-		() => dispatchHistory({ kind: "push", view: { kind: "settings", page: "general" } }),
+		(page: SettingsPage = "general") => dispatchHistory({ kind: "push", view: { kind: "settings", page } }),
 		[],
 	);
 
@@ -241,7 +256,7 @@ export function Shell({
 				actions.importSession();
 				return;
 			case "settings":
-				if (!sessionOnly) openSettings();
+				if (!sessionOnly) openSettings(command.page);
 				return;
 			case "open-session":
 				actions.openSession(command.sessionId);
@@ -279,39 +294,55 @@ export function Shell({
 					}
 				/>
 				<div className="shell">
-					{sidebarOpen &&
-						(view.kind === "settings" ? (
-							<SettingsNav page={view.page} onBack={leaveSettings} />
-						) : (
-							<Sidebar workspaces={workspaces} view={view} platform={info.platform} onSettings={openSettings} />
-						))}
-					<main className="card">
-						{view.kind === "settings" ? (
-							<SettingsPageView
-								key={view.page}
-								page={view.page}
-								field={view.field}
-								project={project}
-								workspaces={workspaces}
-							/>
-						) : session && workspaces ? (
-							<SessionView
-								key={session.id}
-								summary={session}
-								workspace={workspaces.workspaces.find(({ id }) => id === session.workspaceId)}
-								agentId={view.kind === "subagent" ? view.agentId : null}
-								tree={view.kind === "tree"}
-							/>
-						) : view.kind === "list" && workspaces ? (
-							<SessionList snapshot={workspaces} tab={view.tab} />
-						) : (
-							<Home
-								key={view.kind === "home" ? (view.workspaceId ?? "") : ""}
-								workspaces={workspaces?.workspaces ?? []}
-								workspaceId={view.kind === "home" ? view.workspaceId : null}
-							/>
-						)}
-					</main>
+					{onboarding ? (
+						<Onboarding
+							onFinish={(workspaceId) => {
+								setOnboarding(false);
+								actions.navigate({ kind: "home", workspaceId });
+							}}
+						/>
+					) : (
+						<>
+							{sidebarOpen &&
+								(view.kind === "settings" ? (
+									<SettingsNav page={view.page} onBack={leaveSettings} />
+								) : (
+									<Sidebar
+										workspaces={workspaces}
+										view={view}
+										platform={info.platform}
+										onSettings={() => openSettings()}
+									/>
+								))}
+							<main className="card">
+								{view.kind === "settings" ? (
+									<SettingsPageView
+										key={view.page}
+										page={view.page}
+										field={view.field}
+										project={project}
+										workspaces={workspaces}
+									/>
+								) : session && workspaces ? (
+									<SessionView
+										key={session.id}
+										summary={session}
+										workspace={workspaces.workspaces.find(({ id }) => id === session.workspaceId)}
+										agentId={view.kind === "subagent" ? view.agentId : null}
+										tree={view.kind === "tree"}
+									/>
+								) : view.kind === "list" && workspaces ? (
+									<SessionList snapshot={workspaces} tab={view.tab} />
+								) : (
+									<Home
+										key={view.kind === "home" ? (view.workspaceId ?? "") : ""}
+										workspaces={workspaces?.workspaces ?? []}
+										workspaceId={view.kind === "home" ? view.workspaceId : null}
+									/>
+								)}
+							</main>
+						</>
+					)}
 				</div>
 				{error && (
 					<div className="toast" role="alert">
@@ -372,6 +403,10 @@ function SettingsPageView({
 			return workspaces && <McpPage {...props} />;
 		case "hooks":
 			return workspaces && <HooksPage {...props} />;
+		case "about":
+			return <AboutPage field={field} />;
+		case "report":
+			return <ReportPage field={field} />;
 	}
 }
 

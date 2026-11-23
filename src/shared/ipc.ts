@@ -1,6 +1,7 @@
 // The contract between renderer and main: request names with parameter schemas and result types,
 // and the streams main pushes to windows (a snapshot first, then events numbered in order).
 import { type Static, Type } from "typebox";
+import type { TrayEntry } from "./app-shell.ts";
 import type { BrowserLog, BrowserLogEvent } from "./browser.ts";
 import {
 	type ChangesRead,
@@ -37,6 +38,7 @@ import {
 	type SignInState,
 	THINKING_LEVELS,
 } from "./models.ts";
+import type { FolderChoice, ToolCheck } from "./onboarding.ts";
 import { BUILT_PANES, MAX_PANE_WIDTH, MIN_PANE_WIDTH, type PaneKind } from "./panes.ts";
 import type {
 	SessionEvent,
@@ -54,6 +56,7 @@ import {
 	type DesktopLook,
 	type InstructionFiles,
 	SettingsFileSchema,
+	type SettingsPage,
 	SharedChangeSchema,
 	type SharedSettingsView,
 	type SubagentFiles,
@@ -61,6 +64,7 @@ import {
 	type WorkspaceSites,
 	type WorktreeList,
 } from "./settings.ts";
+import type { AboutInfo, ReportBundle, ReportInfo, UpdateState } from "./support.ts";
 import { SHELL_KINDS, type ShellChoice, type TerminalOutput } from "./terminals.ts";
 
 export type Platform = "win32" | "darwin" | "linux";
@@ -261,6 +265,37 @@ export const requestSchemas = {
 		y: Type.Number(),
 	}),
 	"app.copy": Type.Object({ text: Type.String() }),
+	/** The tray menu as it is now, for its preview on Settings › General. */
+	"app.trayMenu": Type.Object({}),
+	/** Makes the system start the app at login, or stops it. */
+	"app.setStartAtLogin": Type.Object({ open: Type.Boolean() }),
+	/** The folders the setup's workspace step offers: the workspaces and the folders the CLI's sessions ran in. */
+	"onboarding.folders": Type.Object({}),
+	/** The programs sessions use, and whether this machine has them. */
+	"onboarding.tools": Type.Object({}),
+	/** Ends the first-run setup for good. */
+	"onboarding.finish": Type.Object({}),
+	"about.info": Type.Object({}),
+	/** Opens the agent folder or the sessions folder in the system's file manager. */
+	"about.openFolder": Type.Object({ folder: Type.Union([Type.Literal("agent"), Type.Literal("sessions")]) }),
+	/** Checks the release feed now; a found update downloads in the background. */
+	"update.check": Type.Object({}),
+	/** Quits and installs a downloaded update, asking first while something runs. */
+	"update.install": Type.Object({}),
+	"report.info": Type.Object({}),
+	/** Asks the session's model for a summary of what went wrong, as the CLI's `/bug` does. */
+	"report.summarize": Type.Object({ sessionId: Id, description: Type.String({ maxLength: 10_000 }) }),
+	/** Builds a report for the user to read: the files it would save or send, redacted. */
+	"report.build": Type.Object({
+		sessionId: Type.Union([Id, Type.Null()]),
+		description: Type.String({ maxLength: 10_000 }),
+		conversation: Type.Union([Type.Literal("transcript"), Type.Literal("summary"), Type.Literal("none")]),
+		summary: Type.Union([Type.String({ minLength: 1, maxLength: 100_000 }), Type.Null()]),
+	}),
+	/** Saves the report last built as a zip, where the user picks. */
+	"report.save": Type.Object({ reportId: Id }),
+	/** Sends the report last built to where the CLI sends reports. */
+	"report.send": Type.Object({ reportId: Id }),
 	"window.new": Type.Object({}),
 	"workspace.pickFolder": Type.Object({}),
 	"workspace.create": Type.Object({ folder: Id, ...WorkspaceLook }),
@@ -689,6 +724,8 @@ export interface AppInfo {
 	version: string;
 	platform: Platform;
 	language: Language;
+	/** The first-run setup shows instead of the app until it is finished or skipped. */
+	onboarding: boolean;
 }
 
 /** A folder sessions run in, with the name, icon and color the sidebar shows it with. */
@@ -879,6 +916,22 @@ export interface RequestResults {
 	"app.info": AppInfo;
 	"app.menu": null;
 	"app.copy": null;
+	"app.trayMenu": TrayEntry[];
+	"app.setStartAtLogin": null;
+	"onboarding.folders": FolderChoice[];
+	"onboarding.tools": ToolCheck[];
+	"onboarding.finish": null;
+	"about.info": AboutInfo;
+	"about.openFolder": null;
+	"update.check": null;
+	"update.install": null;
+	"report.info": ReportInfo;
+	"report.summarize": string;
+	"report.build": ReportBundle;
+	/** The saved file, or null when the save dialog was cancelled. */
+	"report.save": { file: string } | null;
+	/** The report's id on the server. */
+	"report.send": { id: string };
 	"window.new": null;
 	/** The chosen folder, or null when the dialog was cancelled. */
 	"workspace.pickFolder": string | null;
@@ -1072,7 +1125,8 @@ export type AppCommand =
 	| { kind: "new-session" }
 	| { kind: "search" }
 	| { kind: "import" }
-	| { kind: "settings" }
+	/** Settings at a page: the menu's Settings, Help › About Diffra and Help › Report a problem. */
+	| { kind: "settings"; page: SettingsPage }
 	/** A system notification about the session was clicked. */
 	| { kind: "open-session"; sessionId: string }
 	/** The Files pane, popped out into its own window, mentions a file in the session's message box. */
@@ -1104,6 +1158,8 @@ export interface Streams {
 	files: { key: string; snapshot: FilesWatch; event: FilesChange };
 	/** The package install, update or removal that runs or ran last; each event is its new state. */
 	packages: { key: null; snapshot: PackageTask; event: PackageTask };
+	/** Where the app's own update stands; each event is its new state. */
+	update: { key: null; snapshot: UpdateState; event: UpdateState };
 }
 
 export type StreamName = keyof Streams;

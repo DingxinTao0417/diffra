@@ -1,6 +1,7 @@
-// Settings › General: the desktop's own settings (language, closing the last window, notifications, transcript detail,
-// sending while Diffra works, the Enter key) and the CLI's settings the board lists, in the user's scope or the
-// project's. The CLI's settings change through the SDK's setters; those it has none for show read-only, dimmed.
+// Settings › General: the desktop's own settings (language, closing the last window, start at login, notifications,
+// transcript detail, sending while Diffra works, the Enter key) with the tray menu's preview, and the CLI's settings
+// the board lists, in the user's scope or the project's. The CLI's settings change through the SDK's setters; those
+// it has none for show read-only, dimmed.
 import { type ReactNode, useCallback, useState } from "react";
 import type { DesktopSettings, TranscriptDetail } from "../../shared/ipc.ts";
 import {
@@ -17,6 +18,7 @@ import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { useDesktopSettings } from "../streams.ts";
+import { TrayPreview } from "../support/TrayPreview.tsx";
 import {
 	Choice,
 	Page,
@@ -92,6 +94,7 @@ export function GeneralPage({ project, field }: PageProps) {
 					setShared={(change) => request("settings.setShared", { change }).then(reload).catch(fail)}
 					setDesktop={(change) => request("settings.setDesktop", { change }).catch(fail)}
 					setDetail={(detail) => request("settings.setTranscriptDetail", { detail }).catch(fail)}
+					setLogin={(open) => request("app.setStartAtLogin", { open }).catch(fail)}
 					projectLine={project && <ProjectLine project={project} />}
 				/>
 			)}
@@ -106,6 +109,7 @@ function GeneralRows({
 	setShared,
 	setDesktop,
 	setDetail,
+	setLogin,
 	projectLine,
 }: {
 	view: SharedSettingsView;
@@ -114,6 +118,7 @@ function GeneralRows({
 	setShared: (change: SharedChange) => void;
 	setDesktop: (change: DesktopChange) => void;
 	setDetail: (detail: TranscriptDetail) => void;
+	setLogin: (open: boolean) => void;
 	projectLine: ReactNode;
 }) {
 	const t = useT();
@@ -176,10 +181,18 @@ function GeneralRows({
 								]}
 								onChange={(value) => setDesktop({ kind: "closeLastWindow", value })}
 							/>
-							<p className="xs faint full">{t("general.closeNote")}</p>
 						</SettingRow>
-						<SettingRow id="login" label={t("general.login")} help={t("settings.notBuilt")} readOnly>
-							<Toggle label={t("general.login")} checked={false} />
+						<SettingRow
+							id="login"
+							label={t("general.login")}
+							help={t(desktop.startAtLogin === null ? "general.loginUnavailable" : "general.loginHelp")}
+							readOnly={desktop.startAtLogin === null}
+						>
+							<Toggle
+								label={t("general.login")}
+								checked={desktop.startAtLogin ?? false}
+								onChange={desktop.startAtLogin === null ? undefined : setLogin}
+							/>
 						</SettingRow>
 						<SettingRow
 							id="notifications"
@@ -193,6 +206,7 @@ function GeneralRows({
 							/>
 						</SettingRow>
 					</div>
+					<TrayPreview />
 				</>
 			)}
 

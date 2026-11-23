@@ -307,14 +307,14 @@ test("shows that there are no models yet and leads to sign-in", async () => {
 	await close();
 });
 
-test("opens Settings with Ctrl comma, lists the pages not built yet, and goes back to the sessions", async () => {
+test("opens Settings with Ctrl comma, filters its pages, and goes back to the sessions", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "before settings");
 	await expect(transcript(page).getByText("Echo: before settings")).toBeVisible();
 	await page.keyboard.press(`${mod}+Comma`);
 	const nav = page.getByRole("navigation", { name: "Settings" });
 	await expect(nav.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
-	await expect(nav.getByRole("button", { name: "About & updates" })).toBeDisabled();
+	await expect(nav.getByRole("button", { name: "About & updates" })).toBeEnabled();
 	await nav.getByRole("textbox", { name: "Search settings" }).fill("about");
 	await expect(nav.getByRole("button", { name: "About & updates" })).toBeVisible();
 	await expect(nav.getByRole("button", { name: "General" })).toBeHidden();
