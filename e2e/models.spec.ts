@@ -17,6 +17,7 @@ async function openSettings(page: Page) {
 	await sidebar(page)
 		.getByRole("button", { name: /^Settings/ })
 		.click();
+	await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Models & providers" }).click();
 	await expect(page.getByRole("heading", { name: "Models & providers" })).toBeVisible();
 }
 
@@ -312,8 +313,8 @@ test("opens Settings with Ctrl comma, lists the pages not built yet, and goes ba
 	await expect(transcript(page).getByText("Echo: before settings")).toBeVisible();
 	await page.keyboard.press(`${mod}+Comma`);
 	const nav = page.getByRole("navigation", { name: "Settings" });
-	await expect(nav.getByRole("button", { name: "Models & providers" })).toHaveAttribute("aria-current", "page");
-	await expect(nav.getByRole("button", { name: "General" })).toBeDisabled();
+	await expect(nav.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+	await expect(nav.getByRole("button", { name: "Hooks" })).toBeDisabled();
 	await nav.getByRole("textbox", { name: "Search settings" }).fill("hook");
 	await expect(nav.getByRole("button", { name: "Hooks" })).toBeVisible();
 	await expect(nav.getByRole("button", { name: "General" })).toBeHidden();

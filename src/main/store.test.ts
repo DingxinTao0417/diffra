@@ -42,6 +42,41 @@ describe("DesktopStore", () => {
 		expect(store.state.settings.transcriptDetail).toBeUndefined();
 	});
 
+	it("keeps the settings pages' desktop settings, and a file without them reads them as unset", () => {
+		const store = DesktopStore.open(file);
+		store.update((state) => ({
+			...state,
+			settings: {
+				language: "zh-CN",
+				notifications: false,
+				closeLastWindow: "quit",
+				appearance: "dark",
+				accent: "cyan",
+				uiFont: "system",
+				codeFont: "cascadia",
+				sendWhileRunning: "follow-up",
+				enterKey: "mod-enter",
+			},
+		}));
+		expect(DesktopStore.open(file).state.settings).toEqual({
+			language: "zh-CN",
+			notifications: false,
+			closeLastWindow: "quit",
+			appearance: "dark",
+			accent: "cyan",
+			uiFont: "system",
+			codeFont: "cascadia",
+			sendWhileRunning: "follow-up",
+			enterKey: "mod-enter",
+		});
+		writeFileSync(
+			file,
+			JSON.stringify({ version: 3, settings: { language: "en", accent: "orange" }, workspaces: [], sessions: {} }),
+		);
+		// An accent this version does not know makes the file unreadable, so it is moved aside, never half read.
+		expect(DesktopStore.open(file).opening.kind).toBe("invalid");
+	});
+
 	it("keeps the width each pane of the right panel was given", () => {
 		const store = DesktopStore.open(file);
 		expect(store.state.panel).toBeUndefined();

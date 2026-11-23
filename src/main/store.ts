@@ -3,15 +3,32 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
+import {
+	ACCENTS,
+	APPEARANCES,
+	CLOSE_ACTIONS,
+	CODE_FONTS,
+	ENTER_KEYS,
+	SEND_WHILE_RUNNING,
+	UI_FONTS,
+} from "../shared/settings.ts";
 
 const STATE_VERSION = 3;
 
+// The settings after the language are unset until changed; app.ts fills in their defaults.
 const Settings = Type.Object({
 	language: Type.Union([Type.Literal("system"), Type.Literal("zh-CN"), Type.Literal("en")]),
-	// Unset until changed; transcripts show at the Normal level.
 	transcriptDetail: Type.Optional(
 		Type.Union([Type.Literal("normal"), Type.Literal("thinking"), Type.Literal("verbose")]),
 	),
+	notifications: Type.Optional(Type.Boolean()),
+	closeLastWindow: Type.Optional(Type.Enum([...CLOSE_ACTIONS])),
+	appearance: Type.Optional(Type.Enum([...APPEARANCES])),
+	accent: Type.Optional(Type.Enum([...ACCENTS])),
+	uiFont: Type.Optional(Type.Enum([...UI_FONTS])),
+	codeFont: Type.Optional(Type.Enum([...CODE_FONTS])),
+	sendWhileRunning: Type.Optional(Type.Enum([...SEND_WHILE_RUNNING])),
+	enterKey: Type.Optional(Type.Enum([...ENTER_KEYS])),
 });
 
 const WindowBounds = Type.Optional(

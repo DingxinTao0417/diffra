@@ -3,6 +3,8 @@
 import { createContext, useContext } from "react";
 import type { RunLocation, SessionSummary, Workspace } from "../shared/ipc.ts";
 import type { ModelRef, SignInMethod } from "../shared/models.ts";
+import type { ListTab } from "../shared/session-list.ts";
+import type { SettingsPage } from "../shared/settings.ts";
 import type { ModelMenuTarget } from "./models/ModelMenu.tsx";
 import type { Outgoing } from "./session/attachments.ts";
 import type { PopoverAnchor } from "./ui/Popover.tsx";
@@ -14,12 +16,8 @@ export type View =
 	/** A subagent of a session, by its `agent` call's id, with the session's panel next to it. */
 	| { kind: "subagent"; sessionId: string; agentId: string }
 	| { kind: "list"; tab: ListTab }
-	| { kind: "settings"; page: SettingsPage };
-
-export type ListTab = "active" | "pinned" | "archived";
-
-/** The settings pages that are built; the navigation lists the others as not built yet. */
-export type SettingsPage = "models" | "permissions";
+	/** A settings page, scrolled to a field when a search result named one. */
+	| { kind: "settings"; page: SettingsPage; field?: string };
 
 /** A provider to sign in to right away, and how; a null method asks when the provider offers both. */
 export interface SignInStart {
@@ -48,6 +46,8 @@ export interface Actions {
 	/** Opens the dialog that forks a session before one of its messages. */
 	forkFrom(session: SessionSummary): void;
 	exportSession(session: SessionSummary): void;
+	/** Asks before moving a session's files to the system trash. */
+	deleteSession(session: SessionSummary): void;
 	sessionInfo(sessionId: string): void;
 	workspaceMenu(workspace: Workspace, anchor: PopoverAnchor): void;
 	/** Picks a folder and opens the new-workspace dialog for it. */

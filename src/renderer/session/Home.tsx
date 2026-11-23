@@ -228,6 +228,13 @@ function WorkspacePicker({
 }) {
 	const t = useT();
 	const [filter, setFilter] = useState("");
+	// Read when the picker opens: trust can change in the CLI or in Settings between two openings.
+	const [untrusted, setUntrusted] = useState<ReadonlySet<string>>(new Set());
+	useEffect(() => {
+		request("workspace.untrusted", {})
+			.then((ids) => setUntrusted(new Set(ids)))
+			.catch((error: unknown) => console.error("Reading the workspaces' trust failed", error));
+	}, []);
 	const shown = workspaces.filter((workspace) =>
 		`${workspace.name} ${workspace.folder}`.toLowerCase().includes(filter.trim().toLowerCase()),
 	);
@@ -256,6 +263,7 @@ function WorkspacePicker({
 						<span className="b">{workspace.name}</span> <span className="mono xs muted">{workspace.folder}</span>
 					</span>
 					{workspace.missing && <span className="badge b-warn">{t("sidebar.folderMissing")}</span>}
+					{untrusted.has(workspace.id) && <span className="badge b-warn">{t("home.untrusted")}</span>}
 					{workspace.id === current && <span className="accent">✓</span>}
 				</button>
 			))}

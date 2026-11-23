@@ -1,7 +1,9 @@
 // The full session list in the main card: Active, Pinned and Archived, with Restore and Delete for
-// archived sessions and Import JSONL.
-import type { SessionSummary, WorkspacesSnapshot } from "../../shared/ipc.ts";
-import { type ListTab, useActions } from "../actions.tsx";
+// archived sessions and Import JSONL; its rows also make Settings › Archived sessions.
+import type { ReactNode } from "react";
+import type { SessionSummary, Workspace, WorkspacesSnapshot } from "../../shared/ipc.ts";
+import { LIST_TABS, type ListTab, listSessions } from "../../shared/session-list.ts";
+import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { ago } from "../time.ts";
@@ -10,30 +12,18 @@ import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 export function SessionList({ snapshot, tab }: { snapshot: WorkspacesSnapshot; tab: ListTab }) {
 	const t = useT();
 	const actions = useActions();
-	const active = snapshot.sessions.filter((session) => session.archivedAt === null);
-	const lists: Record<ListTab, SessionSummary[]> = {
-		active,
-		pinned: active.filter((session) => session.pinned || session.pinnedInWorkspace),
-		archived: snapshot.sessions.filter((session) => session.archivedAt !== null),
-	};
-	const shown = [...lists[tab]].sort((a, b) =>
-		tab === "archived" ? (b.archivedAt ?? 0) - (a.archivedAt ?? 0) : b.modified - a.modified,
-	);
-	const byId = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace]));
-	const now = Date.now();
-
 	return (
 		<div className="list-page">
 			<header className="titlebar">
 				<fieldset className="seg" aria-label={t("list.label")}>
-					{(["active", "pinned", "archived"] as const).map((value) => (
+					{LIST_TABS.map((value) => (
 						<button
 							type="button"
 							key={value}
 							aria-pressed={tab === value}
 							onClick={() => actions.navigate({ kind: "list", tab: value })}
 						>
-							{t(`list.${value}`)} {lists[value].length}
+							{t(`list.${value}`)} {listSessions(snapshot, value).length}
 						</button>
 					))}
 				</fieldset>
@@ -43,67 +33,99 @@ export function SessionList({ snapshot, tab }: { snapshot: WorkspacesSnapshot; t
 				</button>
 			</header>
 			<div className="list-scroll">
-				{shown.length === 0 && <p className="faint list-empty">{t("list.empty")}</p>}
-				<ul className="list">
-					{shown.map((session) => {
-						const workspace = byId.get(session.workspaceId);
-						return (
-							<li key={session.id} className="li">
-								{workspace && <WorkspaceIcon workspace={workspace} />}
-								<button
-									type="button"
-									className="grow li-main"
-									onClick={() => actions.openSession(session.id)}
-									onContextMenu={(event) => {
-										event.preventDefault();
-										actions.sessionMenu(session, { kind: "point", x: event.clientX, y: event.clientY });
-									}}
-								>
-									<span className="b ell">{session.title ?? t("session.untitled")}</span>
-									{workspace?.missing && <span className="badge b-warn">{t("sidebar.folderMissing")}</span>}
-									<br />
-									<span className="xs faint">
-										{t("list.row", {
-											workspace: workspace?.name ?? "",
-											count: String(session.messageCount),
-											when:
-												session.archivedAt === null
-													? ago(session.modified, now, t)
-													: t("list.archivedAgo", { when: ago(session.archivedAt, now, t) }),
-										})}
-									</span>
-								</button>
-								{session.archivedAt !== null && (
-									<button
-										type="button"
-										className="btn ghost sm"
-										onClick={() =>
-											request("session.flags", { sessionId: session.id, flags: { archived: false } }).catch(
-												actions.report,
-											)
-										}
-									>
-										{t("menu.session.restore")}
-									</button>
-								)}
-								<button
-									type="button"
-									className="btn ghost sm"
-									aria-label={t("list.menu", { title: session.title ?? t("session.untitled") })}
-									onClick={(event) =>
-										actions.sessionMenu(session, {
-											kind: "below",
-											rect: event.currentTarget.getBoundingClientRect(),
-										})
-									}
-								>
-									⋯
-								</button>
-							</li>
-						);
-					})}
-				</ul>
+				<SessionRows
+					sessions={listSessions(snapshot, tab)}
+					workspaces={snapshot.workspaces}
+					trailing={(session) => (
+						<>
+							{session.archivedAt !== null && <RestoreButton session={session} />}
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-label={t("list.menu", { title: session.title ?? t("session.untitled") })}
+								onClick={(event) =>
+									actions.sessionMenu(session, {
+										kind: "below",
+										rect: event.currentTarget.getBoundingClientRect(),
+									})
+								}
+							>
+								⋯
+							</button>
+						</>
+					)}
+				/>
 			</div>
 		</div>
+	);
+}
+
+/** Sessions as list rows: the workspace's icon, the title, where and when, and `trailing`'s buttons. */
+export function SessionRows({
+	sessions,
+	workspaces,
+	trailing,
+}: {
+	sessions: SessionSummary[];
+	workspaces: Workspace[];
+	trailing: (session: SessionSummary) => ReactNode;
+}) {
+	const t = useT();
+	const actions = useActions();
+	const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+	const now = Date.now();
+	if (sessions.length === 0) return <p className="faint list-empty">{t("list.empty")}</p>;
+	return (
+		<ul className="list">
+			{sessions.map((session) => {
+				const workspace = byId.get(session.workspaceId);
+				return (
+					<li key={session.id} className="li">
+						{workspace && <WorkspaceIcon workspace={workspace} />}
+						<button
+							type="button"
+							className="grow li-main"
+							onClick={() => actions.openSession(session.id)}
+							onContextMenu={(event) => {
+								event.preventDefault();
+								actions.sessionMenu(session, { kind: "point", x: event.clientX, y: event.clientY });
+							}}
+						>
+							<span className="b ell">{session.title ?? t("session.untitled")}</span>
+							{workspace?.missing && <span className="badge b-warn">{t("sidebar.folderMissing")}</span>}
+							<br />
+							<span className="xs faint">
+								{t("list.row", {
+									workspace: workspace?.name ?? "",
+									count: String(session.messageCount),
+									when:
+										session.archivedAt === null
+											? ago(session.modified, now, t)
+											: t("list.archivedAgo", { when: ago(session.archivedAt, now, t) }),
+								})}
+							</span>
+						</button>
+						{trailing(session)}
+					</li>
+				);
+			})}
+		</ul>
+	);
+}
+
+/** Puts an archived session back in the sidebar. */
+export function RestoreButton({ session }: { session: SessionSummary }) {
+	const t = useT();
+	const actions = useActions();
+	return (
+		<button
+			type="button"
+			className="btn ghost sm"
+			onClick={() =>
+				request("session.flags", { sessionId: session.id, flags: { archived: false } }).catch(actions.report)
+			}
+		>
+			{t("menu.session.restore")}
+		</button>
 	);
 }

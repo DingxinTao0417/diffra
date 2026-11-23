@@ -21,7 +21,7 @@ export function DefaultsPanel({ defaults }: { defaults: ModelDefaults }) {
 		request("settings.setDefaultThinking", { level }).catch(actions.report);
 	return (
 		<div className="box">
-			<div className="set-row">
+			<div className="set-row" id="setting-default-model">
 				<div className="grow">
 					<div className="b">{t("defaults.model")}</div>
 					<div className="help">{t("defaults.modelHelp")}</div>
@@ -40,7 +40,7 @@ export function DefaultsPanel({ defaults }: { defaults: ModelDefaults }) {
 					{defaults.model ? `${defaults.model.provider}/${defaults.model.id}` : t("defaults.notSet")} ▾
 				</button>
 			</div>
-			<div className="set-row">
+			<div className="set-row" id="setting-default-thinking">
 				<div className="grow">
 					<div className="b">{t("defaults.thinking")}</div>
 					<div className="help">{t("defaults.thinkingHelp")}</div>
@@ -58,7 +58,7 @@ export function DefaultsPanel({ defaults }: { defaults: ModelDefaults }) {
 					))}
 				</fieldset>
 			</div>
-			<div className="set-row">
+			<div className="set-row" id="setting-model-thinking">
 				<div className="grow">
 					<div className="b">{t("defaults.perModel")}</div>
 					<div className="help">{t("defaults.perModelHelp")}</div>
@@ -77,7 +77,7 @@ export function DefaultsPanel({ defaults }: { defaults: ModelDefaults }) {
 					{t("defaults.edit")}
 				</button>
 			</div>
-			<div className="set-row">
+			<div className="set-row" id="setting-cache-warming">
 				<div className="grow">
 					<div className="b">{t("defaults.warming")}</div>
 					<div className="help">{t("defaults.warmingHelp")}</div>

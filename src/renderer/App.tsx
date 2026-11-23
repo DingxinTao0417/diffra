@@ -1,14 +1,27 @@
 // Loads what the app needs from main (version, platform, language, window state) and shows the shell, or, in
-// a window a panel was popped out into, the panel.
+// a window a panel was popped out into, the panel. The language, accent, fonts and density follow the desktop's
+// settings as they change.
 import { useEffect, useState } from "react";
 import type { AppInfo, WindowState } from "../shared/ipc.ts";
 import { LanguageProvider } from "./i18n.tsx";
 import { PanelWindow } from "./PanelWindow.tsx";
 import { Shell } from "./Shell.tsx";
+import { useDesktopSettings } from "./streams.ts";
 
 export function App() {
 	const [info, setInfo] = useState<AppInfo | null>(null);
 	const [windowState, setWindowState] = useState<WindowState>({ focused: true, fullscreen: false });
+	const settings = useDesktopSettings();
+
+	// The look is set on the document, so the CSS variables it picks apply to everything, overlays included.
+	useEffect(() => {
+		if (!settings) return;
+		const root = document.documentElement;
+		root.dataset.accent = settings.accent;
+		root.dataset.uiFont = settings.uiFont;
+		root.dataset.codeFont = settings.codeFont;
+		root.dataset.density = settings.density;
+	}, [settings]);
 
 	useEffect(() => {
 		window.diffra
@@ -40,13 +53,14 @@ export function App() {
 
 	if (!info) return null;
 	const shown = windowKind();
+	const language = settings?.language ?? info.language;
 	return (
-		<LanguageProvider language={info.language}>
+		<LanguageProvider language={language}>
 			{shown.kind === "panel" ? (
-				<PanelWindow info={info} windowState={windowState} sessionId={shown.sessionId} />
+				<PanelWindow info={{ ...info, language }} windowState={windowState} sessionId={shown.sessionId} />
 			) : (
 				<Shell
-					info={info}
+					info={{ ...info, language }}
 					windowState={windowState}
 					sessionOnly={shown.kind === "session" ? shown.sessionId : null}
 				/>

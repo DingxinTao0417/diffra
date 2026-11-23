@@ -1,20 +1,38 @@
-// The settings navigation that takes the sidebar's place: Back to sessions, a filter, and the pages by group.
-// Pages that are not built yet stay listed, dimmed and disabled, so the frame reads as the canvas shows it.
+// The settings navigation that takes the sidebar's place: Back to sessions, the search, and the pages by group.
+// The search filters the pages by name and lists the fields of every page whose label or help holds the text; a
+// field opens its page scrolled to it. Pages that are not built yet stay listed, dimmed and disabled, so the frame
+// reads as the canvas shows it.
 import { useState } from "react";
+import type { SettingsPage } from "../../shared/settings.ts";
+import { searchFields } from "../../shared/settings-search.ts";
 import type { StringKey } from "../../shared/strings.ts";
-import { type SettingsPage, useActions } from "../actions.tsx";
+import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+
+/** Each page's name in the navigation. */
+export const PAGE_LABELS: Record<SettingsPage, StringKey> = {
+	general: "settings.general",
+	appearance: "settings.appearance",
+	archived: "settings.archived",
+	models: "settings.models",
+	permissions: "settings.permissions",
+	trust: "settings.trust",
+	subagents: "settings.subagents",
+	memory: "settings.memory",
+	worktrees: "settings.worktrees",
+	instructions: "settings.instructions",
+};
 
 const GROUPS: ReadonlyArray<{
 	label: StringKey;
-	pages: ReadonlyArray<{ page: SettingsPage | null; label: StringKey }>;
+	pages: ReadonlyArray<{ page: SettingsPage; label: StringKey } | { page: null; label: StringKey }>;
 }> = [
 	{
 		label: "settings.groupApp",
 		pages: [
-			{ page: null, label: "settings.general" },
-			{ page: null, label: "settings.appearance" },
-			{ page: null, label: "settings.archived" },
+			{ page: "general", label: "settings.general" },
+			{ page: "appearance", label: "settings.appearance" },
+			{ page: "archived", label: "settings.archived" },
 		],
 	},
 	{
@@ -22,16 +40,16 @@ const GROUPS: ReadonlyArray<{
 		pages: [
 			{ page: "models", label: "settings.models" },
 			{ page: "permissions", label: "settings.permissions" },
-			{ page: null, label: "settings.trust" },
-			{ page: null, label: "settings.subagents" },
-			{ page: null, label: "settings.memory" },
-			{ page: null, label: "settings.worktrees" },
+			{ page: "trust", label: "settings.trust" },
+			{ page: "subagents", label: "settings.subagents" },
+			{ page: "memory", label: "settings.memory" },
+			{ page: "worktrees", label: "settings.worktrees" },
 		],
 	},
 	{
 		label: "settings.groupCustomize",
 		pages: [
-			{ page: null, label: "settings.instructions" },
+			{ page: "instructions", label: "settings.instructions" },
 			{ page: null, label: "settings.extensions" },
 			{ page: null, label: "settings.hooks" },
 		],
@@ -50,6 +68,7 @@ export function SettingsNav({ page, onBack }: { page: SettingsPage; onBack: () =
 	const actions = useActions();
 	const [filter, setFilter] = useState("");
 	const needle = filter.trim().toLowerCase();
+	const fields = searchFields(filter, t);
 	return (
 		<nav className="snav" aria-label={t("settings.label")}>
 			<button type="button" className="snav-i back" onClick={onBack}>
@@ -62,6 +81,23 @@ export function SettingsNav({ page, onBack }: { page: SettingsPage; onBack: () =
 				value={filter}
 				onChange={(event) => setFilter(event.target.value)}
 			/>
+			{fields.length > 0 && (
+				<section className="col g4 snav-group" aria-label={t("settings.searchResults")}>
+					<div className="eyebrow">{t("settings.searchResults")}</div>
+					{fields.map((field) => (
+						<button
+							type="button"
+							key={`${field.page}/${field.id}`}
+							className="snav-i snav-field"
+							onClick={() => actions.navigate({ kind: "settings", page: field.page, field: field.id })}
+						>
+							<span className="ell">
+								{t("settings.fieldIn", { field: t(field.label), page: t(PAGE_LABELS[field.page]) })}
+							</span>
+						</button>
+					))}
+				</section>
+			)}
 			{GROUPS.map((group) => {
 				const pages = group.pages.filter((entry) => t(entry.label).toLowerCase().includes(needle));
 				if (pages.length === 0) return null;
@@ -86,6 +122,11 @@ export function SettingsNav({ page, onBack }: { page: SettingsPage; onBack: () =
 					</section>
 				);
 			})}
+			{needle !== "" &&
+				fields.length === 0 &&
+				!GROUPS.some((group) => group.pages.some((entry) => t(entry.label).toLowerCase().includes(needle))) && (
+					<p className="xs faint snav-none">{t("settings.noMatch")}</p>
+				)}
 		</nav>
 	);
 }

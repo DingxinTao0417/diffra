@@ -6,6 +6,7 @@ import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { useModels } from "../streams.ts";
 import { CustomProvidersPanel } from "./CustomProvidersPanel.tsx";
+import { useFieldFocus } from "./controls.tsx";
 import { DefaultsPanel } from "./DefaultsPanel.tsx";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
 
@@ -17,11 +18,13 @@ const TABS = [
 	{ tab: "custom", label: "custom.tab" },
 ] as const;
 
-export function ModelsPage() {
+/** `field` names a default to scroll to (from the settings search), which opens the Defaults tab. */
+export function ModelsPage({ field }: { field: string | undefined }) {
 	const t = useT();
 	const actions = useActions();
 	const snapshot = useModels();
-	const [tab, setTab] = useState<Tab>("providers");
+	const [tab, setTab] = useState<Tab>(field ? "defaults" : "providers");
+	useFieldFocus(field, snapshot !== null);
 	const [error, setError] = useState<string | null>(null);
 
 	useEffect(() => {

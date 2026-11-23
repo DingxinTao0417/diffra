@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addWorktree, checkoutPullRequest, readWorkspaceGit } from "./git.ts";
+import { addWorktree, checkoutPullRequest, readWorkspaceGit, readWorktrees, removeWorktree } from "./git.ts";
 
 let root: string;
 let repo: string;
@@ -47,5 +47,33 @@ describe("git", () => {
 		await expect(checkoutPullRequest(repo, "main")).rejects.toThrow("not a pull request number or URL");
 		// Without an origin remote the fetch fails, with git's message.
 		await expect(checkoutPullRequest(repo, "https://github.com/o/r/pull/12")).rejects.toThrow(/origin/);
+	});
+});
+
+describe("worktrees in Settings", () => {
+	it("lists the repository's worktrees besides its own folder, from any of them, with their changed files", async () => {
+		const path = await addWorktree(repo, "feature-x");
+		writeFileSync(join(path, "a.txt"), "changed");
+		writeFileSync(join(path, "new.txt"), "new");
+		const list = await readWorktrees(repo);
+		expect(realpathSync(list.root ?? "")).toBe(realpathSync(repo));
+		expect(list.worktrees).toEqual([
+			{ path: realpathSync(path), name: "feature-x", branch: "feature-x", changes: 2 },
+		]);
+		expect((await readWorktrees(path)).worktrees.map(({ name }) => name)).toEqual(["feature-x"]);
+		const plain = join(root, "plain");
+		mkdirSync(plain);
+		expect(await readWorktrees(plain)).toEqual({ root: null, worktrees: [] });
+	});
+
+	it("removes a clean worktree and keeps its branch; git refuses one with changes", async () => {
+		const clean = await addWorktree(repo, "clean");
+		const dirty = await addWorktree(repo, "dirty");
+		writeFileSync(join(dirty, "a.txt"), "changed");
+		await expect(removeWorktree(repo, dirty)).rejects.toThrow();
+		await removeWorktree(repo, clean);
+		expect((await readWorktrees(repo)).worktrees.map(({ name }) => name)).toEqual(["dirty"]);
+		expect(execFileSync("git", ["branch", "--list", "clean"], { cwd: repo, encoding: "utf8" })).toContain("clean");
+		await expect(removeWorktree(repo, join(root, "elsewhere"))).rejects.toThrow("not a worktree");
 	});
 });

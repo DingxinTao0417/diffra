@@ -205,3 +205,100 @@
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
+
+/* Settings pages: rows the SDK can't change yet are dimmed; a row a search result opened is marked for a moment. */
+.set-row.ro > :not(.grow) {
+	opacity: 0.6;
+}
+.set-row.found {
+	animation: found 2s ease-out;
+}
+@keyframes found {
+	from {
+		background: var(--accent-bg);
+	}
+	to {
+		background: transparent;
+	}
+}
+/* A note under a row's controls takes the row's whole width. */
+.set-row > .full {
+	flex-basis: 100%;
+	margin: -8px 0 0;
+}
+.input.mid {
+	flex: 0 1 auto;
+	width: 260px;
+}
+.input.short {
+	flex: 0 1 auto;
+	width: 180px;
+}
+.set-row:not(.ro) .input[readonly] {
+	opacity: 0.6;
+}
+.input.narrow {
+	width: 100px;
+}
+.input.tiny {
+	width: 70px;
+}
+.select-font {
+	width: 220px;
+	max-width: 100%;
+}
+.chips.wide {
+	max-width: 420px;
+	flex-wrap: wrap;
+}
+.swatches {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.badge.b-ok {
+	background: var(--accent-bg);
+	color: var(--ok);
+}
+.theme-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 150px;
+	padding: 10px 12px;
+	border: 1px solid var(--accent);
+	border-radius: 10px;
+	background: var(--accent-bg);
+}
+.theme-dot {
+	width: 18px;
+	height: 18px;
+	border: 1px solid var(--border2);
+	border-radius: 50%;
+}
+.tbl.narrow-table {
+	min-width: 520px;
+}
+.snav-field {
+	font-size: 12px;
+}
+.snav-none {
+	margin: 8px 10px;
+}
+.instructions-list {
+	flex: 1 1 260px;
+	max-width: 320px;
+}
+.instructions-file {
+	flex: 2 1 420px;
+	min-width: 0;
+}
+.instructions-text {
+	margin: 0;
+	padding: 12px 16px;
+	max-height: 480px;
+	overflow: auto;
+	font-size: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}

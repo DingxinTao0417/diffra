@@ -1,8 +1,8 @@
 // The main process: data folder, single instance, navigation rules, sessions, models and sign-in, git and gh for
 // the Changes pane, the sessions' terminal tabs, the browser's profile, the Files pane's editor and file manager,
-// IPC, menu and windows.
+// the settings pages, IPC, menu and windows.
 import { existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { builtInExtensions, getAgentDir, type InlineExtension, type ModelRuntime } from "@diffra-ai/cli";
 import {
@@ -14,6 +14,7 @@ import {
 	type IpcMainInvokeEvent,
 	ipcMain,
 	Menu,
+	nativeTheme,
 	session,
 	shell,
 } from "electron";
@@ -21,20 +22,24 @@ import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shar
 import type { DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
 import { PANES, type PanelState } from "../shared/panes.ts";
+import type { SettingsFile } from "../shared/settings.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { BrowserService } from "./browser-service.ts";
 import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
+import { CliSettings, type ProjectContext } from "./cli-settings.ts";
 import { type EditorLaunch, editorLaunch, startEditor } from "./editor.ts";
 import { FileIndex } from "./file-index.ts";
 import { opensInDefaultApp, resolveInside } from "./file-service.ts";
-import { readWorkspaceGit } from "./git.ts";
+import { readWorkspaceGit, readWorktrees, removeWorktree } from "./git.ts";
 import { GitService } from "./git-service.ts";
 import { createPullRequest, mergePullRequest, readPullRequest } from "./github.ts";
+import { isInstructionFile, readInstructionFiles } from "./instructions.ts";
 import { resolveLanguage } from "./language.ts";
 import { buildMenu, popupMenu } from "./menu.ts";
 import { ModelCatalog, refreshCatalogs } from "./model-catalog.ts";
 import { ModelSettings } from "./model-settings.ts";
 import { decisionNotifier, type Notice, showNotice } from "./notifications.ts";
+import { samePath } from "./paths.ts";
 import { Permissions } from "./permission-settings.ts";
 import { ProjectTrust } from "./project-trust.ts";
 import { createDispatcher } from "./requests.ts";
@@ -44,6 +49,7 @@ import { previewImport, SessionDirectory } from "./sessions.ts";
 import { SignIns } from "./sign-in.ts";
 import { DesktopStore } from "./store.ts";
 import { Stream } from "./streams.ts";
+import { readSubagentFiles } from "./subagent-files.ts";
 import { runTool, type ToolRunner } from "./tool-runner.ts";
 import {
 	commandStreams,
@@ -56,11 +62,14 @@ import {
 import {
 	allowedSites,
 	allowSite,
+	isWorkspaceLocation,
+	removeSite,
 	removeWorkspace,
 	requireWorkspace,
 	saveWorkspace,
 	toWorkspace,
 	updateWorkspace,
+	workspaceSites,
 } from "./workspaces.ts";
 
 /** The system dialogs main opens; the end-to-end entry answers them itself. */
@@ -175,7 +184,9 @@ function start(options: AppOptions): void {
 			} else if (store.opening.kind === "invalid") {
 				console.warn(`desktop-state.json could not be read; moved it to ${store.opening.movedTo}.`);
 			}
-			const language = resolveLanguage(store.state.settings.language, app.getPreferredSystemLanguages());
+			// The interface language can change while the app runs (Settings › General); everything reads it when it shows.
+			let language = resolveLanguage(store.state.settings.language, app.getPreferredSystemLanguages());
+			nativeTheme.themeSource = store.state.settings.appearance ?? "system";
 			const windowOptions: WindowOptions = {
 				store,
 				platform,
@@ -194,6 +205,7 @@ function start(options: AppOptions): void {
 			const trust = new ProjectTrust(agentDir);
 			const settings = new ModelSettings(agentDir);
 			const permissions = new Permissions(agentDir);
+			const cliSettings = new CliSettings(agentDir);
 			const t = (key: StringKey, values?: Record<string, string>) => translate(language, key, values);
 			// Panels popped out into windows of their own, by session id.
 			const panelWindows = new Map<string, BrowserWindow>();
@@ -218,7 +230,9 @@ function start(options: AppOptions): void {
 				onDecision: decisionNotifier({
 					host: () => host,
 					t,
-					notify: options.notify ?? showNotice,
+					notify: (notice) => {
+						if (store.state.settings.notifications !== false) (options.notify ?? showNotice)(notice);
+					},
 					mainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined),
 					openSessionWindow: (sessionId) => createSessionWindow(windowOptions, sessionId),
 				}),
@@ -273,7 +287,22 @@ function start(options: AppOptions): void {
 					const width = store.state.panel?.widths[pane];
 					if (width !== undefined) paneWidths[pane] = width;
 				}
-				return { transcriptDetail: store.state.settings.transcriptDetail ?? "normal", paneWidths };
+				const saved = store.state.settings;
+				return {
+					transcriptDetail: saved.transcriptDetail ?? "normal",
+					paneWidths,
+					language,
+					languageSetting: saved.language,
+					notifications: saved.notifications ?? true,
+					closeLastWindow: saved.closeLastWindow ?? "tray",
+					appearance: saved.appearance ?? "system",
+					accent: saved.accent ?? "violet",
+					uiFont: saved.uiFont ?? "inter",
+					codeFont: saved.codeFont ?? "jetbrains",
+					sendWhileRunning: saved.sendWhileRunning ?? "steer",
+					enterKey: saved.enterKey ?? "enter",
+					density: cliSettings.outputPad() === 0 ? "compact" : "comfortable",
+				};
 			};
 			const settingsStream = new Stream("settings", null, desktopSettings);
 			// A panel gets one window of its own; closing it puts the panel back into the session's window.
@@ -302,6 +331,38 @@ function start(options: AppOptions): void {
 			stopSessionsBeforeQuit(host);
 			// Only the file this window picked may be imported.
 			const pickedImports = new WeakMap<BrowserWindow, string>();
+			// Trust boundary: the settings pages name a project folder, which must be a workspace's folder or worktree.
+			const requireLocation = (folder: string) => {
+				if (!isWorkspaceLocation(store, folder)) throw new Error(`${folder} is not a workspace folder.`);
+			};
+			// The project a settings page names, with what trust says about it.
+			const projectOf = (folder: string | null): ProjectContext | null => {
+				if (folder === null) return null;
+				requireLocation(folder);
+				return { folder, trusted: trust.trusted(folder), decided: trust.decided(folder) };
+			};
+			// The path of a file a settings page names, found again here: a window never names the path that opens.
+			const settingsFilePath = (folder: string | null, file: SettingsFile): string => {
+				if (file.kind === "user-settings") return join(agentDir, "settings.json");
+				if (folder === null) throw new Error("This file belongs to a project; open a session or workspace first.");
+				requireLocation(folder);
+				switch (file.kind) {
+					case "project-settings":
+						return join(folder, ".diffra", "settings.json");
+					case "lsp":
+						return join(folder, ".lsp.json");
+					case "instruction":
+						if (!isInstructionFile(readInstructionFiles(folder, agentDir, trust.trusted(folder)), file.path)) {
+							throw new Error(`${file.path} is not an instruction file of ${folder}.`);
+						}
+						return file.path;
+					case "subagent":
+						if (!readSubagentFiles(agentDir, projectOf(folder)).files.some(({ path }) => path === file.path)) {
+							throw new Error(`${file.path} is not a subagent definition of ${folder}.`);
+						}
+						return file.path;
+				}
+			};
 
 			const dispatch = createDispatcher<BrowserWindow>({
 				"app.info": () => ({ version: app.getVersion(), platform, language }),
@@ -336,9 +397,26 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"workspace.git": ({ workspaceId }) => readWorkspaceGit(requireWorkspace(store, workspaceId).folder),
+				"workspace.untrusted": () =>
+					store.state.workspaces
+						.filter((workspace) => existsSync(workspace.folder) && !trust.trusted(workspace.folder))
+						.map(({ id }) => id),
 				"trust.check": ({ folder }) => trust.prompt(folder),
 				"trust.decide": ({ folder, choice }) => {
 					trust.decide(folder, choice);
+					return null;
+				},
+				"trust.overview": ({ folder }) => trust.overview(projectOf(folder)?.folder ?? null),
+				"trust.save": async ({ folder, trusted }) => {
+					if (!trust.overview(null).decisions.some(({ path }) => path === folder)) requireLocation(folder);
+					trust.save(folder, trusted);
+					// Full access follows the folder's trust in the sessions open there.
+					await host.reloadSettings();
+					return null;
+				},
+				"trust.setDefault": async ({ value }) => {
+					await trust.setDefault(value);
+					await host.reloadSettings();
 					return null;
 				},
 				"session.create": async ({ workspaceId, location, model }) => ({
@@ -758,15 +836,76 @@ function start(options: AppOptions): void {
 					await settingsChanged();
 					return null;
 				},
-				"settings.permissions": () => permissions.read(),
+				"settings.permissions": ({ folder }) => permissions.read(projectOf(folder)),
 				"settings.setTranscriptDetail": ({ detail }) => {
 					store.update((state) => ({ ...state, settings: { ...state.settings, transcriptDetail: detail } }));
 					settingsStream.publish(desktopSettings());
 					return null;
 				},
-				"settings.setApprovalMode": async ({ mode }) => {
-					await permissions.setApprovalMode(mode);
+				"settings.setApprovalMode": async ({ mode, folder }) => {
+					if (folder !== null) {
+						requireLocation(folder);
+						if (!trust.trusted(folder))
+							throw new Error(`${folder} is not trusted, so its project settings do not load.`);
+					}
+					await permissions.setApprovalMode(mode, folder);
 					await host.reloadSettings();
+					return null;
+				},
+				"settings.shared": ({ folder }) => cliSettings.read(projectOf(folder)),
+				"settings.setShared": async ({ change }) => {
+					await cliSettings.change(change);
+					await settingsChanged();
+					if (change.key === "outputPad") settingsStream.publish(desktopSettings());
+					return null;
+				},
+				"settings.setDesktop": ({ change }) => {
+					store.update((state) => ({ ...state, settings: { ...state.settings, [change.kind]: change.value } }));
+					if (change.kind === "language") {
+						language = resolveLanguage(change.value, app.getPreferredSystemLanguages());
+						Menu.setApplicationMenu(buildMenu(language, platform, { newWindow: openMainWindow }));
+					}
+					if (change.kind === "appearance") nativeTheme.themeSource = change.value;
+					settingsStream.publish(desktopSettings());
+					return null;
+				},
+				"settings.openFile": async ({ folder, file }) => {
+					const path = settingsFilePath(folder, file);
+					const launch = editorLaunch(cliSettings.editorCommand(projectOf(folder)), path, null);
+					if (launch.kind === "terminal") throw new Error(t("settings.terminalEditor", { editor: launch.name }));
+					await openEditor(launch, folder ?? dirname(path));
+					return null;
+				},
+				"settings.sites": () => workspaceSites(store),
+				"settings.removeSite": ({ workspaceId, site }) => {
+					removeSite(store, workspaceId, site);
+					return null;
+				},
+				"settings.instructions": ({ folder }) => {
+					requireLocation(folder);
+					return readInstructionFiles(folder, agentDir, trust.trusted(folder));
+				},
+				"settings.subagents": ({ folder }) => readSubagentFiles(agentDir, projectOf(folder)),
+				"settings.worktrees": async ({ folder }) => {
+					requireLocation(folder);
+					const { root, worktrees } = await readWorktrees(folder);
+					const sessions = directory.snapshot().sessions;
+					return {
+						root,
+						worktrees: worktrees.map((worktree) => {
+							const same = samePath(worktree.path);
+							return { ...worktree, sessionId: sessions.find(({ cwd }) => same(cwd))?.id ?? null };
+						}),
+					};
+				},
+				"settings.removeWorktree": async ({ folder, path }) => {
+					requireLocation(folder);
+					const same = samePath(path);
+					if (directory.snapshot().sessions.some((listed) => same(listed.cwd))) {
+						throw new Error(`A session runs in ${path}; delete it or move it first.`);
+					}
+					await removeWorktree(folder, path);
+					await directory.refresh();
 					return null;
 				},
 				"auth.signIn": ({ providerId, method }, window) => ({

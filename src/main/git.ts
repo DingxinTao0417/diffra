@@ -1,9 +1,12 @@
 // Runs git in a workspace folder: the branch under the message box, its worktrees, and new worktrees
-// for a session, including one on a pull request's branch. Every call has a time limit.
+// for a session, including one on a pull request's branch; for Settings › Worktrees, the repository's worktrees with
+// their changes, and removing one. Every call has a time limit.
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import type { WorkspaceGit } from "../shared/ipc.ts";
+import type { WorktreeInfo } from "../shared/settings.ts";
+import { samePath } from "./paths.ts";
 
 const TIMEOUT_MS = 60_000;
 
@@ -44,6 +47,43 @@ export async function checkoutPullRequest(folder: string, ref: string): Promise<
 	return path;
 }
 
+/** A repository's root (null outside one) and its other worktrees, with their changed files. */
+export interface Worktrees {
+	root: string | null;
+	worktrees: Array<Omit<WorktreeInfo, "sessionId">>;
+}
+
+/** The worktrees of the repository `folder` is in, besides the repository's own folder, with their changed files. */
+export async function readWorktrees(folder: string): Promise<Worktrees> {
+	let porcelain: string;
+	try {
+		porcelain = await git(folder, ["worktree", "list", "--porcelain"]);
+	} catch {
+		return { root: null, worktrees: [] };
+	}
+	// git lists the repository's own folder first; a worktree whose folder is gone waits for `git worktree prune`.
+	const [main, ...others] = parseWorktrees(porcelain);
+	const worktrees = await Promise.all(
+		others
+			.filter((worktree) => existsSync(worktree.path))
+			.map(async ({ path, branch }) => ({ path, name: basename(path), branch, changes: await changedFiles(path) })),
+	);
+	return { root: main?.path ?? null, worktrees };
+}
+
+/** Removes a worktree of the repository `folder` is in; git refuses one with changes, and its branch stays. */
+export async function removeWorktree(folder: string, path: string): Promise<void> {
+	const same = samePath(path);
+	const worktree = (await readWorktrees(folder)).worktrees.find((listed) => same(listed.path));
+	if (!worktree) throw new Error(`${path} is not a worktree of this repository.`);
+	await git(folder, ["worktree", "remove", worktree.path]);
+}
+
+async function changedFiles(path: string): Promise<number> {
+	const status = await git(path, ["status", "--porcelain"]);
+	return status === "" ? 0 : status.split("\n").length;
+}
+
 // Trust boundary: the reference is typed by the user.
 function pullRequestNumber(ref: string): number {
 	const match = /^#?(\d+)$/.exec(ref.trim()) ?? /\/pull\/(\d+)(?:[/?#]|$)/.exec(ref.trim());
@@ -61,24 +101,6 @@ function parseWorktrees(porcelain: string): WorkspaceGit["worktrees"] {
 		worktrees.push({ path: resolve(path), branch });
 	}
 	return worktrees;
-}
-
-// git prints real paths (links resolved) with forward slashes on Windows, where paths compare without case.
-function samePath(folder: string): (path: string) => boolean {
-	const normalize = (path: string) => {
-		const real = realPath(resolve(path));
-		return process.platform === "win32" ? real.toLowerCase() : real;
-	};
-	const own = normalize(folder);
-	return (path) => normalize(path) === own;
-}
-
-function realPath(path: string): string {
-	try {
-		return realpathSync.native(path);
-	} catch {
-		return path;
-	}
 }
 
 function git(cwd: string, args: string[]): Promise<string> {

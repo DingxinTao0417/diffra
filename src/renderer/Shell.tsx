@@ -3,7 +3,17 @@
 // pages call.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { paletteSession } from "../shared/files.ts";
-import type { AppInfo, ImportPreview, SessionSummary, TrustPrompt, WindowState, Workspace } from "../shared/ipc.ts";
+import type {
+	AppInfo,
+	ImportPreview,
+	SessionSummary,
+	TrustPrompt,
+	WindowState,
+	Workspace,
+	WorkspacesSnapshot,
+} from "../shared/ipc.ts";
+import type { SettingsPage } from "../shared/settings.ts";
+import { type SettingsOrigin, type SettingsProject, settingsProject } from "../shared/settings-project.ts";
 import { type Actions, ActionsContext, type SignInStart, useActions, type View } from "./actions.tsx";
 import { DeleteDialog } from "./dialogs/DeleteDialog.tsx";
 import { ExportDialog } from "./dialogs/ExportDialog.tsx";
@@ -20,10 +30,18 @@ import { request } from "./request.ts";
 import { Home } from "./session/Home.tsx";
 import { mention } from "./session/mentions.ts";
 import { SessionView } from "./session/SessionView.tsx";
+import { AppearancePage } from "./settings/AppearancePage.tsx";
+import { ArchivedPage } from "./settings/ArchivedPage.tsx";
+import { GeneralPage } from "./settings/GeneralPage.tsx";
+import { InstructionsPage } from "./settings/InstructionsPage.tsx";
+import { MemoryPage } from "./settings/MemoryPage.tsx";
 import { ModelsPage } from "./settings/ModelsPage.tsx";
 import { ModelThinkingDialog } from "./settings/ModelThinkingDialog.tsx";
 import { PermissionsPage } from "./settings/PermissionsPage.tsx";
 import { SettingsNav } from "./settings/SettingsNav.tsx";
+import { SubagentsPage } from "./settings/SubagentsPage.tsx";
+import { TrustPage } from "./settings/TrustPage.tsx";
+import { WorktreesPage } from "./settings/WorktreesPage.tsx";
 import { SearchPalette } from "./sidebar/SearchPalette.tsx";
 import { SessionList } from "./sidebar/SessionList.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
@@ -141,6 +159,7 @@ export function Shell({
 			rename: (session) => setOverlay({ kind: "rename", session }),
 			forkFrom: (session) => setOverlay({ kind: "fork", session }),
 			exportSession: (session) => setOverlay({ kind: "export", session }),
+			deleteSession: (session) => setOverlay({ kind: "delete", session }),
 			sessionInfo: (sessionId) => setOverlay({ kind: "info", sessionId }),
 			workspaceMenu: (workspace, anchor) => setOverlay({ kind: "workspace-menu", workspace, anchor }),
 			newWorkspace: () => {
@@ -173,7 +192,7 @@ export function Shell({
 	}, [sessionOnly, actions]);
 
 	const openSettings = useCallback(
-		() => dispatchHistory({ kind: "push", view: { kind: "settings", page: "models" } }),
+		() => dispatchHistory({ kind: "push", view: { kind: "settings", page: "general" } }),
 		[],
 	);
 
@@ -234,6 +253,9 @@ export function Shell({
 
 	const shown = view.kind === "session" || view.kind === "subagent" ? view.sessionId : null;
 	const session = workspaces?.sessions.find(({ id }) => id === shown);
+	// The pages' Project scope is about where the user came from: a session's folder, else a workspace's.
+	const origin = history.entries.slice(0, history.index).findLast((entry) => entry.kind !== "settings");
+	const project = workspaces && view.kind === "settings" ? settingsProject(originOf(origin), workspaces) : null;
 	return (
 		<ActionsContext.Provider value={actions}>
 			<div className="app" lang={info.language}>
@@ -255,11 +277,13 @@ export function Shell({
 						))}
 					<main className="card">
 						{view.kind === "settings" ? (
-							view.page === "permissions" ? (
-								<PermissionsPage />
-							) : (
-								<ModelsPage />
-							)
+							<SettingsPageView
+								key={view.page}
+								page={view.page}
+								field={view.field}
+								project={project}
+								workspaces={workspaces}
+							/>
 						) : session && workspaces ? (
 							<SessionView
 								key={session.id}
@@ -295,6 +319,49 @@ export function Shell({
 			</div>
 		</ActionsContext.Provider>
 	);
+}
+
+/** The settings page on screen; pages that show a project wait for the workspaces, which name it. */
+function SettingsPageView({
+	page,
+	field,
+	project,
+	workspaces,
+}: {
+	page: SettingsPage;
+	field: string | undefined;
+	project: SettingsProject | null;
+	workspaces: WorkspacesSnapshot | null;
+}) {
+	const props = { project, field };
+	switch (page) {
+		case "general":
+			return workspaces && <GeneralPage {...props} />;
+		case "appearance":
+			return <AppearancePage {...props} />;
+		case "archived":
+			return <ArchivedPage />;
+		case "models":
+			return <ModelsPage field={field} />;
+		case "permissions":
+			return workspaces && <PermissionsPage {...props} />;
+		case "trust":
+			return workspaces && <TrustPage {...props} />;
+		case "subagents":
+			return workspaces && <SubagentsPage {...props} />;
+		case "memory":
+			return <MemoryPage {...props} />;
+		case "worktrees":
+			return workspaces && <WorktreesPage {...props} />;
+		case "instructions":
+			return workspaces && <InstructionsPage {...props} />;
+	}
+}
+
+// What a view the user left for Settings says about the project there.
+function originOf(view: View | undefined): SettingsOrigin {
+	if (view?.kind === "session" || view?.kind === "subagent") return { kind: "session", sessionId: view.sessionId };
+	return { kind: "workspace", workspaceId: view?.kind === "home" ? view.workspaceId : null };
 }
 
 function OverlayView({

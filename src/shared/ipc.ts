@@ -31,6 +31,19 @@ import type {
 	SubagentEvent,
 	SubagentLog,
 } from "./session.ts";
+import {
+	DEFAULT_TRUST,
+	DesktopChangeSchema,
+	type DesktopLook,
+	type InstructionFiles,
+	SettingsFileSchema,
+	SharedChangeSchema,
+	type SharedSettingsView,
+	type SubagentFiles,
+	type TrustOverview,
+	type WorkspaceSites,
+	type WorktreeList,
+} from "./settings.ts";
 import { SHELL_KINDS, type ShellChoice, type TerminalOutput } from "./terminals.ts";
 
 export type Platform = "win32" | "darwin" | "linux";
@@ -38,6 +51,8 @@ export type Language = "zh-CN" | "en";
 
 const Id = Type.String({ minLength: 1 });
 const SessionId = Type.Object({ sessionId: Id });
+// The folder a settings page shows its project settings for; null without a project.
+const ProjectFolder = Type.Object({ folder: Type.Union([Id, Type.Null()]) });
 
 /** The detail levels of the transcript: thinking hidden, thinking shown, or every step open. */
 export const TRANSCRIPT_DETAILS = ["normal", "thinking", "verbose"] as const;
@@ -203,8 +218,16 @@ export const requestSchemas = {
 	"workspace.update": Type.Object({ workspaceId: Id, ...WorkspaceLook }),
 	"workspace.remove": Type.Object({ workspaceId: Id }),
 	"workspace.git": Type.Object({ workspaceId: Id }),
+	/** The workspaces whose folders sessions would open untrusted, for the workspace picker's badge. */
+	"workspace.untrusted": Type.Object({}),
 	"trust.check": Type.Object({ folder: Id }),
 	"trust.decide": Type.Object({ folder: Id, choice: TrustChoiceSchema }),
+	/** What Settings › Project trust shows: a folder's state, the default and the saved decisions. */
+	"trust.overview": ProjectFolder,
+	/** Saves a decision for a workspace folder or a saved one, or removes the folder's own with null. */
+	"trust.save": Type.Object({ folder: Id, trusted: Type.Union([Type.Boolean(), Type.Null()]) }),
+	/** What folders without a decision get, in the user's settings. */
+	"trust.setDefault": Type.Object({ value: Type.Enum([...DEFAULT_TRUST]) }),
 	/** `model` is the one picked on the new-session page; null starts with the default model. */
 	"session.create": Type.Object({
 		workspaceId: Id,
@@ -453,10 +476,30 @@ export const requestSchemas = {
 		mode: Type.Union([Type.Literal("off"), Type.Literal("streaming"), Type.Literal("idle")]),
 	}),
 	"settings.hideExtraUsageWarning": Type.Object({}),
-	"settings.permissions": Type.Object({}),
+	/** The permission settings, with a project's approval mode when a folder is named. */
+	"settings.permissions": ProjectFolder,
 	"settings.setTranscriptDetail": Type.Object({ detail: Type.Enum([...TRANSCRIPT_DETAILS]) }),
-	/** Sets the approval mode new sessions start in, in the user's settings. */
-	"settings.setApprovalMode": Type.Object({ mode: ApprovalTierSchema }),
+	/** Sets the approval mode new sessions start in: the user's, or with a folder that project's. */
+	"settings.setApprovalMode": Type.Object({ mode: ApprovalTierSchema, folder: Type.Union([Id, Type.Null()]) }),
+	/** The CLI settings the settings pages show, in the user's file and the folder's project file. */
+	"settings.shared": ProjectFolder,
+	/** Changes a CLI setting in the user's settings, through the SDK's setter. */
+	"settings.setShared": Type.Object({ change: SharedChangeSchema }),
+	/** Changes one of the desktop's own settings. */
+	"settings.setDesktop": Type.Object({ change: DesktopChangeSchema }),
+	/** Opens a file a settings page names in the external editor; main finds its path. */
+	"settings.openFile": Type.Object({ folder: Type.Union([Id, Type.Null()]), file: SettingsFileSchema }),
+	/** The sites each workspace lets Diffra's browser tools open without asking. */
+	"settings.sites": Type.Object({}),
+	"settings.removeSite": Type.Object({ workspaceId: Id, site: Type.String({ minLength: 1, maxLength: 300 }) }),
+	/** The instruction files that apply in a folder. */
+	"settings.instructions": Type.Object({ folder: Id }),
+	/** The user's subagent definition files, and the folder's when it is trusted. */
+	"settings.subagents": ProjectFolder,
+	/** The worktrees of the repository a folder is in. */
+	"settings.worktrees": Type.Object({ folder: Id }),
+	/** Removes a worktree no session uses; git refuses one with changes. */
+	"settings.removeWorktree": Type.Object({ folder: Id, path: Id }),
 	/** Starts a sign-in; the window follows it on the `signIn` stream. */
 	"auth.signIn": Type.Object({
 		providerId: Id,
@@ -611,6 +654,8 @@ export interface SandboxSettings {
 export interface PermissionSettings {
 	/** The mode new sessions start in, from the user's settings or the CLI's default. */
 	approvalMode: ApprovalMode;
+	/** The project's approval mode (null when its file sets none) and whether sessions there load it. */
+	project: { folder: string; file: string; trusted: boolean; approvalMode: ApprovalMode | null } | null;
 	autoMode: AutoModeSettings;
 	sandbox: SandboxSettings;
 	/** The user settings file, which holds the settings Diffra cannot change yet. */
@@ -657,7 +702,7 @@ export interface EditorInfo {
 }
 
 /** The desktop's own settings that windows follow while they change. */
-export interface DesktopSettings {
+export interface DesktopSettings extends DesktopLook {
 	transcriptDetail: TranscriptDetail;
 	/** The width each pane was last given; panes without one open at their default width. */
 	paneWidths: Partial<Record<PaneKind, number>>;
@@ -682,9 +727,13 @@ export interface RequestResults {
 	"workspace.update": null;
 	"workspace.remove": null;
 	"workspace.git": WorkspaceGit;
+	"workspace.untrusted": string[];
 	/** Null when the folder needs no question: trusted, decided, or without project resources. */
 	"trust.check": TrustPrompt | null;
 	"trust.decide": null;
+	"trust.overview": TrustOverview;
+	"trust.save": null;
+	"trust.setDefault": null;
 	"session.create": { sessionId: string };
 	"session.open": OpenResult;
 	"session.relocate": { sessionId: string };
@@ -798,6 +847,16 @@ export interface RequestResults {
 	"settings.permissions": PermissionSettings;
 	"settings.setTranscriptDetail": null;
 	"settings.setApprovalMode": null;
+	"settings.shared": SharedSettingsView;
+	"settings.setShared": null;
+	"settings.setDesktop": null;
+	"settings.openFile": null;
+	"settings.sites": WorkspaceSites[];
+	"settings.removeSite": null;
+	"settings.instructions": InstructionFiles;
+	"settings.subagents": SubagentFiles;
+	"settings.worktrees": WorktreeList;
+	"settings.removeWorktree": null;
 	"auth.signIn": { signInId: string };
 	"auth.answer": null;
 	"auth.end": null;

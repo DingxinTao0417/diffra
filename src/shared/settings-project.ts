@@ -1,0 +1,32 @@
+// The folder the settings pages' Project scope is about: the folder of the session the user came from, else the
+// workspace the user came from (or the most recent one), so the pages can say which project they show.
+import type { WorkspacesSnapshot } from "./ipc.ts";
+
+/** Where the user was before opening Settings. */
+export type SettingsOrigin = { kind: "session"; sessionId: string } | { kind: "workspace"; workspaceId: string | null };
+
+/** The project the pages show, and what it comes from. */
+export interface SettingsProject {
+	folder: string;
+	name: string;
+	source: "session" | "workspace";
+}
+
+/** The session's folder, else the workspace's (the most recent when none is named); null without one. */
+export function settingsProject(origin: SettingsOrigin, snapshot: WorkspacesSnapshot): SettingsProject | null {
+	if (origin.kind === "session") {
+		const session = snapshot.sessions.find(({ id }) => id === origin.sessionId);
+		if (session) {
+			const workspace = snapshot.workspaces.find(({ id }) => id === session.workspaceId);
+			return { folder: session.cwd, name: workspace?.name ?? lastSegment(session.cwd), source: "session" };
+		}
+	}
+	const named = origin.kind === "workspace" ? origin.workspaceId : null;
+	const workspace = snapshot.workspaces.find(({ id }) => id === named) ?? snapshot.workspaces[0];
+	if (!workspace || workspace.missing) return null;
+	return { folder: workspace.folder, name: workspace.name, source: "workspace" };
+}
+
+function lastSegment(folder: string): string {
+	return folder.replace(/[/]+$/, "").split(/[/]/).pop() || folder;
+}

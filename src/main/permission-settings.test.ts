@@ -1,6 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SettingsManager } from "@diffra-ai/cli";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Permissions } from "./permission-settings.ts";
 
@@ -16,8 +17,9 @@ afterEach(() => {
 
 describe("Permissions", () => {
 	it("reads the CLI's defaults when the settings say nothing", async () => {
-		expect(await new Permissions(agentDir).read()).toEqual({
+		expect(await new Permissions(agentDir).read(null)).toEqual({
 			approvalMode: "yolo",
+			project: null,
 			autoMode: {
 				allow: [],
 				softDeny: [],
@@ -54,7 +56,7 @@ describe("Permissions", () => {
 			}),
 		);
 		const permissions = new Permissions(agentDir);
-		expect(await permissions.read()).toMatchObject({
+		expect(await permissions.read(null)).toMatchObject({
 			autoMode: {
 				allow: ["running tests"],
 				softDeny: ["git push", "migrations"],
@@ -65,13 +67,46 @@ describe("Permissions", () => {
 			},
 			sandbox: { mode: "workspace-write", network: true, writableRoots: ["~/.npm"] },
 		});
-		await permissions.setApprovalMode("default");
-		expect((await permissions.read()).approvalMode).toBe("default");
+		await permissions.setApprovalMode("default", null);
+		expect((await permissions.read(null)).approvalMode).toBe("default");
 		const saved = JSON.parse(readFileSync(file, "utf8"));
 		expect(saved).toMatchObject({
 			defaultProvider: "faux",
 			approvalMode: "default",
 			sandbox: { mode: "workspace-write" },
 		});
+	});
+
+	it("saves a project's approval mode in its .diffra/settings.json, which the CLI reads there and nowhere else", async () => {
+		const project = join(agentDir, "project");
+		mkdirSync(project);
+		const permissions = new Permissions(agentDir);
+		expect((await permissions.read({ folder: project, trusted: true })).project).toEqual({
+			folder: project,
+			file: join(project, ".diffra", "settings.json"),
+			trusted: true,
+			approvalMode: null,
+		});
+		await permissions.setApprovalMode("auto", project);
+		expect(JSON.parse(readFileSync(join(project, ".diffra", "settings.json"), "utf8"))).toEqual({
+			approvalMode: "auto",
+		});
+		expect((await permissions.read({ folder: project, trusted: true })).project?.approvalMode).toBe("auto");
+		expect((await permissions.read(null)).approvalMode).toBe("yolo");
+		expect(SettingsManager.create(project, agentDir).getApprovalMode()).toBe("auto");
+		expect(SettingsManager.create(agentDir, agentDir, { projectTrusted: false }).getApprovalMode()).toBe("yolo");
+	});
+
+	it("shows a project's mode the file holds when the folder is not trusted, and an unknown mode as unset", async () => {
+		const project = join(agentDir, "project");
+		mkdirSync(join(project, ".diffra"), { recursive: true });
+		writeFileSync(join(project, ".diffra", "settings.json"), JSON.stringify({ approvalMode: "default" }));
+		const permissions = new Permissions(agentDir);
+		expect((await permissions.read({ folder: project, trusted: false })).project).toMatchObject({
+			trusted: false,
+			approvalMode: "default",
+		});
+		writeFileSync(join(project, ".diffra", "settings.json"), JSON.stringify({ approvalMode: "careful" }));
+		expect((await permissions.read({ folder: project, trusted: true })).project?.approvalMode).toBeNull();
 	});
 });

@@ -1,5 +1,5 @@
-// The message box: Enter sends; while a run goes on Enter steers it, Alt Enter queues for after it, and
-// Stop ends it. Messages waiting to steer or follow show above the box, and an approval or an extension's
+// The message box: Enter sends (or Ctrl Enter, as Settings › General says); while a run goes on it steers the run
+// and Alt with it queues for after it (or the other way round, as the settings say), and Stop ends it. Messages waiting to steer or follow show above the box, and an approval or an extension's
 // question docks above it while the box waits. ＋ attaches files (also Ctrl U, a paste or a drop anywhere on
 // the window) and, in a session, switches plan mode (also Shift Tab) and starts a goal, a skill or a prompt
 // template; `/` and `@` complete commands and files. Attached images get a warning when the model can't read
@@ -16,6 +16,7 @@ import {
 import type { SessionQueue } from "../../shared/session.ts";
 import { MODE_KEYS } from "../decision/approval-text.ts";
 import { useT } from "../i18n.tsx";
+import { useDesktopSettings } from "../streams.ts";
 import { Menu, type MenuEntry } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
 import { ApprovalControl, type ApprovalControls } from "./ApprovalControl.tsx";
@@ -76,6 +77,11 @@ export function Composer({
 	onSend: (message: Outgoing) => void;
 }) {
 	const t = useT();
+	const settings = useDesktopSettings();
+	// Sending while a run goes on queues by default instead of steering; Alt does the other.
+	const followUp = settings?.sendWhileRunning === "follow-up";
+	const modEnter = settings?.enterKey === "mod-enter";
+	const sendKey = modEnter ? `${window.diffra.platform === "darwin" ? "⌘" : "Ctrl"} Enter` : "Enter";
 	const [text, setText] = useState(draft);
 	const [caret, setCaret] = useState(draft.length);
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -190,7 +196,7 @@ export function Composer({
 		const completed = complete.keyDown(event);
 		if (completed?.kind === "handled") return;
 		if (completed?.kind === "picked") {
-			if (completed.send) submit(event.altKey, completed.edit.text);
+			if (completed.send) submit(event.altKey !== followUp, completed.edit.text);
 			else edit(completed.edit);
 			return;
 		}
@@ -201,8 +207,10 @@ export function Composer({
 		}
 		// Enter also confirms an IME composition (Chinese, Japanese input); that must not send.
 		if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+		// With "Ctrl Enter sends", Enter alone writes a new line.
+		if (modEnter && !(window.diffra.platform === "darwin" ? event.metaKey : event.ctrlKey)) return;
 		event.preventDefault();
-		submit(event.altKey);
+		submit(event.altKey !== followUp);
 	};
 
 	// Images in the clipboard are attached, and long text folds into a chip.
@@ -279,7 +287,9 @@ export function Composer({
 								waiting
 									? t("composer.placeholderWaiting")
 									: run
-										? t("composer.placeholderRunning")
+										? t(followUp ? "composer.placeholderQueue" : "composer.placeholderRunning", {
+												key: sendKey,
+											})
 										: t("composer.placeholder")
 							}
 							value={text}

@@ -84,3 +84,48 @@
 		--term-selection: rgba(167, 139, 250, 0.32);
 	}
 }
+
+/* Settings › Appearance: the accent, the fonts and the density, set on the document by the window. */
+:root[data-accent="cyan"] {
+	--accent: #0e7490;
+	--accent-solid: #0e7490;
+	--accent-bg: rgba(14, 116, 144, 0.1);
+}
+:root[data-accent="pink"] {
+	--accent: #be185d;
+	--accent-solid: #be185d;
+	--accent-bg: rgba(190, 24, 93, 0.09);
+}
+:root[data-accent="blue"] {
+	--accent: #1d4ed8;
+	--accent-solid: #2563eb;
+	--accent-bg: rgba(37, 99, 235, 0.09);
+}
+@media (prefers-color-scheme: dark) {
+	:root[data-accent="cyan"] {
+		--accent: #22d3ee;
+		--accent-bg: rgba(34, 211, 238, 0.14);
+	}
+	:root[data-accent="pink"] {
+		--accent: #f472b6;
+		--accent-bg: rgba(244, 114, 182, 0.14);
+	}
+	:root[data-accent="blue"] {
+		--accent: #60a5fa;
+		--accent-bg: rgba(96, 165, 250, 0.14);
+	}
+}
+:root[data-ui-font="system"] {
+	--font: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+/* Fonts the app does not bundle are used where the system has them, else the bundled one. */
+:root[data-code-font="cascadia"] {
+	--mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
+}
+:root[data-code-font="sf"] {
+	--mono: "SF Mono", SFMono-Regular, ui-monospace, "JetBrains Mono Variable", Menlo, monospace;
+}
+:root[data-density="compact"] .tx {
+	padding: 16px 16px 8px;
+	gap: 8px;
+}
