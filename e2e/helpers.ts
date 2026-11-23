@@ -22,8 +22,11 @@ const testEntry = resolve(fileURLToPath(new URL("../out/main/test-entry.js", imp
 const CREDENTIAL = /API_KEY|_TOKEN|_SECRET|ACCESS_KEY|^AWS_|^AZURE_|^GOOGLE_|^ANTHROPIC_|^OPENAI_/i;
 // Nor the machine's own editor: Open in editor starts what a test sets, or the test entry's fake nano.
 const EDITOR = /^(VISUAL|EDITOR)$/i;
-const environment = Object.fromEntries(
-	Object.entries(process.env).filter(([name]) => !CREDENTIAL.test(name) && !EDITOR.test(name)),
+const environment: Record<string, string> = Object.fromEntries(
+	Object.entries(process.env).filter(
+		(entry): entry is [string, string] =>
+			entry[1] !== undefined && !CREDENTIAL.test(entry[0]) && !EDITOR.test(entry[0]),
+	),
 );
 
 export interface Launched {
@@ -64,8 +67,7 @@ export async function launch(
 		);
 		writeFileSync(join(dir, "gitconfig"), "[user]\n\tname = Diffra Test\n\temail = test@example.invalid\n");
 	}
-	mkdirSync(join(dir, "tmp"), { recursive: true });
-	mkdirSync(join(dir, "home"), { recursive: true });
+	const env = appEnvironment(dir);
 	if (options.settings) {
 		// As the test entry sets up a new agent folder (test-support.ts), with these settings added.
 		mkdirSync(join(dir, "agent"), { recursive: true });
@@ -78,8 +80,7 @@ export async function launch(
 	const app = await electron.launch({
 		args: [testEntry, `--user-data-dir=${dir}`],
 		env: {
-			...environment,
-			...isolated(dir),
+			...env,
 			DIFFRA_CODING_AGENT_DIR: join(dir, "agent"),
 			DIFFRA_E2E_FOLDER: project,
 			DIFFRA_E2E_SAVE_DIR: join(dir, "exports"),
@@ -105,6 +106,16 @@ export async function launch(
 			rmSync(dir, { recursive: true, force: true });
 		},
 	};
+}
+
+/**
+ * The environment an app under test starts with in the test's folder `dir`: the machine's without credentials or
+ * its editor, and a temporary folder and home folder of its own, made here.
+ */
+export function appEnvironment(dir: string): Record<string, string> {
+	mkdirSync(join(dir, "tmp"), { recursive: true });
+	mkdirSync(join(dir, "home"), { recursive: true });
+	return { ...environment, ...isolated(dir) };
 }
 
 // The app's temporary files (the SDK writes background commands' output there) go to the test's folder and go

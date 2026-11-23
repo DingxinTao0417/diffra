@@ -4,20 +4,23 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron, expect, type Page, test } from "@playwright/test";
+import { appEnvironment } from "./helpers.ts";
 
 // The project folder, launched as `npm run dev` and the packaged app are, so Electron reads package.json.
 // resolve() drops the trailing separator: on Windows "D:\diffra\" would escape the argument's closing quote.
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const windows = process.platform === "win32";
 
+// The real entry has no test switches: its agent folder points into the test's own folder, so nothing can reach
+// the user's ~/.diffra, and DIFFRA_OFFLINE keeps the SDK from going online by itself (catalogs, tool downloads).
+function frameEnvironment(dir: string): Record<string, string> {
+	return { ...appEnvironment(dir), DIFFRA_CODING_AGENT_DIR: join(dir, "agent"), DIFFRA_OFFLINE: "1" };
+}
+
 async function launch(state?: string) {
 	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
 	if (state !== undefined) writeFileSync(join(dir, "desktop-state.json"), state);
-	// The agent folder points into the test's own folder, so nothing can reach the user's ~/.diffra.
-	const app = await electron.launch({
-		args: [root, `--user-data-dir=${dir}`],
-		env: { ...process.env, DIFFRA_CODING_AGENT_DIR: join(dir, "agent") },
-	});
+	const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`], env: frameEnvironment(dir) });
 	const page = await app.firstWindow();
 	const errors: string[] = [];
 	page.on("console", (message) => {
@@ -115,10 +118,7 @@ test("tells the renderer when the window enters and leaves full screen", async (
 test("saves the window size when the window closes", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
 	writeFileSync(join(dir, "desktop-state.json"), english);
-	const app = await electron.launch({
-		args: [root, `--user-data-dir=${dir}`],
-		env: { ...process.env, DIFFRA_CODING_AGENT_DIR: join(dir, "agent") },
-	});
+	const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`], env: frameEnvironment(dir) });
 	await app.firstWindow();
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setBounds({ width: 1200, height: 800 }));
 	await app.close();
