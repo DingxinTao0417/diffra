@@ -15,6 +15,7 @@ export class Stream<S extends StreamName> {
 	private readonly name: S;
 	private readonly key: StreamKey<S>;
 	private readonly read: () => Streams[S]["snapshot"];
+	private readonly onFollowed: ((followed: boolean) => void) | undefined;
 	// A window may subscribe again before an earlier unsubscribe arrives (React remounts a component):
 	// it keeps receiving until every subscription of it has ended.
 	private readonly targets = new Map<number, { target: StreamTarget; subscriptions: number }>();
@@ -22,10 +23,17 @@ export class Stream<S extends StreamName> {
 	private readonly watched = new Set<number>();
 	private seq = 0;
 
-	constructor(name: S, key: StreamKey<S>, read: () => Streams[S]["snapshot"]) {
+	/** `onFollowed` hears when the first window starts following the stream and when the last one stops. */
+	constructor(
+		name: S,
+		key: StreamKey<S>,
+		read: () => Streams[S]["snapshot"],
+		onFollowed?: (followed: boolean) => void,
+	) {
 		this.name = name;
 		this.key = key;
 		this.read = read;
+		this.onFollowed = onFollowed;
 	}
 
 	/** Adds a subscription of the target and returns the current snapshot with the number of the last event it includes. */
@@ -36,10 +44,12 @@ export class Stream<S extends StreamName> {
 		if (!this.watched.has(target.id)) {
 			this.watched.add(target.id);
 			target.once("destroyed", () => {
-				this.targets.delete(target.id);
 				this.watched.delete(target.id);
+				if (this.targets.delete(target.id) && this.targets.size === 0) this.onFollowed?.(false);
 			});
 		}
+		// Before the snapshot is read, so it already says what following started (a watched folder).
+		if (!entry && this.targets.size === 1) this.onFollowed?.(true);
 		return { seq: this.seq, snapshot: this.read() };
 	}
 
@@ -58,7 +68,9 @@ export class Stream<S extends StreamName> {
 		const entry = this.targets.get(targetId);
 		if (!entry) return;
 		entry.subscriptions -= 1;
-		if (entry.subscriptions === 0) this.targets.delete(targetId);
+		if (entry.subscriptions > 0) return;
+		this.targets.delete(targetId);
+		if (this.targets.size === 0) this.onFollowed?.(false);
 	}
 
 	/** Numbers the event and sends it to every subscribed target, once per target. */

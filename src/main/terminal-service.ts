@@ -3,7 +3,8 @@
 // it later and a screen main reads, and the read-only tabs of the session's background commands. It carries out
 // Diffra's terminal tools: `terminal_run` types a command into a tab and waits until the shell's prompt is back,
 // `terminal_read` reads a tab's last lines or lists the tabs. A dev server runs in a tab of its own, named after it,
-// whose shell exits with the server. Tabs end with the session: `dispose` ends every shell's process.
+// whose shell exits with the server, and so does a terminal editor the Files pane opens a file in. Tabs end with the
+// session: `dispose` ends every shell's process.
 import { spawn } from "node-pty";
 import { plainOutput } from "../shared/plain-text.ts";
 import type { BackgroundCommandSummary } from "../shared/session.ts";
@@ -145,15 +146,29 @@ export class TerminalService {
 		return this.start(shell, shell.args, `${shell.label} ${this.opened}`, openedBy);
 	}
 
-	/** Opens a tab named `name` whose shell (the session's) runs `command` and exits with it, such as a dev server. */
-	openCommand(name: string, command: string, openedBy: "user" | "diffra"): ShellTab {
+	/**
+	 * Opens a tab named `name` whose shell (the session's) runs `command` and exits with it, such as a dev server;
+	 * `env` adds to the shell's environment, such as a path the command reads from a variable.
+	 */
+	openCommand(name: string, command: string, openedBy: "user" | "diffra", env: Record<string, string> = {}): ShellTab {
 		const shell = this.availableShells()[0];
 		if (!shell) throw new Error("No shell was found for a terminal.");
 		this.opened += 1;
-		return this.start(shell, [...shell.commandArgs, command], name, openedBy);
+		return this.start(shell, [...shell.commandArgs, command], name, openedBy, env);
 	}
 
-	private start(shell: Shell, args: string[], name: string, openedBy: "user" | "diffra"): ShellTab {
+	/** The kind of the session's shell, which `openCommand` runs commands with; null when there is none. */
+	shellKind(): ShellKind | null {
+		return this.availableShells()[0]?.kind ?? null;
+	}
+
+	private start(
+		shell: Shell,
+		args: string[],
+		name: string,
+		openedBy: "user" | "diffra",
+		env: Record<string, string> = {},
+	): ShellTab {
 		const tab: ShellTab = {
 			kind: "shell",
 			id: `t${this.opened}`,
@@ -164,7 +179,7 @@ export class TerminalService {
 		};
 		const pty = this.options.spawn(
 			{ ...shell, args },
-			{ cwd: this.options.cwd(), cols: COLS, rows: ROWS, env: this.options.env },
+			{ cwd: this.options.cwd(), cols: COLS, rows: ROWS, env: { ...this.options.env, ...env } },
 		);
 		const term: ShellProcess = {
 			tab,

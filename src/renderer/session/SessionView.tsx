@@ -2,8 +2,10 @@
 // transcript (kept scrolled to the end while the user is there) and the composer, with the decision area:
 // approvals dock above the composer, questions and plans take its place. A subagent's view takes the
 // transcript's place. The right panel sits next to them unless it was popped out into its own window. Diffra
-// Desktop's own `/` commands run here; every other message goes to the session.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+// Desktop's own `/` commands run here; every other message goes to the session. File links in the transcript and
+// the panel open the session's Files pane, and the Files pane's Mention writes into the composer.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { FileReference } from "../../shared/files.ts";
 import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
@@ -20,6 +22,8 @@ import type { CompletionSource } from "./Completion.tsx";
 import { Composer } from "./Composer.tsx";
 import { DESKTOP_COMMANDS, desktopCommand } from "./commands.ts";
 import { takeDraft } from "./drafts.ts";
+import { FileLinks } from "./file-links.ts";
+import { mention, useMentions } from "./mentions.ts";
 import { SessionStatus } from "./SessionStatus.tsx";
 import { SubagentTitle, SubagentView } from "./SubagentView.tsx";
 import { Transcript } from "./Transcript.tsx";
@@ -49,10 +53,13 @@ export function SessionView({
 	const keepTyped = useCallback((text: string) => {
 		typed.current = text;
 	}, []);
+	// What the Files pane mentioned last, for the composer to add; the number tells two mentions of one file apart.
+	const [inserted, setInserted] = useState<{ text: string; id: number } | null>(null);
 	const movedTo = snapshot?.movedTo ?? null;
 	const sessionId = summary.id;
 	const detail = settings?.transcriptDetail ?? "normal";
 	usePaneShortcuts(sessionId, actions.report);
+	useMentions(sessionId, (text) => setInserted((old) => ({ text, id: (old?.id ?? 0) + 1 })));
 
 	// The runtime now runs another session (a new one, or one it switched to): show that one instead.
 	useEffect(() => {
@@ -93,8 +100,15 @@ export function SessionView({
 		() => ({
 			report: actions.report,
 			openAgent: (id) => actions.navigate({ kind: "subagent", sessionId, agentId: id }),
+			mention: (text) => mention(sessionId, text),
 		}),
 		[actions, sessionId],
+	);
+	const openFile = useCallback(
+		(reference: FileReference) => {
+			request("files.open", { sessionId, path: reference.path, lines: reference.lines }).catch(actions.report);
+		},
+		[sessionId, actions],
 	);
 
 	const items = snapshot?.items ?? [];
@@ -162,110 +176,113 @@ export function SessionView({
 	const title = summary.title ?? t("session.untitled");
 
 	return (
-		<div className="session">
-			<header className="titlebar">
-				{agent?.kind === "agent" ? (
-					<SubagentTitle sessionId={sessionId} sessionTitle={title} agent={agent} />
-				) : (
-					<>
-						<div className="titlebar-text">
-							<div className="row">
-								<h2 className="h2 ell">{title}</h2>
-								<button
-									type="button"
-									className="btn ghost sm icon"
-									aria-label={t("menu.session")}
-									onClick={(event) =>
-										actions.sessionMenu(
-											summary,
-											{ kind: "below", rect: event.currentTarget.getBoundingClientRect() },
-											lastReply(items),
-										)
-									}
-								>
-									⋯
-								</button>
-							</div>
-							{workspace && (
-								<span className="xs muted ell" title={summary.cwd}>
-									{workspace.name}
-									{summary.cwd !== workspace.folder && ` · ${summary.cwd.split(/[\\/]/).at(-1)}`}
-								</span>
-							)}
-						</div>
-						<span className="sp" />
-						<button
-							type="button"
-							className="btn ghost sm"
-							onClick={() => request("session.openWindow", { sessionId }).catch(actions.report)}
-						>
-							{t("session.newWindow")}
-						</button>
-						<button
-							type="button"
-							className={panel?.shown ? "btn sm" : "btn ghost sm"}
-							aria-pressed={panel?.shown ?? false}
-							disabled={!panel}
-							onClick={() => request("panel.toggle", { sessionId }).catch(actions.report)}
-						>
-							{t("session.panel")}
-						</button>
-					</>
-				)}
-			</header>
-			<div className="session-body">
-				<div className="session-main">
-					{agentId !== null ? (
-						agent?.kind === "agent" ? (
-							<SubagentView sessionId={sessionId} agent={agent} detail={detail} />
-						) : (
-							<div className="session-scroll">
-								<p className="tx muted">{t("subagent.gone")}</p>
-							</div>
-						)
+		<FileLinks.Provider value={openFile}>
+			<div className="session">
+				<header className="titlebar">
+					{agent?.kind === "agent" ? (
+						<SubagentTitle sessionId={sessionId} sessionTitle={title} agent={agent} />
 					) : (
 						<>
-							<div
-								className="session-scroll"
-								ref={scroller}
-								onScroll={(event) => {
-									const element = event.currentTarget;
-									following.current =
-										element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_DISTANCE;
-								}}
-							>
-								{snapshot && <Transcript sessionId={sessionId} snapshot={snapshot} detail={detail} />}
+							<div className="titlebar-text">
+								<div className="row">
+									<h2 className="h2 ell">{title}</h2>
+									<button
+										type="button"
+										className="btn ghost sm icon"
+										aria-label={t("menu.session")}
+										onClick={(event) =>
+											actions.sessionMenu(
+												summary,
+												{ kind: "below", rect: event.currentTarget.getBoundingClientRect() },
+												lastReply(items),
+											)
+										}
+									>
+										⋯
+									</button>
+								</div>
+								{workspace && (
+									<span className="xs muted ell" title={summary.cwd}>
+										{workspace.name}
+										{summary.cwd !== workspace.folder && ` · ${summary.cwd.split(/[\\/]/).at(-1)}`}
+									</span>
+								)}
 							</div>
-							<Composer
-								disabled={snapshot === null}
-								starting={snapshot === null}
-								queue={snapshot?.queue ?? null}
-								model={modelControl}
-								approval={approval}
-								dock={area ?? null}
-								status={snapshot && <SessionStatus sessionId={sessionId} snapshot={snapshot} />}
-								replaced={first?.kind === "questions" || first?.kind === "plan"}
-								run={snapshot?.running ? { onQueue: send("session.followUp"), onStop: stop } : null}
-								completion={completion}
-								draft={typed.current}
-								onTyped={keepTyped}
-								onSend={send("session.prompt")}
-							/>
+							<span className="sp" />
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => request("session.openWindow", { sessionId }).catch(actions.report)}
+							>
+								{t("session.newWindow")}
+							</button>
+							<button
+								type="button"
+								className={panel?.shown ? "btn sm" : "btn ghost sm"}
+								aria-pressed={panel?.shown ?? false}
+								disabled={!panel}
+								onClick={() => request("panel.toggle", { sessionId }).catch(actions.report)}
+							>
+								{t("session.panel")}
+							</button>
 						</>
 					)}
+				</header>
+				<div className="session-body">
+					<div className="session-main">
+						{agentId !== null ? (
+							agent?.kind === "agent" ? (
+								<SubagentView sessionId={sessionId} agent={agent} detail={detail} />
+							) : (
+								<div className="session-scroll">
+									<p className="tx muted">{t("subagent.gone")}</p>
+								</div>
+							)
+						) : (
+							<>
+								<div
+									className="session-scroll"
+									ref={scroller}
+									onScroll={(event) => {
+										const element = event.currentTarget;
+										following.current =
+											element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_DISTANCE;
+									}}
+								>
+									{snapshot && <Transcript sessionId={sessionId} snapshot={snapshot} detail={detail} />}
+								</div>
+								<Composer
+									disabled={snapshot === null}
+									starting={snapshot === null}
+									queue={snapshot?.queue ?? null}
+									model={modelControl}
+									approval={approval}
+									dock={area ?? null}
+									status={snapshot && <SessionStatus sessionId={sessionId} snapshot={snapshot} />}
+									replaced={first?.kind === "questions" || first?.kind === "plan"}
+									run={snapshot?.running ? { onQueue: send("session.followUp"), onStop: stop } : null}
+									completion={completion}
+									draft={typed.current}
+									inserted={inserted}
+									onTyped={keepTyped}
+									onSend={send("session.prompt")}
+								/>
+							</>
+						)}
+					</div>
+					{snapshot && panel?.shown && !panel.poppedOut && (
+						<Panel
+							placement="docked"
+							sessionId={sessionId}
+							snapshot={snapshot}
+							summary={summary}
+							workspace={workspace}
+							host={host}
+						/>
+					)}
 				</div>
-				{snapshot && panel?.shown && !panel.poppedOut && (
-					<Panel
-						placement="docked"
-						sessionId={sessionId}
-						snapshot={snapshot}
-						summary={summary}
-						workspace={workspace}
-						host={host}
-					/>
-				)}
 			</div>
-		</div>
+		</FileLinks.Provider>
 	);
 }
 

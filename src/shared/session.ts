@@ -1,14 +1,15 @@
 // What a window shows of a session: its transcript items, run state, queue, model and thinking level, the
 // decisions it waits for, its approval mode, what it is busy with besides runs (compacting, retrying), its
 // right panel, what Monitor shows (extension statuses and widgets, background commands, context and cost), the
-// review comments the Changes pane keeps until they are sent, the Terminal pane's tabs and the Browser pane's tabs
-// and dev servers.
+// review comments the Changes pane keeps until they are sent, the Terminal pane's tabs, the Browser pane's tabs
+// and dev servers, and the file the Files pane shows.
 // Main keeps the snapshot a window starts from; main and renderer apply the same events with the same reducer.
 // A subagent's calls and a session's side task have streams of their own, with their own reducers here.
 import type { BrowserState } from "./browser.ts";
 import type { ReviewComment } from "./changes.ts";
 import type { ApprovalMode, ApprovalState, Decision, Question, QuestionAnswer } from "./decisions.ts";
 import type { DiffLines } from "./diff.ts";
+import type { FilesState } from "./files.ts";
 import type { CacheWarming, ModelSummary, ThinkingLevel } from "./models.ts";
 import type { PanelState } from "./panes.ts";
 import type { TerminalsState } from "./terminals.ts";
@@ -237,14 +238,15 @@ export interface SessionSnapshot {
 	comments: ReviewComment[];
 	terminals: TerminalsState;
 	browser: BrowserState;
+	files: FilesState;
 }
 
 /**
  * A change to a session's snapshot. `text_delta` streams into a text or thinking item. `reset` replaces the
  * snapshot, after the SDK replaced the session in place; `moved` says the runtime now runs another session,
  * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command;
- * `comments` is the new list of review comments, `terminals` the Terminal pane's new tabs and `browser` the Browser
- * pane's new tabs and dev servers.
+ * `comments` is the new list of review comments, `terminals` the Terminal pane's new tabs, `browser` the Browser
+ * pane's new tabs and dev servers, and `files` the file the Files pane shows.
  */
 export type SessionEvent =
 	| { kind: "item_added"; item: TranscriptItem }
@@ -266,7 +268,8 @@ export type SessionEvent =
 	| { kind: "usage"; usage: SessionUsage | null }
 	| { kind: "comments"; comments: ReviewComment[] }
 	| { kind: "terminals"; terminals: TerminalsState }
-	| { kind: "browser"; browser: BrowserState };
+	| { kind: "browser"; browser: BrowserState }
+	| { kind: "files"; files: FilesState };
 
 /** The events that change transcript items, which side tasks stream too. */
 export type ItemEvent = Extract<SessionEvent, { kind: "item_added" | "item_changed" | "text_delta" }>;
@@ -320,6 +323,8 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return { ...snapshot, terminals: event.terminals };
 		case "browser":
 			return { ...snapshot, browser: event.browser };
+		case "files":
+			return { ...snapshot, files: event.files };
 	}
 }
 

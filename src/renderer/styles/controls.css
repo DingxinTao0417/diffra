@@ -287,6 +287,10 @@ fieldset {
 	background: var(--err-bg);
 	color: var(--err);
 }
+.badge.b-info {
+	background: var(--info-bg);
+	color: var(--info);
+}
 .stats {
 	width: 100%;
 	border-collapse: collapse;

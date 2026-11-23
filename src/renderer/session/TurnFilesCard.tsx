@@ -1,7 +1,9 @@
 // The end of a turn that edited files: the files with the lines added and removed, "Undo this turn" (which
 // restores them as they were before it, or says why it can't), Review (the Changes pane, at the last turn for
-// the latest turn's card), and a card for each document the turn created, which opens in the system's app.
+// the latest turn's card), and a card for each document the turn created, which opens in the Files pane's viewer
+// (in the system's app when it is outside the session's folder).
 import { memo, useState } from "react";
+import { insideFolder } from "../../shared/files.ts";
 import type { UndoRefusal, UndoResult } from "../../shared/ipc.ts";
 import type { TranscriptItem, TurnFile } from "../../shared/session.ts";
 import type { StringKey } from "../../shared/strings.ts";
@@ -162,15 +164,20 @@ function OutputCard({ sessionId, turnId, file }: { sessionId: string; turnId: st
 				<button
 					type="button"
 					className="btn ghost sm"
-					onClick={() =>
-						request("session.openTurnFile", { sessionId, turnId, path: file.path }).catch(actions.report)
-					}
+					onClick={() => openOutput(sessionId, turnId, file.path).catch(actions.report)}
 				>
 					{t("common.open")}
 				</button>
 			</div>
 		</section>
 	);
+}
+
+/** Opens a document a turn made: in the Files pane when it is in the session's folder, else in the system's app. */
+export function openOutput(sessionId: string, turnId: string, path: string): Promise<null> {
+	return insideFolder(path)
+		? request("files.open", { sessionId, path, lines: null })
+		: request("session.openTurnFile", { sessionId, turnId, path });
 }
 
 /** A file's extension, lowercase, as its icon shows it. */

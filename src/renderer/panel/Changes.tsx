@@ -1,7 +1,8 @@
 // The Changes pane: what the session's repository has changed, in one scope at a time (the last turn,
 // uncommitted, unstaged, staged, the branch against the default branch, one commit). The files are listed with
 // their status and, in the working tree, a checkbox that stages them; the picked file's diff shows its hunks
-// with stage and revert, and review comments that go to Diffra as one message. Commit… opens the commit dialog,
+// with stage and revert, review comments that go to Diffra as one message, and Open in editor (the external editor
+// setting, never the system's app for a source file). Commit… opens the commit dialog,
 // and Push pushes commits made before; what a commit, push or pull request did, or why it failed with what to do
 // about it, shows above the footer. The branch's pull request, with its checks, sits on top. git and gh run in
 // main, never as agent tools.
@@ -298,6 +299,22 @@ export function ChangesPane({ sessionId, snapshot, host }: PaneProps) {
 									}
 								>
 									{t("changes.revertFile")}
+								</button>
+							)}
+							{file.status !== "deleted" && (
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() =>
+										request("files.openInEditor", {
+											sessionId,
+											path: file.path,
+											line: firstChangedLine(diff),
+											root: "repository",
+										}).catch(host.report)
+									}
+								>
+									{t("files.openInEditor")}
 								</button>
 							)}
 						</div>
@@ -681,6 +698,13 @@ function doneText(note: DoneNote, t: Translate): string {
 		case "pull-request":
 			return t("git.pullRequestOpened", { number: String(note.number) });
 	}
+}
+
+// The new file's first changed line, where the editor opens; null before the diff is in or without one.
+function firstChangedLine(diff: FileDiff | null): number | null {
+	if (diff?.kind !== "text") return null;
+	const line = diff.hunks.flatMap((hunk) => hunk.lines).find((candidate) => candidate.kind !== "ctx");
+	return line?.new ?? line?.old ?? null;
 }
 
 // What an empty scope says: why it has no files.

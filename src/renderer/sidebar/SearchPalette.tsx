@@ -1,5 +1,5 @@
 // The Ctrl K palette: one search over sessions (titles and messages) and files of all workspaces or one.
-// Up and Down choose, Enter opens, Ctrl Enter opens a session in a new window; a file shows in its folder.
+// Up and Down choose, Enter opens, Ctrl Enter opens a session in a new window; a file opens in the Files pane.
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { SearchResults, Workspace } from "../../shared/ipc.ts";
 import { useActions } from "../actions.tsx";
@@ -68,7 +68,7 @@ export function SearchPalette({ workspaces, onClose }: { workspaces: Workspace[]
 		if (!result) return;
 		onClose();
 		if (result.kind === "file") {
-			request("file.reveal", result.item).catch(actions.report);
+			actions.openFile(result.item.workspaceId, result.item.path);
 		} else if (newWindow) {
 			request("session.open", { sessionId: result.item.id })
 				.then(() => request("session.openWindow", { sessionId: result.item.id }))

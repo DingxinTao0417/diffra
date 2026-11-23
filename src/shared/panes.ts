@@ -11,6 +11,7 @@ export const BUILT_PANES = [
 	"changes",
 	"terminal",
 	"browser",
+	"files",
 	"plan",
 	"side-task",
 ] as const satisfies readonly PaneKind[];
@@ -22,6 +23,7 @@ export const AGENT_PANES = [
 	"changes",
 	"terminal",
 	"browser",
+	"files",
 	"plan",
 ] as const satisfies readonly BuiltPane[];
 export type AgentPane = (typeof AGENT_PANES)[number];

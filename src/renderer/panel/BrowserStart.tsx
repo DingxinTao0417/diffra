@@ -5,6 +5,7 @@ import type { DevServer } from "../../shared/browser.ts";
 import type { BrowsingData } from "../../shared/ipc.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
+import { byteSize } from "../sizes.ts";
 import { Dialog } from "../ui/Dialog.tsx";
 import type { PaneProps } from "./Panel.tsx";
 
@@ -150,7 +151,7 @@ function BrowsingDataCard({ report }: { report: (error: unknown) => void }) {
 									sites: t(data.sites === 1 ? "browser.oneSite" : "browser.sites", {
 										count: String(data.sites),
 									}),
-									cache: cacheSize(data.cacheBytes),
+									cache: byteSize(data.cacheBytes),
 								})
 							: t("browser.dataReading")}
 					</span>
@@ -180,11 +181,4 @@ function BrowsingDataCard({ report }: { report: (error: unknown) => void }) {
 			)}
 		</section>
 	);
-}
-
-// A cache's size in KB below a megabyte, else in MB (one decimal below ten).
-function cacheSize(bytes: number): string {
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	const megabytes = bytes / (1024 * 1024);
-	return `${megabytes >= 10 ? Math.round(megabytes) : megabytes.toFixed(1)} MB`;
 }

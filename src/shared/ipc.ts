@@ -12,6 +12,7 @@ import {
 	type PullRequest,
 } from "./changes.ts";
 import { APPROVAL_MODES, APPROVAL_TIERS, type ApprovalMode } from "./decisions.ts";
+import type { FilesChange, FilesWatch, FileView, FolderListing } from "./files.ts";
 import {
 	type CatalogRefresh,
 	CUSTOM_APIS,
@@ -127,6 +128,12 @@ const LineNumber = Type.Integer({ minimum: 0 });
 const TerminalTab = Type.Object({ sessionId: Id, tabId: Id });
 const BrowserTabRef = Type.Object({ sessionId: Id, tabId: Id });
 const DevServerRef = Type.Object({ sessionId: Id, name: Type.String({ minLength: 1, maxLength: 100 }) });
+// A file the Files pane names, relative to the session's folder (or absolute); main resolves it inside the folder.
+const FilePath = Type.String({ minLength: 1, maxLength: 4096 });
+// A folder of the tree; "" is the session's folder itself.
+const FolderPath = Type.String({ maxLength: 4096 });
+const FileRef = Type.Object({ sessionId: Id, path: FilePath });
+const LineRangeSchema = Type.Object({ start: Type.Integer({ minimum: 1 }), end: Type.Integer({ minimum: 1 }) });
 // The pane's page area in CSS pixels; null takes the tab off the window (another pane, a menu over it).
 const PageBoundsSchema = Type.Object({
 	x: Type.Number({ minimum: -20_000, maximum: 20_000 }),
@@ -277,6 +284,8 @@ export const requestSchemas = {
 	"session.removeComment": Type.Object({ sessionId: Id, commentId: Id }),
 	/** Sends the review comments not sent yet to Diffra as one message. */
 	"session.sendComments": SessionId,
+	/** Puts text (such as `@src/todo.js:19`) into the session's message box in the windows that show it. */
+	"session.mention": Type.Object({ sessionId: Id, text: Type.String({ minLength: 1, maxLength: 5000 }) }),
 	/** Opens a pane in the session's panel and shows it. */
 	"panel.open": Type.Object({ sessionId: Id, pane: PaneSchema }),
 	"panel.close": Type.Object({ sessionId: Id, pane: PaneSchema }),
@@ -394,6 +403,33 @@ export const requestSchemas = {
 	}),
 	/** Makes the session's folder a git repository. */
 	"git.init": SessionId,
+	/** One folder of the session's folder for the Files pane's tree, with git's status. */
+	"files.list": Type.Object({ sessionId: Id, path: FolderPath }),
+	/** A file for the viewer; `head` reads the first lines of a file too large to preview. */
+	"files.read": Type.Object({ sessionId: Id, path: FilePath, head: Type.Boolean() }),
+	/** Files of the session's folder whose path contains the query, file name matches first. */
+	"files.search": Type.Object({ sessionId: Id, query: Type.String({ maxLength: 300 }) }),
+	/** Shows a file in the Files pane's viewer, at its lines, and opens the pane. */
+	"files.open": Type.Object({ sessionId: Id, path: FilePath, lines: Type.Union([LineRangeSchema, Type.Null()]) }),
+	/** Forgets the file Diffra pointed to while the user read another. */
+	"files.dismissPointer": SessionId,
+	"files.copyPath": FileRef,
+	/** Shows a file in Explorer or the Finder. */
+	"files.reveal": FileRef,
+	/** The external editor Open in editor starts, and whether it runs in a terminal. */
+	"files.editor": SessionId,
+	/**
+	 * Opens a file (or with "" the session's folder) in the external editor, at a line where the editor takes one;
+	 * `root` says whether the path is relative to the session's folder or, from the Changes pane, its repository.
+	 */
+	"files.openInEditor": Type.Object({
+		sessionId: Id,
+		path: FolderPath,
+		line: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+		root: Type.Union([Type.Literal("folder"), Type.Literal("repository")]),
+	}),
+	/** Opens an image or a PDF in the system's app for it; main refuses other files. */
+	"files.openDefault": FileRef,
 	/** Files and folders whose path contains the query, for `@` in the composer. */
 	"files.complete": Type.Object({
 		scope: Type.Union([
@@ -614,6 +650,12 @@ export interface FileHit {
 	folder: boolean;
 }
 
+/** The external editor Open in editor starts: its command, and whether it runs in a Terminal tab. */
+export interface EditorInfo {
+	command: string;
+	terminal: boolean;
+}
+
 /** The desktop's own settings that windows follow while they change. */
 export interface DesktopSettings {
 	transcriptDetail: TranscriptDetail;
@@ -680,6 +722,7 @@ export interface RequestResults {
 	"session.addComment": null;
 	"session.removeComment": null;
 	"session.sendComments": null;
+	"session.mention": null;
 	"panel.open": null;
 	"panel.close": null;
 	"panel.toggle": null;
@@ -732,6 +775,16 @@ export interface RequestResults {
 	"git.setIdentity": null;
 	"git.addRemote": null;
 	"git.init": null;
+	"files.list": FolderListing;
+	"files.read": FileView;
+	"files.search": string[];
+	"files.open": null;
+	"files.dismissPointer": null;
+	"files.copyPath": null;
+	"files.reveal": null;
+	"files.editor": EditorInfo;
+	"files.openInEditor": null;
+	"files.openDefault": null;
 	"files.complete": FileHit[];
 	"models.list": ModelSummary[];
 	"models.refresh": CatalogRefresh;
@@ -774,7 +827,9 @@ export type AppCommand =
 	| { kind: "import" }
 	| { kind: "settings" }
 	/** A system notification about the session was clicked. */
-	| { kind: "open-session"; sessionId: string };
+	| { kind: "open-session"; sessionId: string }
+	/** The Files pane, popped out into its own window, mentions a file in the session's message box. */
+	| { kind: "mention"; sessionId: string; text: string };
 
 /** Key, snapshot and event types of each stream. A null key means one instance per window or per app. */
 export interface Streams {
@@ -798,6 +853,8 @@ export interface Streams {
 	terminal: { key: string; snapshot: string; event: TerminalOutput };
 	/** A browser tab's console messages and network requests, keyed by `itemKey(sessionId, tabId)`. */
 	browserLog: { key: string; snapshot: BrowserLog; event: BrowserLogEvent };
+	/** The changes on disk in a session's folder, keyed by the session id; main watches it while windows follow. */
+	files: { key: string; snapshot: FilesWatch; event: FilesChange };
 }
 
 export type StreamName = keyof Streams;

@@ -72,12 +72,15 @@ export function useChangesView(sessionId: string): ChangesView {
 	return useSyncExternalStore(target.subscribe, target.read);
 }
 
-/** Opens the Changes pane, at a scope and with the commit dialog when asked. */
-export function openChanges(sessionId: string, options: { scope?: ChangeScope; commit?: boolean }): Promise<null> {
+/** Opens the Changes pane, at a scope (and a file in it), and with the commit dialog when asked. */
+export function openChanges(
+	sessionId: string,
+	options: { scope?: ChangeScope; file?: string; commit?: boolean },
+): Promise<null> {
 	updateChangesView(sessionId, (view) => ({
 		...view,
 		scope: options.scope ?? view.scope,
-		selected: options.scope ? null : view.selected,
+		selected: options.file ?? (options.scope ? null : view.selected),
 		commitAsked: options.commit ?? false,
 	}));
 	return request("panel.open", { sessionId, pane: "changes" });

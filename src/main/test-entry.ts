@@ -2,7 +2,8 @@
 // providers whose sign-ins run every step the sign-in dialog shows, system dialogs answered from the
 // environment (DIFFRA_E2E_FOLDER for the folder picker, DIFFRA_E2E_SAVE_DIR for exports, DIFFRA_E2E_IMPORT for
 // the file to import), deletions that remove the files instead of filling the user's system trash, browser
-// links, opened files and system notifications recorded instead of shown, and a test extension whose commands
+// links, opened files, files shown in the file manager, GUI editors, copied text and system notifications recorded
+// instead of shown, started or copied, and a test extension whose commands
 // ask what extensions can ask (/e2e-pick, /e2e-confirm, /e2e-input, /e2e-editor, /e2e-approval <case>,
 // /e2e-two, /e2e-later) and sets a status and a widget for Monitor (/e2e-status). DIFFRA_E2E_NO_MODELS leaves
 // the faux models out, for the "no models yet" state, and DIFFRA_E2E_SLOW_START slows sessions down as they start.
@@ -10,8 +11,9 @@
 // answers sign-in status, `pr create`, `pr view` (a pull request with one failing check) and `pr merge`, and
 // DIFFRA_E2E_GH (or `diffraE2eGh.mode` at run time) makes it missing or signed out. Terminal tabs run real shells
 // with a home folder of their own in the test's folder (no shell reads the user's profile), and the gh sign-in
-// terminal runs a fake gh script there instead of gh. The browser reaches no site off this machine: `*.test` hosts
-// resolve to 127.0.0.1, where the tests serve their pages, and every other name but localhost fails to resolve.
+// terminal runs a fake gh script there instead of gh; $VISUAL names a fake nano there too, so a terminal editor
+// opens in a Terminal tab without starting a real editor. The browser reaches no site off this machine: `*.test`
+// hosts resolve to 127.0.0.1, where the tests serve their pages, and every other name but localhost fails to resolve.
 // electron-vite builds it only in e2e mode; it is never packaged.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -57,6 +59,12 @@ const terminalHome = join(dirname(agentDir), "terminal-home");
 const fakeGhScript = join(terminalHome, "fake-gh");
 mkdirSync(terminalHome, { recursive: true });
 writeFileSync(fakeGhScript, '#!/bin/sh\necho "fake gh: $*"\n', { mode: 0o755 });
+// The external editor when a test sets none: a script named nano, so it opens as a terminal editor and prints its
+// arguments. It beats the machine's own $VISUAL and $EDITOR (the launcher hides them as well).
+const fakeNano = join(terminalHome, "fake-editor", "nano");
+mkdirSync(dirname(fakeNano), { recursive: true });
+writeFileSync(fakeNano, '#!/bin/sh\necho "fake nano: $*"\n', { mode: 0o755 });
+process.env.VISUAL = `'${fakeNano.replaceAll("\\", "/")}'`;
 
 const SLOW_ANSWER = Array.from({ length: 60 }, (_, line) => `Line ${line + 1} of a slow answer.`).join("\n");
 
@@ -144,7 +152,8 @@ let flakyCalls = 0;
  * questions, "plan <title>" presents a plan, "steps" calls a tool of each step kind, "delegate <task>" a
  * subagent (which does the task as a message to this model), "delegate-bg <task>" one in the background,
  * "bg <command>" starts a background command, "show <pane>" opens a pane of the panel, "term-run <command>" runs a
- * command in a new terminal tab, "term-read <tab>" reads a tab and "term-list" lists them, "browse <address>" opens a
+ * command in a new terminal tab, "term-read <tab>" reads a tab and "term-list" lists them, "show-file <path> [line]"
+ * shows a file in the Files pane, "browse <address>" opens a
  * page in the Browser pane ("browse-new" in a new tab, "browse-server <name>" a dev server), "page" reads it,
  * "click <ref>" and "type <ref> <text>" act on it, "shot", "console" and "network" read it, "think <topic>" thinks
  * before answering, "code" answers with code blocks, "flaky" fails once with an overload, "slow" streams for a
@@ -210,6 +219,14 @@ function respond(context: TranscriptContext): AssistantMessage {
 	if (background?.[1]) return call("bash", { command: background[1], run_in_background: true });
 	const show = /^show (\S+)$/.exec(prompt);
 	if (show?.[1]) return call("show_pane", { pane: show[1] });
+	const showFile = /^show-file (\S+)(?: (\d+))?$/.exec(prompt);
+	if (showFile?.[1]) {
+		return call("show_pane", {
+			pane: "files",
+			path: showFile[1],
+			...(showFile[2] ? { line: Number(showFile[2]) } : {}),
+		});
+	}
 	const termRun = /^term-run (.+)$/s.exec(prompt);
 	if (termRun?.[1]) return call("terminal_run", { command: termRun[1] });
 	const termRead = /^term-read (.+)$/.exec(prompt);
@@ -384,6 +401,12 @@ const notices: Notice[] = [];
 (globalThis as { diffraE2eNotices?: Notice[] }).diffraE2eNotices = notices;
 const openedPaths: string[] = [];
 (globalThis as { diffraE2eOpenedPaths?: string[] }).diffraE2eOpenedPaths = openedPaths;
+const revealed: string[] = [];
+(globalThis as { diffraE2eRevealed?: string[] }).diffraE2eRevealed = revealed;
+const copied: string[] = [];
+(globalThis as { diffraE2eCopied?: string[] }).diffraE2eCopied = copied;
+const editors: Array<{ program: string; args: string[]; target: string; cwd: string }> = [];
+(globalThis as { diffraE2eEditors?: typeof editors }).diffraE2eEditors = editors;
 
 // Approvals the real flows reach only with a classifier model, a hook script or a sandbox helper.
 function approvalCase(name: string): ApprovalRequest {
@@ -608,6 +631,11 @@ startApp({
 	openPath: async (path) => {
 		openedPaths.push(path);
 		return "";
+	},
+	reveal: (path) => revealed.push(path),
+	copy: (text) => copied.push(text),
+	openEditor: async ({ program, args, target }, cwd) => {
+		editors.push({ program, args, target, cwd });
 	},
 	extensions: [e2eDialogs],
 	notify: (notice) => notices.push(notice),

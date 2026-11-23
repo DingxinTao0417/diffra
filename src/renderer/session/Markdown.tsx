@@ -1,16 +1,51 @@
 // Assistant text as GitHub-flavored markdown. Raw HTML in the text is shown as text, never rendered, and
 // links leave the app through the main process's navigation rule (system browser, http and https only).
+// Where a session provides file links (file-links.ts), a link to a file of its folder and inline code that names
+// one with its folder (`src/todo.js:19`) open it in the Files pane at its lines.
 // Fenced code blocks show as plain text until their highlighting is ready (highlight.ts), and stay plain in
 // a language the highlighter does not know.
-import { type CSSProperties, useEffect, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { type HighlightedLine, highlight } from "./highlight.ts";
+import { fileReference } from "../../shared/files.ts";
+import { FileLinks } from "./file-links.ts";
+import { type HighlightedLine, highlight, tokenStyle } from "./highlight.ts";
 
 const plugins = [remarkGfm];
-const components: Components = { pre: CodeBlock };
 
 export function Markdown({ text }: { text: string }) {
+	const openFile = useContext(FileLinks);
+	const components = useMemo<Components>(() => {
+		if (!openFile) return { pre: CodeBlock };
+		return {
+			pre: CodeBlock,
+			a: ({ node, href, children, ...rest }) => {
+				const reference = href ? fileReference(href, "link") : null;
+				if (!reference) {
+					return (
+						<a href={href} {...rest}>
+							{children}
+						</a>
+					);
+				}
+				// The link's text only: inline code inside it would be a link of its own.
+				return (
+					<button type="button" className="file-link" title={reference.path} onClick={() => openFile(reference)}>
+						{nodeText(node)}
+					</button>
+				);
+			},
+			code: ({ node: _node, children, ...rest }) => {
+				const reference = typeof children === "string" ? fileReference(children, "code") : null;
+				if (!reference) return <code {...rest}>{children}</code>;
+				return (
+					<button type="button" className="file-link" onClick={() => openFile(reference)}>
+						<code>{children}</code>
+					</button>
+				);
+			},
+		};
+	}, [openFile]);
 	return (
 		<div className="md">
 			<ReactMarkdown remarkPlugins={plugins} components={components}>
@@ -80,8 +115,10 @@ function CodeBlock({ node }: ExtraProps) {
 	);
 }
 
-// The colors of both themes as custom properties; the style sheet picks the one of the system's mode.
-function tokenStyle(token: HighlightedLine[number]): CSSProperties {
-	// React types custom properties only through an assertion.
-	return { "--hl-light": token.light ?? "inherit", "--hl-dark": token.dark ?? "inherit" } as CSSProperties;
+// The text inside a markdown element, without its formatting.
+function nodeText(node: ExtraProps["node"]): string {
+	if (!node) return "";
+	return node.children
+		.map((child) => (child.type === "text" ? child.value : child.type === "element" ? nodeText(child) : ""))
+		.join("");
 }

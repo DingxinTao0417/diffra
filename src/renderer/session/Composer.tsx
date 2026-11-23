@@ -46,6 +46,7 @@ export function Composer({
 	run,
 	completion,
 	draft,
+	inserted = null,
 	onTyped,
 	onSend,
 }: {
@@ -68,6 +69,8 @@ export function Composer({
 	completion: CompletionSource | null;
 	/** Text the box starts with, such as the message a fork was made before. */
 	draft: string;
+	/** Text to add to the box, such as a file the Files pane mentions; a new number adds it again. */
+	inserted?: { text: string; id: number } | null;
 	/** Hears what is in the box, as it changes. */
 	onTyped?: (text: string) => void;
 	onSend: (message: Outgoing) => void;
@@ -98,6 +101,14 @@ export function Composer({
 	};
 
 	useEffect(() => onTyped?.(text), [text, onTyped]);
+
+	// A mention goes at the end of what is typed, with a space after it, and the box takes the focus to go on.
+	useEffect(() => {
+		if (!inserted) return;
+		pendingCaret.current = Number.MAX_SAFE_INTEGER;
+		setText((current) => `${current}${current === "" || /\s$/.test(current) ? "" : " "}${inserted.text} `);
+		input.current?.focus();
+	}, [inserted]);
 
 	useLayoutEffect(() => {
 		const element = input.current;

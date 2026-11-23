@@ -1245,3 +1245,106 @@ describe("SessionHost changes", () => {
 		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
 	});
 });
+
+describe("SessionHost files", () => {
+	const showFile = (args: JsonObject) =>
+		fauxAssistantMessage([fauxToolCall("show_pane", { pane: "files", ...args })], { stopReason: "toolUse" });
+
+	it("shows the file Diffra points to with show_pane, behind the user's pane and never instead of the user's file", async () => {
+		writeFileSync(join(workspace.folder, "notes.md"), "one\ntwo\n");
+		writeFileSync(join(root, "outside.txt"), "not for the pane");
+		const { host } = start([
+			showFile({ path: "hello.txt", line: 1 }),
+			fauxAssistantMessage("It is in Files."),
+			showFile({ path: "notes.md", line: 2, end_line: 3 }),
+			fauxAssistantMessage("That one too."),
+			showFile({ path: "../outside.txt" }),
+			fauxAssistantMessage("Refused."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(view.initial.files).toEqual({ file: null, pointed: null });
+		host.prompt(id, "show me hello.txt");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "It is in Files." }), {
+			timeout: 10_000,
+		});
+		// The user had Monitor on screen: Files waits behind it with a dot, at Diffra's file and line.
+		expect(view.current().panel).toMatchObject({ active: "monitor", unseen: ["files"] });
+		expect(view.current().files).toEqual({
+			file: { path: "hello.txt", lines: { start: 1, end: 1 }, seq: 1 },
+			pointed: null,
+		});
+		expect(shown(view.current()).find((item) => item.kind === "tool")).toMatchObject({
+			status: "done",
+			output: "The Files pane shows hello.txt at line 1 in the user's side panel.",
+		});
+
+		// The user reads a file in Files: Diffra's next file is offered, not shown in its place.
+		host.openFile(id, "hello.txt", null);
+		host.prompt(id, "and notes.md");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "That one too." }), {
+			timeout: 10_000,
+		});
+		expect(view.current().files).toEqual({
+			file: { path: "hello.txt", lines: null, seq: 2 },
+			pointed: { path: "notes.md", lines: { start: 2, end: 3 }, seq: 3 },
+		});
+		host.dismissPointer(id);
+		expect(view.current().files.pointed).toBeNull();
+
+		// A path outside the session's folder fails the call and changes nothing.
+		host.prompt(id, "show the other one");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Refused." }), {
+			timeout: 10_000,
+		});
+		expect(
+			shown(view.current())
+				.filter((item) => item.kind === "tool")
+				.at(-1),
+		).toMatchObject({ status: "failed", output: expect.stringContaining("outside the session's folder") });
+		expect(view.current().files.file?.path).toBe("hello.txt");
+		expect(() => host.openFile(id, "../outside.txt", null)).toThrow("outside the session's folder");
+		expect(() => host.openFile(id, ".", null)).toThrow("is a folder");
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	});
+
+	it("watches the session's folder only while a window follows its changes", async () => {
+		const { host } = start([]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const stream = host.filesStream(id);
+		if (!stream) throw new Error("No files stream.");
+		const events: unknown[] = [];
+		const window: StreamTarget = {
+			id: 7,
+			send: (_channel, message) => events.push((message as { event: unknown }).event),
+			once: () => {},
+		};
+		expect(host.files(id).watching).toBe(false);
+		expect(stream.subscribe(window).snapshot).toEqual({ folder: workspace.folder, watching: true });
+		writeFileSync(join(workspace.folder, "new.txt"), "new");
+		await vi.waitFor(() => expect(events).toContainEqual({ kind: "changed", paths: ["new.txt"] }), {
+			timeout: 5000,
+		});
+		stream.unsubscribe(7);
+		expect(host.files(id).watching).toBe(false);
+	});
+
+	it("opens a terminal editor in a Terminal tab, its shell reading the file from the environment", async () => {
+		const spawned: Array<{ args: string[]; env: Record<string, string | undefined> }> = [];
+		const spawn: SpawnPty = (shell, options) => {
+			spawned.push({ args: shell.args, env: options.env });
+			return fakeShell(shell, options);
+		};
+		const { host } = start([], [], undefined, true, spawn);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		const file = join(workspace.folder, "hello.txt");
+		host.openEditorTab(id, { kind: "terminal", name: "nano", command: "nano", args: ["+3"], target: file });
+		expect(view.current().terminals.tabs).toMatchObject([{ kind: "shell", name: "nano", openedBy: "user" }]);
+		expect(view.current().panel).toMatchObject({ active: "terminal" });
+		const command = spawned[0]?.args.at(-1) ?? "";
+		expect(command).toMatch(/^(& )?nano '\+3' (")?\$(env:)?DIFFRA_EDITOR_TARGET(")?$/);
+		expect(command).not.toContain("hello.txt");
+		expect(spawned[0]?.env.DIFFRA_EDITOR_TARGET).toBe(file);
+	});
+});

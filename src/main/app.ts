@@ -1,7 +1,8 @@
 // The main process: data folder, single instance, navigation rules, sessions, models and sign-in, git and gh for
-// the Changes pane, the sessions' terminal tabs, the browser's profile, IPC, menu and windows.
+// the Changes pane, the sessions' terminal tabs, the browser's profile, the Files pane's editor and file manager,
+// IPC, menu and windows.
 import { existsSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { builtInExtensions, getAgentDir, type InlineExtension, type ModelRuntime } from "@diffra-ai/cli";
 import {
@@ -23,7 +24,9 @@ import { PANES, type PanelState } from "../shared/panes.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { BrowserService } from "./browser-service.ts";
 import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
+import { type EditorLaunch, editorLaunch, startEditor } from "./editor.ts";
 import { FileIndex } from "./file-index.ts";
+import { opensInDefaultApp, resolveInside } from "./file-service.ts";
 import { readWorkspaceGit } from "./git.ts";
 import { GitService } from "./git-service.ts";
 import { createPullRequest, mergePullRequest, readPullRequest } from "./github.ts";
@@ -80,6 +83,12 @@ export interface AppOptions {
 	openExternal?: (url: string) => void;
 	/** Opens a file or folder in the system's app for it, resolving to an error message or ""; recorded in e2e. */
 	openPath?: (path: string) => Promise<string>;
+	/** Shows a file in Explorer or the Finder; the end-to-end entry records it instead. */
+	reveal?: (path: string) => void;
+	/** Puts text on the system clipboard; the end-to-end entry records it, so tests leave the clipboard alone. */
+	copy?: (text: string) => void;
+	/** Starts a GUI editor for Open in editor, in a folder; the end-to-end entry records it instead of starting one. */
+	openEditor?: (launch: Extract<EditorLaunch, { kind: "gui" }>, cwd: string) => Promise<void>;
 	/** Extensions every session loads besides the CLI's built-in ones; the end-to-end entry adds a test extension. */
 	extensions?: InlineExtension[];
 	/** Shows a system notification; the end-to-end entry records it instead. */
@@ -122,6 +131,9 @@ function start(options: AppOptions): void {
 	const dialogs: AppDialogs = { ...systemDialogs, ...options.dialogs };
 	const openExternal = options.openExternal ?? ((url: string) => void shell.openExternal(url));
 	const openPath = options.openPath ?? ((path: string) => shell.openPath(path));
+	const reveal = options.reveal ?? ((path: string) => shell.showItemInFolder(path));
+	const copy = options.copy ?? ((text: string) => clipboard.writeText(text));
+	const openEditor = options.openEditor ?? startEditor;
 	const openIfWeb = (url: string) => {
 		if (url.startsWith("https://") || url.startsWith("http://")) openExternal(url);
 	};
@@ -190,6 +202,9 @@ function start(options: AppOptions): void {
 				settings,
 				registerProviders: options.registerProviders,
 			});
+			const files = new FileIndex();
+			const tools = options.runTool ?? runTool;
+			const git = new GitService(tools);
 			const host: SessionHost = new SessionHost({
 				t,
 				onChange: () => publish(),
@@ -219,6 +234,10 @@ function start(options: AppOptions): void {
 						allowedSites: (workspaceId) => allowedSites(store, workspaceId),
 						allowSite: (workspaceId, site) => allowSite(store, workspaceId, site),
 					}),
+				files: {
+					treeStatus: (cwd) => git.treeStatus(cwd),
+					search: (folder, query, limit) => files.search(folder, query, limit),
+				},
 			});
 			// Settings live in a file each session reads once; after a change every session reads it again.
 			const settingsChanged = async () => {
@@ -238,9 +257,6 @@ function start(options: AppOptions): void {
 					return models.outcome(providerId, refreshed);
 				},
 			});
-			const files = new FileIndex();
-			const tools = options.runTool ?? runTool;
-			const git = new GitService(tools);
 			const directory = new SessionDirectory({
 				store,
 				host,
@@ -295,7 +311,7 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"app.copy": ({ text }) => {
-					clipboard.writeText(text);
+					copy(text);
 					return null;
 				},
 				"window.new": () => {
@@ -446,6 +462,17 @@ function start(options: AppOptions): void {
 				},
 				"session.sendComments": ({ sessionId }) => {
 					host.sendComments(sessionId);
+					return null;
+				},
+				"session.mention": ({ sessionId, text }) => {
+					// Into the message box of each window that shows the session; a popped-out panel has none.
+					const stream = host.stream(sessionId);
+					const panels = new Set(panelWindows.values());
+					for (const shown of BrowserWindow.getAllWindows()) {
+						const id = shown.webContents.id;
+						if (panels.has(shown) || !stream?.follows(id)) continue;
+						commandStreams.get(id)?.publish({ kind: "mention", sessionId, text });
+					}
 					return null;
 				},
 				"panel.open": ({ sessionId, pane }) => {
@@ -633,6 +660,52 @@ function start(options: AppOptions): void {
 					await git.init(directory.cwd(sessionId));
 					return null;
 				},
+				"files.list": ({ sessionId, path }) => host.files(sessionId).list(path),
+				"files.read": ({ sessionId, path, head }) => host.files(sessionId).read(path, head),
+				"files.search": ({ sessionId, query }) => host.files(sessionId).search(query),
+				"files.open": ({ sessionId, path, lines }) => {
+					const range = lines && {
+						start: Math.min(lines.start, lines.end),
+						end: Math.max(lines.start, lines.end),
+					};
+					host.openFile(sessionId, path, range);
+					return null;
+				},
+				"files.dismissPointer": ({ sessionId }) => {
+					host.dismissPointer(sessionId);
+					return null;
+				},
+				"files.copyPath": ({ sessionId, path }) => {
+					copy(host.files(sessionId).resolve(path).full);
+					return null;
+				},
+				"files.reveal": ({ sessionId, path }) => {
+					reveal(host.files(sessionId).resolve(path).full);
+					return null;
+				},
+				"files.editor": ({ sessionId }) => {
+					const command = host.editorCommand(sessionId);
+					return { command, terminal: editorLaunch(command, "file", null).kind === "terminal" };
+				},
+				"files.openInEditor": async ({ sessionId, path, line, root }) => {
+					const folder = host.files(sessionId).folder;
+					// Trust boundary: the Changes pane names paths from the repository's root, the Files pane from the folder.
+					const repository = root === "repository" ? await git.repository(folder) : folder;
+					if (!repository) throw new Error("This folder is not in a git repository.");
+					const target = resolveInside(repository, path);
+					const launch = editorLaunch(host.editorCommand(sessionId), target.full, line);
+					if (launch.kind === "terminal") host.openEditorTab(sessionId, launch);
+					else await openEditor(launch, folder);
+					return null;
+				},
+				"files.openDefault": async ({ sessionId, path }) => {
+					// Only images and PDFs: the system's app for a source file may run it (Windows Script Host for .js).
+					const target = host.files(sessionId).file(path);
+					if (!opensInDefaultApp(target.full)) throw new Error(`${target.path} is not an image or a PDF.`);
+					const error = await openPath(target.full);
+					if (error) throw new Error(error);
+					return null;
+				},
 				"files.complete": ({ scope, query }) => {
 					const folder =
 						scope.kind === "session"
@@ -729,13 +802,7 @@ function start(options: AppOptions): void {
 				"search.query": ({ text, workspaceId }) => directory.search(text, workspaceId),
 				"file.reveal": ({ workspaceId, path }) => {
 					// Trust boundary: the path comes from the renderer; it must stay inside the workspace folder.
-					const folder = requireWorkspace(store, workspaceId).folder;
-					const full = resolve(folder, path);
-					const inside = relative(folder, full);
-					if (inside === "" || inside.startsWith("..") || resolve(folder, inside) !== full) {
-						throw new Error(`${path} is outside the workspace.`);
-					}
-					shell.showItemInFolder(full);
+					reveal(resolveInside(requireWorkspace(store, workspaceId).folder, path).full);
 					return null;
 				},
 			});
@@ -759,6 +826,7 @@ function start(options: AppOptions): void {
 				if (stream === "output" && item) return host.outputStream(item.sessionId, item.id);
 				if (stream === "terminal" && item) return host.terminalStream(item.sessionId, item.id);
 				if (stream === "browserLog" && item) return host.browserLogStream(item.sessionId, item.id);
+				if (stream === "files" && typeof key === "string") return host.filesStream(key);
 				return undefined;
 			};
 			ipcMain.handle(CHANNEL_SUBSCRIBE, (event, stream: unknown, key: unknown) => {

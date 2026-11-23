@@ -11,7 +11,7 @@ import {
 } from "./git-output.ts";
 
 describe("git output", () => {
-	it("reads status with branch lines, paths with spaces, renames, conflicts and new files", () => {
+	it("reads status with branch lines, paths with spaces, renames, conflicts, new and ignored files", () => {
 		const output = [
 			"# branch.oid 1234567890abcdef",
 			"# branch.head feature/x",
@@ -22,6 +22,8 @@ describe("git output", () => {
 			"old name.ts",
 			"u UU N... 100644 100644 100644 100644 aaa bbb ccc both.ts",
 			"? notes/new file.md",
+			"! node_modules/",
+			"! .env.local",
 			"",
 		].join("\0");
 		expect(parseStatus(output)).toEqual({
@@ -32,6 +34,7 @@ describe("git output", () => {
 				{ kind: "conflicted", path: "both.ts" },
 				{ kind: "untracked", path: "notes/new file.md" },
 			],
+			ignored: ["node_modules/", ".env.local"],
 		});
 		expect(parseStatus("# branch.oid (initial)\0# branch.head (detached)\0").branch).toEqual({
 			oid: null,

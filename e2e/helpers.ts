@@ -4,9 +4,10 @@
 // prompts that call other tools and the commands of its test extension. Its dialogs answer from the
 // environment: the folder picker with the project folder, exports save to `exports`, imports read
 // DIFFRA_E2E_IMPORT, and deletions remove files instead of using the system trash. Fake providers (Browser
-// Cloud, Device Hub, Key Works) sign in without a network; links and files the app opens and the notifications
-// it shows are recorded, not opened or shown. The app gets a temporary folder and a git config of its own in the
-// test's folder; gh is the test entry's fake.
+// Cloud, Device Hub, Key Works) sign in without a network; links and files the app opens, files it shows in the
+// file manager, GUI editors it starts, text it copies and the notifications it shows are recorded, not opened,
+// started, copied or shown. The app gets a temporary folder and a git config of its own in the test's folder; gh is
+// the test entry's fake, and a terminal editor is its fake nano.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +20,11 @@ const testEntry = resolve(fileURLToPath(new URL("../out/main/test-entry.js", imp
 // The app under test gets no provider credentials from the environment, so no test can reach a real
 // provider, and the providers table starts the same on every machine.
 const CREDENTIAL = /API_KEY|_TOKEN|_SECRET|ACCESS_KEY|^AWS_|^AZURE_|^GOOGLE_|^ANTHROPIC_|^OPENAI_/i;
-const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !CREDENTIAL.test(name)));
+// Nor the machine's own editor: Open in editor starts what a test sets, or the test entry's fake nano.
+const EDITOR = /^(VISUAL|EDITOR)$/i;
+const environment = Object.fromEntries(
+	Object.entries(process.env).filter(([name]) => !CREDENTIAL.test(name) && !EDITOR.test(name)),
+);
 
 export interface Launched {
 	app: ElectronApplication;
@@ -144,6 +149,30 @@ export function openedLinks(app: ElectronApplication): Promise<string[] | undefi
 /** The files and folders the app asked the system to open. */
 export function openedPaths(app: ElectronApplication): Promise<string[] | undefined> {
 	return app.evaluate(() => (globalThis as { diffraE2eOpenedPaths?: string[] }).diffraE2eOpenedPaths);
+}
+
+/** The text the app put on the clipboard. */
+export function copiedTexts(app: ElectronApplication): Promise<string[] | undefined> {
+	return app.evaluate(() => (globalThis as { diffraE2eCopied?: string[] }).diffraE2eCopied);
+}
+
+/** The files the app asked Explorer or the Finder to show. */
+export function revealedPaths(app: ElectronApplication): Promise<string[] | undefined> {
+	return app.evaluate(() => (globalThis as { diffraE2eRevealed?: string[] }).diffraE2eRevealed);
+}
+
+/** The GUI editors Open in editor would have started: program, arguments, the file (maybe with a line), folder. */
+export function startedEditors(
+	app: ElectronApplication,
+): Promise<Array<{ program: string; args: string[]; target: string; cwd: string }> | undefined> {
+	return app.evaluate(
+		() =>
+			(
+				globalThis as {
+					diffraE2eEditors?: Array<{ program: string; args: string[]; target: string; cwd: string }>;
+				}
+			).diffraE2eEditors,
+	);
 }
 
 /** The titles and texts of the system notifications the app showed. */

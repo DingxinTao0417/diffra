@@ -10,7 +10,7 @@ import { useT } from "../i18n.tsx";
 import { cacheWarmingText, contextText } from "../models/model-text.ts";
 import { request } from "../request.ts";
 import { outline, PlanBadge } from "../session/PlanCard.tsx";
-import { fileExtension, isOutput } from "../session/TurnFilesCard.tsx";
+import { fileExtension, isOutput, openOutput } from "../session/TurnFilesCard.tsx";
 import { duration, useNow } from "../time.ts";
 import { tabLabel } from "./Browser.tsx";
 import { CommandRow } from "./CommandRow.tsx";
@@ -128,11 +128,7 @@ export function Monitor({ sessionId, snapshot, summary, workspace, host }: PaneP
 							type="button"
 							className="mon-i link-row"
 							title={file.path}
-							onClick={() =>
-								request("session.openTurnFile", { sessionId, turnId: turn.turnId, path: file.path }).catch(
-									host.report,
-								)
-							}
+							onClick={() => openOutput(sessionId, turn.turnId, file.path).catch(host.report)}
 						>
 							<span className="ficon small" aria-hidden="true">
 								{fileExtension(file.path)}

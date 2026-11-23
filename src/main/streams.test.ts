@@ -88,6 +88,33 @@ describe("Stream", () => {
 		expect(once).toHaveBeenCalledTimes(1);
 	});
 
+	it("says when the first window starts following and the last one stops, before the snapshot is read", () => {
+		const heard: string[] = [];
+		const stream = new Stream(
+			"files",
+			"s-1",
+			() => {
+				heard.push("read");
+				return { folder: "/project", watching: true };
+			},
+			(followed) => heard.push(followed ? "followed" : "left"),
+		);
+		const a = target(1);
+		const b = target(2);
+		stream.subscribe(a.value);
+		stream.subscribe(a.value);
+		stream.subscribe(b.value);
+		expect(heard).toEqual(["followed", "read", "read", "read"]);
+		stream.unsubscribe(1);
+		stream.unsubscribe(1);
+		expect(heard.at(-1)).toBe("read");
+		b.destroy();
+		expect(heard.at(-1)).toBe("left");
+		stream.subscribe(a.value);
+		stream.unsubscribe(1);
+		expect(heard.slice(-3)).toEqual(["followed", "read", "left"]);
+	});
+
 	it("tags messages with the instance's key, so one renderer can follow several sessions", () => {
 		const snapshot = {
 			items: [],
@@ -107,6 +134,7 @@ describe("Stream", () => {
 			comments: [],
 			terminals: { tabs: [], active: null, unseen: [] },
 			browser: { tabs: [], active: null, servers: [], launch: { kind: "missing" as const } },
+			files: { file: null, pointed: null },
 		};
 		const stream = new Stream("session", "s-1", () => snapshot);
 		const a = target(1);

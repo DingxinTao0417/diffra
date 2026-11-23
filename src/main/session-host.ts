@@ -5,8 +5,9 @@
 // host makes every open session read them again. What extensions ask the user waits in each session's
 // decision queue until a window answers it. Each session also has its right panel, what Monitor shows
 // (extension statuses and widgets, background commands, context and cost), its subagents' logs, its side task,
-// the review comments of its Changes pane, its terminal tabs, and its browser tabs and dev servers; sessions get the
-// desktop's own tools (`show_pane`, the terminal and the browser tools) next to the CLI's built-in extensions.
+// the review comments of its Changes pane, its terminal tabs, its browser tabs and dev servers, and its Files pane's
+// folder and file; sessions get the desktop's own tools (`show_pane`, the terminal and the browser tools) next to the
+// CLI's built-in extensions.
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -27,6 +28,7 @@ import {
 import type { BrowserState } from "../shared/browser.ts";
 import type { ReviewComment } from "../shared/changes.ts";
 import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
+import type { FilesState, LineRange } from "../shared/files.ts";
 import type {
 	DecisionAnswer,
 	ForkPoint,
@@ -54,7 +56,10 @@ import { draftCommitMessage } from "./commit-message.ts";
 import { DecisionQueue, type DecisionSpec } from "./decisions.ts";
 import { desktopTools } from "./desktop-tools.ts";
 import { DevServers } from "./dev-servers.ts";
-import type { ChangeForMessage } from "./git-service.ts";
+import { EDITOR_TARGET_VARIABLE, type EditorLaunch, editorShellLine } from "./editor.ts";
+import { FileIndex } from "./file-index.ts";
+import { FileService } from "./file-service.ts";
+import type { ChangeForMessage, TreeStatus } from "./git-service.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
 import { closePane, newPanel, openPane, popPanel, seePane, showPane, togglePanel } from "./panel.ts";
@@ -95,6 +100,17 @@ export interface SessionHostOptions {
 	ghSignIn?: string;
 	/** Makes a session's browser; the app's makes WebContentsViews. Sessions have no browser without it (unit tests). */
 	createBrowser?: (context: BrowserSessionContext) => BrowserService;
+	/**
+	 * What the Files pane reads besides the folder: git's statuses (the app's git service) and name search (the app's
+	 * file index). Unit tests leave it out: no statuses, and a file index of their own.
+	 */
+	files?: FilesSources;
+}
+
+/** Where the Files pane gets git's statuses and its name search from. */
+export interface FilesSources {
+	treeStatus: (cwd: string) => Promise<TreeStatus | null>;
+	search: (folder: string, query: string, limit: number) => Promise<string[]>;
 }
 
 /** An open session as the sidebar sees it. */
@@ -123,6 +139,7 @@ export class SessionHost {
 				showPane: (id, pane) => this.sessions.get(id)?.showPane(pane),
 				readTerminal: (id, tab, lines) => this.require(id).terminals.read(tab, lines),
 				runInTerminal: (id, run, signal, onOutput) => this.require(id).runInTerminal(run, signal, onOutput),
+				showFile: (id, path, lines) => this.require(id).showFile(path, lines),
 				browser: (id) => this.browser(id),
 			}),
 		];
@@ -419,6 +436,36 @@ export class SessionHost {
 		return this.sessions.get(id)?.browserLogStream(tabId);
 	}
 
+	/** A session's files, for the Files pane: its folder's tree, reading a file, search, the folder's watcher. */
+	files(id: string): FileService {
+		return this.require(id).files;
+	}
+
+	/** The stream of the changes on disk in a session's folder. */
+	filesStream(id: string): Stream<"files"> | undefined {
+		return this.sessions.get(id)?.filesStream();
+	}
+
+	/** The user opens a file (relative to the session's folder) in the Files pane, at its lines. */
+	openFile(id: string, path: string, lines: LineRange | null): void {
+		this.require(id).openFile(path, lines);
+	}
+
+	/** Forgets the file Diffra pointed to while the user read another. */
+	dismissPointer(id: string): void {
+		this.require(id).dismissPointer();
+	}
+
+	/** The external editor's command for a session, as its settings say (the CLI's `externalEditor`, $VISUAL, …). */
+	editorCommand(id: string): string {
+		return this.require(id).session.settingsManager.getExternalEditorCommand();
+	}
+
+	/** Opens a terminal editor in a Terminal tab of the session, with the file from the environment, and shows it. */
+	openEditorTab(id: string, launch: Extract<EditorLaunch, { kind: "terminal" }>): void {
+		this.require(id).openEditorTab(launch);
+	}
+
 	/** The user closes a pane, and closing the side task ends it; returns the panel. */
 	closePane(id: string, pane: BuiltPane): PanelState {
 		const hosted = this.require(id);
@@ -659,6 +706,12 @@ class HostedSession {
 	private terminalOutputs = new Map<string, Stream<"terminal">>();
 	// The console and network streams of browser tabs windows follow, by tab id.
 	private browserLogs = new Map<string, Stream<"browserLog">>();
+	// The Files pane's folder and its watcher stay with the runtime and follow its folder.
+	readonly files: FileService;
+	// The folder's changes while windows follow them, and the file the Files pane shows, which belongs to the session.
+	private filesChanges: Stream<"files"> | undefined;
+	private filesState: FilesState = { file: null, pointed: null };
+	private fileSeq = 0;
 	// The panel stays with the runtime when it runs another session: it belongs to the windows that show it.
 	private panel: PanelState = newPanel();
 	// Review comments belong to the session: they go when the runtime moves to another one.
@@ -729,6 +782,13 @@ class HostedSession {
 			watching: () => this.panel.shown && this.panel.active === "browser",
 			onChange: (browser) => this.publish({ kind: "browser", browser }),
 			onLog: (tabId, event) => this.browserLogs.get(tabId)?.publish(event),
+		});
+		const sources = options.files ?? unitTestFiles();
+		this.files = new FileService({
+			cwd: () => this.session.sessionManager.getCwd(),
+			treeStatus: sources.treeStatus,
+			search: sources.search,
+			onChange: (change) => this.filesChanges?.publish(change),
 		});
 		this.snapshot = this.read();
 		this.title = this.titleFromSession();
@@ -875,6 +935,52 @@ class HostedSession {
 		return stream;
 	}
 
+	/** The stream of the folder's changes on disk; the folder is watched while a window follows it. */
+	filesStream(): Stream<"files"> {
+		this.filesChanges ??= new Stream(
+			"files",
+			this.id,
+			() => ({ folder: this.files.folder, watching: this.files.watching }),
+			(followed) => (followed ? this.files.follow() : this.files.unfollow()),
+		);
+		return this.filesChanges;
+	}
+
+	/** The user opens a file in the Files pane; a file Diffra pointed to stays offered unless it is this one. */
+	openFile(path: string, lines: LineRange | null): void {
+		const file = { path: this.files.file(path).path, lines, seq: ++this.fileSeq };
+		const pointed = this.filesState.pointed?.path === file.path ? null : this.filesState.pointed;
+		this.changeFiles({ file, pointed });
+		this.changePanel((panel) => openPane(panel, "files"));
+	}
+
+	/**
+	 * Diffra shows a file with `show_pane`: the viewer shows it, unless the user has the Files pane on screen with
+	 * another file, which stays while the pane offers Diffra's. Returns the file's path in the folder.
+	 */
+	showFile(path: string, lines: LineRange | null): string {
+		const file = { path: this.files.file(path).path, lines, seq: ++this.fileSeq };
+		const reading = this.panel.shown && this.panel.active === "files" && this.filesState.file !== null;
+		this.changeFiles(reading ? { ...this.filesState, pointed: file } : { file, pointed: null });
+		this.showPane("files");
+		return file.path;
+	}
+
+	/** Forgets the file Diffra pointed to. */
+	dismissPointer(): void {
+		if (this.filesState.pointed) this.changeFiles({ ...this.filesState, pointed: null });
+	}
+
+	/** Runs a terminal editor in a Terminal tab of its own, its shell reading the file from the environment. */
+	openEditorTab(launch: Extract<EditorLaunch, { kind: "terminal" }>): void {
+		const shell = this.terminals.shellKind();
+		if (!shell) throw new Error("No shell was found for a terminal.");
+		this.terminals.openCommand(launch.name, editorShellLine(launch, shell), "user", {
+			[EDITOR_TARGET_VARIABLE]: launch.target,
+		});
+		this.changePanel((panel) => openPane(panel, "terminal"));
+	}
+
 	/** Runs Diffra's command in a terminal tab (the one named, or a new one) and shows the Terminal pane. */
 	runInTerminal(
 		run: { command: string; tab: string | undefined; timeoutMs: number },
@@ -926,6 +1032,7 @@ class HostedSession {
 		this.side?.dispose();
 		this.browser?.dispose();
 		this.terminals.dispose();
+		this.files.dispose();
 		await this.runtime.dispose();
 	}
 
@@ -952,6 +1059,9 @@ class HostedSession {
 			this.comments = [];
 			this.terminalOutputs = new Map();
 			this.browserLogs = new Map();
+			this.filesChanges = undefined;
+			this.filesState = { file: null, pointed: null };
+			this.files.moved();
 			this.snapshot = this.read();
 			this.stream = new Stream("session", id, () => this.snapshot);
 			this.onMoved(from, id);
@@ -1071,7 +1181,13 @@ class HostedSession {
 			comments: this.comments,
 			terminals: this.terminals.state(),
 			browser: this.browserState(),
+			files: this.filesState,
 		};
+	}
+
+	private changeFiles(files: FilesState): void {
+		this.filesState = files;
+		this.publish({ kind: "files", files });
 	}
 
 	// The browser's state; a session without a browser has its dev servers only.
@@ -1144,6 +1260,12 @@ function siteSpec(url: string, site: string): DecisionSpec<"once" | "always" | "
 			return answer.choice;
 		},
 	};
+}
+
+// Without the app's git service and file index (unit tests): no statuses, and a file index of the session's own.
+function unitTestFiles(): FilesSources {
+	const index = new FileIndex();
+	return { treeStatus: async () => null, search: (folder, query, limit) => index.search(folder, query, limit) };
 }
 
 // The end of a background command's output, as much as the output view keeps.

@@ -31,6 +31,11 @@ export interface Actions {
 	navigate(view: View): void;
 	/** Opens a listed session, asking where to run it when its folder is gone. */
 	openSession(id: string): void;
+	/**
+	 * Opens a workspace's file in the Files pane: of the session on screen when it is the workspace's, else of the
+	 * workspace's latest session; a workspace without sessions shows it in the system's file manager.
+	 */
+	openFile(workspaceId: string, path: string): void;
 	/** Starts a session with its first message, asking for trust first when the folder needs it; returns its id. */
 	startSession(
 		workspace: Workspace,

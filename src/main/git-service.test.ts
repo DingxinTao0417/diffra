@@ -360,3 +360,31 @@ describe("GitService error states", () => {
 		expect(await service.push(repo)).toEqual({ kind: "failed", failure: { kind: "detached" } });
 	});
 });
+
+describe("GitService for the Files pane", () => {
+	it("gives each changed file its status and lists ignored paths, relative to the session's folder", async () => {
+		write(".gitignore", "build/\n*.log\n");
+		write("a.txt", "changed\n");
+		write("c.txt", "new\n");
+		write("debug.log", "noise\n");
+		mkdirSync(join(repo, "build"));
+		write("build/out.js", "built\n");
+		mkdirSync(join(repo, "pkg"));
+		write("pkg/p.ts", "export {};\n");
+		write("pkg/trace.log", "noise\n");
+		git(repo, "add", "c.txt");
+		const tree = await service.treeStatus(repo);
+		expect(Object.fromEntries(tree?.changed ?? [])).toEqual({
+			".gitignore": "untracked",
+			"a.txt": "modified",
+			"c.txt": "added",
+			"pkg/p.ts": "untracked",
+		});
+		expect([...(tree?.ignored ?? [])].sort()).toEqual(["build/", "debug.log", "pkg/trace.log"]);
+		// A session working in a folder inside the repository sees its own files only, by their path in it.
+		const inside = await service.treeStatus(join(repo, "pkg"));
+		expect(Object.fromEntries(inside?.changed ?? [])).toEqual({ "p.ts": "untracked" });
+		expect([...(inside?.ignored ?? [])]).toEqual(["trace.log"]);
+		expect(await service.treeStatus(root)).toBeNull();
+	});
+});

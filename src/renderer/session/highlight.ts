@@ -1,7 +1,8 @@
-// Code highlighting for transcript code blocks with shiki. The highlighter is created the first time a code
-// block asks for it, so the first render never waits for it; it knows a bounded set of languages and the
-// light and dark themes, and uses the JavaScript regex engine, which needs no WebAssembly under the page's CSP.
+// Code highlighting for transcript code blocks and the Files pane's viewer with shiki. The highlighter is created
+// the first time code asks for it, so the first render never waits for it; it knows a bounded set of languages and
+// the light and dark themes, and uses the JavaScript regex engine, which needs no WebAssembly under the page's CSP.
 
+import type { CSSProperties } from "react";
 import { createHighlighterCore, type HighlighterCore, type ThemedTokenWithVariants } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import css from "shiki/langs/css.mjs";
@@ -31,7 +32,47 @@ const ALIASES: Record<string, string> = { jsx: "tsx", ps1: "powershell", pwsh: "
 // Longer code stays plain: highlighting it would hold up the window for little use.
 const MAX_LENGTH = 100_000;
 
+// The viewer highlights a file by its extension, as the language of one of the grammars below.
+const EXTENSIONS: Record<string, string> = {
+	ts: "typescript",
+	mts: "typescript",
+	cts: "typescript",
+	tsx: "tsx",
+	jsx: "tsx",
+	js: "javascript",
+	mjs: "javascript",
+	cjs: "javascript",
+	json: "json",
+	jsonc: "json",
+	sh: "shellscript",
+	bash: "shellscript",
+	zsh: "shellscript",
+	ps1: "powershell",
+	psm1: "powershell",
+	py: "python",
+	css: "css",
+	html: "html",
+	htm: "html",
+	md: "markdown",
+	markdown: "markdown",
+	yml: "yaml",
+	yaml: "yaml",
+	toml: "toml",
+	diff: "diff",
+	patch: "diff",
+	rs: "rust",
+	go: "go",
+	sql: "sql",
+};
+
 let highlighter: Promise<HighlighterCore> | undefined;
+
+/** The language a file is highlighted as, by its extension; null for files none of the grammars covers. */
+export function languageOf(path: string): string | null {
+	const name = path.split("/").at(-1) ?? path;
+	const dot = name.lastIndexOf(".");
+	return dot > 0 ? (EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? null) : null;
+}
 
 /** The lines of `code` highlighted as `language`, or null for a language the highlighter does not know. */
 export async function highlight(code: string, language: string): Promise<HighlightedLine[] | null> {
@@ -63,6 +104,12 @@ export async function highlight(code: string, language: string): Promise<Highlig
 	if (!ready.getLoadedLanguages().includes(lang)) return null;
 	const lines = ready.codeToTokensWithThemes(code, { lang, themes: { light: "github-light", dark: "github-dark" } });
 	return lines.map((line) => line.map(toToken));
+}
+
+/** A token's colors in both themes as custom properties; the style sheet picks the one of the system's mode. */
+export function tokenStyle(token: HighlightedLine[number]): CSSProperties {
+	// React types custom properties only through an assertion.
+	return { "--hl-light": token.light ?? "inherit", "--hl-dark": token.dark ?? "inherit" } as CSSProperties;
 }
 
 function toToken(token: ThemedTokenWithVariants): HighlightedLine[number] {

@@ -1,12 +1,13 @@
 // The tools only Diffra Desktop gives its sessions, as an inline extension the session host adds to the CLI's
 // built-in ones; the CLI does not have them. `show_pane` opens a pane of the session's right panel for the user,
-// such as Changes after Diffra edited files; it only changes what the user sees, so it needs no approval, and it
-// never takes focus from another session or window (see panel.ts). `terminal_read` reads a tab of the Terminal
-// pane (or lists them) and needs no approval either; `terminal_run` types a command into a tab, so the session's
-// approval mode decides about it like about any tool that changes things (see terminal-service.ts). The browser
-// tools are in browser-tools.ts.
+// such as Changes after Diffra edited files, or Files at a file and line; it only changes what the user sees, so it
+// needs no approval, and it never takes focus from another session or window (see panel.ts). `terminal_read` reads a
+// tab of the Terminal pane (or lists them) and needs no approval either; `terminal_run` types a command into a tab,
+// so the session's approval mode decides about it like about any tool that changes things (see terminal-service.ts).
+// The browser tools are in browser-tools.ts.
 import { defineTool, type InlineExtension } from "@diffra-ai/cli";
 import { Type } from "typebox";
+import type { LineRange } from "../shared/files.ts";
 import { AGENT_PANES, type AgentPane } from "../shared/panes.ts";
 import { type BrowserToolsHost, registerBrowserTools } from "./browser-tools.ts";
 import type { RunEnd, RunResult } from "./terminal-service.ts";
@@ -23,6 +24,8 @@ const RUN_TIMEOUT_SECONDS = 30;
 /** What the extension does in the session whose tool ran, by the session's id. */
 export interface DesktopToolsHost extends BrowserToolsHost {
 	showPane(sessionId: string, pane: AgentPane): void;
+	/** Shows a file of the session's folder in the Files pane, at its lines; returns its path in the folder. */
+	showFile(sessionId: string, path: string, lines: LineRange | null): string;
 	/** A tab's last lines, or the list of tabs when `tab` is undefined. */
 	readTerminal(sessionId: string, tab: string | undefined, lines: number): Promise<string>;
 	/** Runs a command in the tab named, or in a new one, and shows the Terminal pane. */
@@ -40,6 +43,7 @@ const PANE_TEXT: Record<AgentPane, string> = {
 		"Changes (the uncommitted changes as diffs, to review, comment on, stage and commit; show it after editing files)",
 	terminal: "Terminal (the session's terminal tabs; terminal_run shows it by itself)",
 	browser: "Browser (the session's browser tabs; browser_open shows it by itself)",
+	files: "Files (the session's folder and a read-only view of one file; give path, and line to point at a line)",
 	plan: "Plan (the latest plan and its steps)",
 };
 
@@ -55,10 +59,40 @@ export function desktopTools(host: DesktopToolsHost): InlineExtension {
 					label: "Show pane",
 					description: `Show the user a pane of Diffra Desktop's side panel, next to the conversation: ${AGENT_PANES.map((pane) => PANE_TEXT[pane]).join("; ")}. The pane opens with a mark until the user looks at it; it does not replace a pane the user has on screen.`,
 					promptSnippet: "Show the user a pane of the desktop's side panel",
-					parameters: Type.Object({ pane: Type.Enum([...AGENT_PANES], { description: "The pane to show" }) }),
+					parameters: Type.Object({
+						pane: Type.Enum([...AGENT_PANES], { description: "The pane to show" }),
+						path: Type.Optional(
+							Type.String({
+								description: "With files: the file to show, relative to the session's folder",
+							}),
+						),
+						line: Type.Optional(
+							Type.Integer({ minimum: 1, description: "With files and path: the line to scroll to and mark" }),
+						),
+						end_line: Type.Optional(
+							Type.Integer({ minimum: 1, description: "With files, path and line: the last line to mark" }),
+						),
+					}),
 					annotations: { readOnlyHint: true },
-					async execute(_toolCallId, { pane }, _signal, _onUpdate, ctx) {
-						host.showPane(ctx.sessionManager.getSessionId(), pane);
+					async execute(_toolCallId, { pane, path, line, end_line }, _signal, _onUpdate, ctx) {
+						const sessionId = ctx.sessionManager.getSessionId();
+						if (pane === "files" && path !== undefined) {
+							const lines = line === undefined ? null : { start: line, end: Math.max(line, end_line ?? line) };
+							const shown = host.showFile(sessionId, path, lines);
+							const at =
+								lines === null
+									? ""
+									: lines.end > lines.start
+										? ` at lines ${lines.start}-${lines.end}`
+										: ` at line ${lines.start}`;
+							return {
+								content: [
+									{ type: "text", text: `The Files pane shows ${shown}${at} in the user's side panel.` },
+								],
+								details: { pane, path: shown, lines },
+							};
+						}
+						host.showPane(sessionId, pane);
 						return {
 							content: [{ type: "text", text: `The ${pane} pane is open in the user's side panel.` }],
 							details: { pane },

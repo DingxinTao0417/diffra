@@ -1,4 +1,4 @@
-// Reads what git prints for the Changes pane: `status --porcelain=v2 -z`, `diff --numstat -z`,
+// Reads what git prints for the Changes and Files panes: `status --porcelain=v2 -z`, `diff --numstat -z`,
 // `diff --name-status -z`, and one file's patch, split into hunks that can be applied on their own.
 import { createHash } from "node:crypto";
 import type { DiffHunk, FileStatus, HunkLine } from "../shared/changes.ts";
@@ -20,10 +20,11 @@ export interface StatusBranch {
 	ahead: number | null;
 }
 
-/** Reads `git status --porcelain=v2 -z --branch`. */
-export function parseStatus(output: string): { branch: StatusBranch; entries: StatusEntry[] } {
+/** Reads `git status --porcelain=v2 -z --branch`; `ignored` lists what `--ignored` adds (folders end in `/`). */
+export function parseStatus(output: string): { branch: StatusBranch; entries: StatusEntry[]; ignored: string[] } {
 	const branch: StatusBranch = { oid: null, head: null, upstream: null, ahead: null };
 	const entries: StatusEntry[] = [];
+	const ignored: string[] = [];
 	const records = output.split("\0");
 	for (let index = 0; index < records.length; index += 1) {
 		const record = records[index] ?? "";
@@ -65,9 +66,12 @@ export function parseStatus(output: string): { branch: StatusBranch; entries: St
 			case "?":
 				entries.push({ kind: "untracked", path: record.slice(2) });
 				break;
+			case "!":
+				ignored.push(record.slice(2));
+				break;
 		}
 	}
-	return { branch, entries };
+	return { branch, entries, ignored };
 }
 
 /** Lines added and removed per path, from `git diff --numstat -z`; binary files count no lines. */

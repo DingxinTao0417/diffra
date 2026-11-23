@@ -18,7 +18,7 @@ export const PANE_INFO: Record<PaneKind, PaneInfo> = {
 	changes: { label: "pane.changes", detail: null, shortcut: { key: "D", shift: true }, width: 640 },
 	terminal: { label: "pane.terminal", detail: null, shortcut: { key: "`", shift: false }, width: 600 },
 	browser: { label: "pane.browser", detail: null, shortcut: { key: "B", shift: true }, width: 600 },
-	files: { label: "pane.files", detail: null, shortcut: { key: "E", shift: true }, width: 600 },
+	files: { label: "pane.files", detail: null, shortcut: { key: "E", shift: true }, width: 720 },
 	plan: { label: "pane.plan", detail: null, shortcut: null, width: 380 },
 	"side-task": { label: "pane.sideTask", detail: null, shortcut: null, width: 380 },
 };

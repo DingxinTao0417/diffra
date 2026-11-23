@@ -110,12 +110,14 @@ test("undoes a turn's edits, says why it can't when a later turn or a change on 
 	await expect(cards.nth(2)).toContainText("hello.txt changed after this turn.");
 	expect(readFileSync(hello, "utf8")).toBe("changed by hand");
 
-	// A document the turn created gets a card that opens it.
+	// A document the turn created gets a card that opens it in the Files pane (files.spec.ts), not the system's app.
 	await send(page, "write notes.md");
 	const output = transcript(page).getByRole("region", { name: "Output: notes.md" });
 	await expect(output).toContainText("new file · output");
 	await output.getByRole("button", { name: "Open" }).click();
-	await expect.poll(() => openedPaths(app)).toEqual([join(project, "notes.md")]);
+	const files = page.getByRole("region", { name: "Side panel" }).getByRole("tabpanel", { name: "Files" });
+	await expect(files.getByText("written by the agent")).toBeVisible();
+	expect(await openedPaths(app)).toEqual([]);
 	expect(errors).toEqual([]);
 	await close();
 });

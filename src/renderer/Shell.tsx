@@ -2,6 +2,7 @@
 // it. It keeps the navigation history and the one menu or dialog that is open, and provides the actions the
 // pages call.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { paletteSession } from "../shared/files.ts";
 import type { AppInfo, ImportPreview, SessionSummary, TrustPrompt, WindowState, Workspace } from "../shared/ipc.ts";
 import { type Actions, ActionsContext, type SignInStart, useActions, type View } from "./actions.tsx";
 import { DeleteDialog } from "./dialogs/DeleteDialog.tsx";
@@ -17,6 +18,7 @@ import { useT } from "./i18n.tsx";
 import { ModelMenu, type ModelMenuTarget } from "./models/ModelMenu.tsx";
 import { request } from "./request.ts";
 import { Home } from "./session/Home.tsx";
+import { mention } from "./session/mentions.ts";
 import { SessionView } from "./session/SessionView.tsx";
 import { ModelsPage } from "./settings/ModelsPage.tsx";
 import { ModelThinkingDialog } from "./settings/ModelThinkingDialog.tsx";
@@ -89,23 +91,43 @@ export function Shell({
 	const workspaces = useWorkspaces();
 	const view = history.entries[history.index] ?? { kind: "home", workspaceId: null };
 	const close = useCallback(() => setOverlay({ kind: "none" }), []);
+	// The view the actions see when they run, without making new actions for every page.
+	const shownView = useRef(view);
+	shownView.current = view;
 
 	const actions = useMemo<Actions>(() => {
 		const report = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
 		const navigate = (next: View) => dispatchHistory({ kind: "push", view: next });
+		// Opens a session; resolves whether it opened, or asks where to run it when its folder is gone.
+		const open = async (id: string): Promise<boolean> => {
+			const result = await request("session.open", { sessionId: id });
+			if (result.kind === "opened") {
+				navigate({ kind: "session", sessionId: id });
+				return true;
+			}
+			const session = workspaces?.sessions.find((summary) => summary.id === id);
+			if (session) setOverlay({ kind: "missing", session, folder: result.folder });
+			return false;
+		};
 		return {
 			navigate,
 			report,
 			openSession: (id) => {
-				request("session.open", { sessionId: id })
-					.then((result) => {
-						if (result.kind === "opened") {
-							navigate({ kind: "session", sessionId: id });
-							return;
-						}
-						const session = workspaces?.sessions.find((summary) => summary.id === id);
-						if (session) setOverlay({ kind: "missing", session, folder: result.folder });
-					})
+				open(id).catch(report);
+			},
+			openFile: (workspaceId, path) => {
+				const shown = shownView.current;
+				const sessionId = paletteSession(
+					workspaces?.sessions ?? [],
+					workspaceId,
+					shown.kind === "session" || shown.kind === "subagent" ? shown.sessionId : null,
+				);
+				if (sessionId === null) {
+					request("file.reveal", { workspaceId, path }).catch(report);
+					return;
+				}
+				open(sessionId)
+					.then((opened) => (opened ? request("files.open", { sessionId, path, lines: null }) : null))
 					.catch(report);
 			},
 			startSession: async (workspace, location, model, message) => {
@@ -194,6 +216,9 @@ export function Shell({
 				return;
 			case "open-session":
 				actions.openSession(command.sessionId);
+				return;
+			case "mention":
+				mention(command.sessionId, command.text);
 				return;
 		}
 	});

@@ -1,4 +1,5 @@
-// The git side of the Changes pane, for the repository a session works in: the files and hunks of each scope
+// The git side of the Changes pane (and of the Files pane's statuses), for the repository a session works in: the
+// files and hunks of each scope
 // (the last turn, uncommitted, unstaged, staged, the branch against the default branch, one commit), staging,
 // unstaging and reverting a file or a hunk, committing (with the unstaged changes when asked), pushing, and the
 // setup the error states offer (the author's name and email, a remote, a new repository). It runs git through
@@ -14,6 +15,7 @@ import type {
 	CommitMade,
 	CommitSummary,
 	FileDiff,
+	FileStatus,
 	GitFailure,
 	GitOutcome,
 	RepoSummary,
@@ -35,6 +37,14 @@ import type { ToolResult, ToolRunner } from "./tool-runner.ts";
 
 /** The repository a folder is in, or why there is none. */
 type Found = { kind: "no-git" } | { kind: "not-repo" } | { kind: "repo"; root: string; gitDir: string };
+
+/** What git says about the files under a folder, for the Files pane's tree; paths are relative to that folder. */
+export interface TreeStatus {
+	/** Changed files, with their status as Uncommitted shows it. */
+	changed: Map<string, FileStatus>;
+	/** Paths git ignores; folders end in `/`, and git does not list what is inside them. */
+	ignored: Set<string>;
+}
 
 /** What a commit message is drafted from: the change's summary and diff, and the latest commit subjects. */
 export interface ChangeForMessage {
@@ -70,6 +80,8 @@ const DIFF = [
 	"--dst-prefix=b/",
 ];
 const STATUS = ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--no-renames"];
+// Ignored folders are listed once, not file by file ("matching"), so node_modules costs one line.
+const TREE_STATUS = ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--ignored=matching"];
 const STALE = "The file changed since the diff was shown; it is shown again now.";
 
 /** git for the Changes pane. */
@@ -350,6 +362,27 @@ export class GitService {
 	/** Makes the session's folder a new repository. */
 	async init(cwd: string): Promise<void> {
 		await this.git(cwd, ["init"]);
+	}
+
+	/**
+	 * The status of the files under a folder for the Files pane: a session's folder, which may be the repository's
+	 * root or a folder inside it. Null outside a repository or without git.
+	 */
+	async treeStatus(cwd: string): Promise<TreeStatus | null> {
+		const found = await this.find(cwd);
+		if (found.kind !== "repo") return null;
+		const { entries, ignored } = parseStatus(await this.git(found.root, TREE_STATUS));
+		// git names paths from the root; both sides through links, as git resolves the root.
+		const inside = relative(realPath(found.root), realPath(cwd)).split(sep).join("/");
+		const prefix = inside === "" ? "" : `${inside}/`;
+		const under = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : null);
+		const changed = new Map<string, FileStatus>();
+		for (const entry of entries) {
+			const path = under(entry.path);
+			if (path) changed.set(path, fileStatus(entry, { kind: "uncommitted" }));
+		}
+		const hidden = ignored.map(under).filter((path): path is string => path !== null && path !== "");
+		return { changed, ignored: new Set(hidden) };
 	}
 
 	/** The root of the repository a folder is in; null outside one or without git. */

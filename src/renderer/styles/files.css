@@ -1,0 +1,171 @@
+/* The Files pane: the search bar, the tree (git's status beside files, ignored files dimmed), the viewer with its
+   header, notes and the file (code, an image, a PDF); and file links in the transcript. */
+.files {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+}
+.files-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	padding: 8px;
+	border-bottom: 1px solid var(--border);
+}
+.files-bar .input {
+	flex: 1 1 200px;
+	min-width: 0;
+	height: 30px;
+	font-size: 12.5px;
+}
+.files-body {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+.files-tree {
+	flex: 0 1 230px;
+	min-width: 150px;
+	padding: 8px;
+	overflow-y: auto;
+	border-right: 1px solid var(--border);
+}
+.files-tree .chg-list {
+	gap: 1px;
+}
+.files-tree .fi-name {
+	font-family: var(--font);
+}
+.files-tree .fi.faint .fi-name {
+	color: var(--faint);
+}
+.files-tree .fi-name:disabled {
+	cursor: default;
+}
+.files-view {
+	display: flex;
+	flex-direction: column;
+	/* Grows from nothing, so a long line never squeezes the tree. */
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 0;
+}
+.fview {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+.files-note {
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	margin: 8px 12px 0;
+}
+.files-note .btn.icon {
+	width: 22px;
+	height: 22px;
+	flex: none;
+}
+.fview-code {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: auto;
+}
+/* As wide as the longest line, so the rows' marks and backgrounds reach the end when scrolled sideways. */
+.fview-lines {
+	width: max-content;
+	min-width: 100%;
+}
+.fview-code span[style] {
+	color: var(--hl-light, inherit);
+}
+@media (prefers-color-scheme: dark) {
+	.fview-code span[style] {
+		color: var(--hl-dark, inherit);
+	}
+}
+.fview-media {
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: 16px;
+	overflow: auto;
+	background: var(--code);
+}
+.fview-media img {
+	max-width: 100%;
+	height: auto;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	/* A checkerboard behind transparent pixels. */
+	background: repeating-conic-gradient(var(--surface2) 0% 25%, var(--surface) 0% 50%) 0 0 / 16px 16px;
+}
+.fview-pdf {
+	flex: 1 1 auto;
+	width: 100%;
+	min-height: 240px;
+	border: 0;
+	background: var(--surface);
+}
+.split {
+	display: inline-flex;
+	flex: none;
+}
+.split > .btn:first-child {
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
+}
+.split > .btn:last-child {
+	width: 22px;
+	border-left: 0;
+	border-top-left-radius: 0;
+	border-bottom-left-radius: 0;
+}
+
+/* File links: a step's file and a path in a reply open the Files pane. */
+.tli-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+.tli-toggle:disabled {
+	cursor: default;
+}
+.tag-link {
+	cursor: pointer;
+}
+.tag-link:hover,
+.tag-link:focus-visible {
+	border-color: var(--accent);
+	color: var(--accent);
+	outline: none;
+}
+.file-link {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent);
+	font: inherit;
+	font-family: var(--mono);
+	font-size: 0.92em;
+	text-align: left;
+	cursor: pointer;
+}
+.file-link code {
+	color: inherit;
+}
+.file-link:hover {
+	text-decoration: underline;
+}
