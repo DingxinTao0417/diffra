@@ -4,10 +4,14 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { useOverlay } from "./overlay.ts";
 
-/** Where a popover opens: under an element, or at a point (a right click). */
+/**
+ * Where a popover opens: under or over an element, its left edge on the element's, or its right edge with
+ * `align: "end"`; or at a point (a right click). Under or over is the side to try first: a popover that does not
+ * fit there opens on the other side when it fits that one.
+ */
 export type PopoverAnchor =
-	| { kind: "below"; rect: DOMRect }
-	| { kind: "above"; rect: DOMRect }
+	| { kind: "below"; rect: DOMRect; align?: "end" }
+	| { kind: "above"; rect: DOMRect; align?: "end" }
 	| { kind: "point"; x: number; y: number };
 
 const MARGIN = 8;
@@ -38,12 +42,20 @@ export function Popover({
 		if (!element) return;
 		const place = () => {
 			const { width, height } = element.getBoundingClientRect();
+			const fits = (top: number) => top >= MARGIN && top + height <= window.innerHeight - MARGIN;
+			const sides = (rect: DOMRect, first: "below" | "above") => {
+				const below = rect.bottom + 4;
+				const above = rect.top - height - 4;
+				const [wanted, other] = first === "below" ? [below, above] : [above, below];
+				return fits(wanted) || !fits(other) ? wanted : other;
+			};
 			const wanted =
 				anchor.kind === "point"
 					? { left: anchor.x, top: anchor.y }
-					: anchor.kind === "below"
-						? { left: anchor.rect.left, top: anchor.rect.bottom + 4 }
-						: { left: anchor.rect.left, top: anchor.rect.top - height - 4 };
+					: {
+							left: anchor.align === "end" ? anchor.rect.right - width : anchor.rect.left,
+							top: sides(anchor.rect, anchor.kind),
+						};
 			setPosition({
 				left: Math.max(MARGIN, Math.min(wanted.left, window.innerWidth - width - MARGIN)),
 				top: Math.max(MARGIN, Math.min(wanted.top, window.innerHeight - height - MARGIN)),

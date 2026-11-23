@@ -258,11 +258,11 @@
 button.ctl.warn {
 	color: var(--warn);
 }
-button.ctl.acc {
-	color: var(--accent);
+button.ctl[aria-expanded="true"] {
+	background: var(--hover);
 }
-button.ctl.err {
-	color: var(--err);
+button.ctl[aria-expanded="true"] .chev {
+	transform: rotate(180deg);
 }
 .plan-chip {
 	display: inline-flex;
@@ -287,22 +287,59 @@ button.ctl.err {
 	opacity: 0.55;
 }
 .pop.tier-menu {
-	width: 340px;
-	padding: 4px 0 0;
+	width: 350px;
+	padding: 6px;
 }
-.tier-menu .pop-i {
-	align-items: flex-start;
-}
-.tier-menu .pop-i .col {
-	gap: 0;
-}
-.tier-foot {
+.tier-head {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	margin-top: 4px;
-	padding: 6px 12px;
-	border-top: 1px solid var(--border);
+	padding: 6px 8px 8px;
+	color: var(--faint);
+	font-size: 12px;
+}
+.tier-link {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--muted);
+	font-size: 12px;
+	text-decoration: underline;
+	cursor: pointer;
+}
+.tier-link:hover {
+	color: var(--text);
+}
+.pop-i.tier {
+	align-items: flex-start;
+	padding: 7px 8px;
+	border-radius: 8px;
+}
+.pop-i.tier:hover,
+.pop-i.tier:focus-visible {
+	background: var(--hover);
+}
+.pop-i.tier .col {
+	gap: 1px;
+}
+.tier-icon {
+	flex: none;
+	margin-top: 2px;
+}
+.tier-name {
+	font-size: 13.5px;
+}
+.tier-help {
+	color: var(--faint);
+	font-size: 12px;
+}
+.pop-i.tier.warn,
+.pop-i.tier.warn .tier-help {
+	color: var(--warn);
+}
+.pop-i.tier > .ok {
+	flex: none;
+	align-self: center;
 }
 
 /* Settings › Permissions & sandbox */

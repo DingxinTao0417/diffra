@@ -317,6 +317,7 @@ export const requestSchemas = {
 		workspaceId: Id,
 		location: RunLocationSchema,
 		model: Type.Union([ModelRefSchema, Type.Null()]),
+		approval: Type.Object({ tier: Type.Union([ApprovalTierSchema, Type.Null()]), plan: Type.Boolean() }),
 	}),
 	"session.open": SessionId,
 	"session.relocate": Type.Object({

@@ -1,6 +1,8 @@
-// The composer's approval control: the session's tier (Ask, Auto-approve, Full access) and its menu. Full
-// access is for trusted projects only; a session the CLI left in `auto-edit` reads as Ask with edits allowed.
-// In plan mode it shows the tier approving a plan returns to; picking a tier ends plan mode.
+// The composer's approval control: the session's tier (Ask, Auto-approve, Full access) with its icon, and its
+// menu, which asks how the agent's actions are approved and links to the default in Settings. Full access is for
+// trusted projects only and reads as a warning; a session the CLI left in `auto-edit` reads as Ask with edits
+// allowed. In plan mode it shows the tier approving a plan returns to; picking a tier ends plan mode.
+import { Check, ChevronDown, Hand, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { APPROVAL_TIERS, type ApprovalState, type ApprovalTier } from "../../shared/decisions.ts";
 import { useActions } from "../actions.tsx";
@@ -16,7 +18,7 @@ export interface ApprovalControls {
 	leavePlan(): void;
 }
 
-const TIER_CLASS: Record<ApprovalTier, string> = { default: "warn", auto: "acc", yolo: "err" };
+const TIER_ICONS = { default: Hand, auto: ShieldCheck, yolo: ShieldAlert } satisfies Record<ApprovalTier, typeof Hand>;
 
 export function ApprovalControl({ controls }: { controls: ApprovalControls }) {
 	const t = useT();
@@ -27,49 +29,28 @@ export function ApprovalControl({ controls }: { controls: ApprovalControls }) {
 	const tier = tierOf(shown);
 	const label = t(MODE_KEYS[shown]) + (shown === "auto-edit" ? ` · ${t("mode.editsAllowed")}` : "");
 	const close = () => setAnchor(null);
+	const TierIcon = TIER_ICONS[tier];
 	return (
 		<>
 			<button
 				type="button"
-				className={`ctl ${TIER_CLASS[tier]}`}
+				className={tier === "yolo" ? "ctl warn" : "ctl"}
 				aria-haspopup="menu"
+				aria-expanded={anchor !== null}
 				aria-label={t("composer.approval", { mode: label })}
-				onClick={(event) => setAnchor({ kind: "above", rect: event.currentTarget.getBoundingClientRect() })}
+				onClick={(event) => setAnchor({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })}
 			>
-				{label} ▾
+				<TierIcon size={15} strokeWidth={1.7} aria-hidden="true" />
+				{label}
+				<ChevronDown className="chev" size={14} strokeWidth={1.8} aria-hidden="true" />
 			</button>
 			{anchor && (
 				<Popover anchor={anchor} label={t("composer.approvalMenu")} className="tier-menu" onClose={close}>
-					<div role="menu" aria-label={t("composer.approvalMenu")}>
-						{APPROVAL_TIERS.map((entry) => {
-							const locked = entry === "yolo" && !trusted;
-							return (
-								<button
-									type="button"
-									key={entry}
-									role="menuitemradio"
-									aria-checked={mode !== "plan" && entry === tier}
-									className="pop-i"
-									disabled={locked}
-									onClick={() => {
-										close();
-										controls.setMode(entry);
-									}}
-								>
-									<span className="col grow">
-										<span className={entry === "yolo" ? "b err" : "b"}>{t(MODE_KEYS[entry])}</span>
-										<span className="xs muted">{t(locked ? "mode.fullLocked" : TIER_HELP_KEYS[entry])}</span>
-									</span>
-									{entry === tier && <span className="accent">✓</span>}
-								</button>
-							);
-						})}
-					</div>
-					<div className="tier-foot xs faint">
-						<span className="grow">{t("composer.planIsSeparate")}</span>
+					<div className="tier-head">
+						<span className="grow">{t("composer.approvalQuestion")}</span>
 						<button
 							type="button"
-							className="btn ghost sm"
+							className="tier-link"
 							onClick={() => {
 								close();
 								actions.navigate({ kind: "settings", page: "permissions" });
@@ -77,6 +58,34 @@ export function ApprovalControl({ controls }: { controls: ApprovalControls }) {
 						>
 							{t("composer.saveDefault")}
 						</button>
+					</div>
+					<div role="menu" aria-label={t("composer.approvalMenu")}>
+						{APPROVAL_TIERS.map((entry) => {
+							const locked = entry === "yolo" && !trusted;
+							const on = mode !== "plan" && entry === tier;
+							const EntryIcon = TIER_ICONS[entry];
+							return (
+								<button
+									type="button"
+									key={entry}
+									role="menuitemradio"
+									aria-checked={on}
+									className={entry === "yolo" ? "pop-i tier warn" : "pop-i tier"}
+									disabled={locked}
+									onClick={() => {
+										close();
+										controls.setMode(entry);
+									}}
+								>
+									<EntryIcon className="tier-icon" size={16} strokeWidth={1.7} aria-hidden="true" />
+									<span className="col grow">
+										<span className="tier-name">{t(MODE_KEYS[entry])}</span>
+										<span className="tier-help">{t(locked ? "mode.fullLocked" : TIER_HELP_KEYS[entry])}</span>
+									</span>
+									{entry === tier && <Check className="ok" size={15} strokeWidth={2} aria-hidden="true" />}
+								</button>
+							);
+						})}
 					</div>
 				</Popover>
 			)}

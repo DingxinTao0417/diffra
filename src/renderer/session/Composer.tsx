@@ -1,9 +1,11 @@
-// The message box: Enter sends (or Ctrl Enter, as Settings › General says); while a run goes on it steers the run
+// The message box: Enter or the arrow button sends (or Ctrl Enter, as Settings › General says); while a run goes on it steers the run
 // and Alt with it queues for after it (or the other way round, as the settings say), and Stop ends it. Messages waiting to steer or follow show above the box, and an approval or an extension's
 // question docks above it while the box waits. ＋ attaches files (also Ctrl U, a paste or a drop anywhere on
-// the window) and, in a session, switches plan mode (also Shift Tab), starts a goal, a skill or a prompt template,
+// the window; while files are dragged over it the box shows a drop zone) and, in a session, switches plan mode (also Shift Tab), starts a goal, a skill or a prompt template,
 // and lists the session's MCP servers with what the session shows of them; `/` and `@` complete commands and files. Attached images get a warning when the model can't read
 // them. The approval control picks the tier; the model control opens the model menu, also with Ctrl L.
+
+import { ArrowUp, ChevronDown, FileUp, Plus, Square, X } from "lucide-react";
 import {
 	type ClipboardEvent,
 	type KeyboardEvent,
@@ -58,6 +60,7 @@ export function Composer({
 	run,
 	completion,
 	mcp = null,
+	placeholder,
 	draft,
 	inserted = null,
 	onTyped,
@@ -88,6 +91,8 @@ export function Composer({
 	completion: CompletionSource | null;
 	/** The session's MCP servers; null outside a session. */
 	mcp?: McpServersSource | null;
+	/** The empty box's hint where it differs: the new-session page has no commands to complete yet. */
+	placeholder?: string;
 	/** Text the box starts with, such as the message a fork was made before. */
 	draft: string;
 	/** Text to add to the box, such as a file the Files pane mentions; a new number adds it again. */
@@ -106,6 +111,8 @@ export function Composer({
 	const [caret, setCaret] = useState(draft.length);
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [failures, setFailures] = useState<AttachFailure[]>([]);
+	// Files are being dragged over the window: the box shows where they go.
+	const [dragging, setDragging] = useState(false);
 	const [plus, setPlus] = useState<PlusMenu | null>(null);
 	const [commands, setCommands] = useState<CommandOption[]>([]);
 	const [servers, setServers] = useState<McpServerInfo[]>([]);
@@ -164,7 +171,7 @@ export function Composer({
 			if (!mod || (key !== "l" && key !== "u")) return;
 			if (key === "l" && open && control.current) {
 				event.preventDefault();
-				open({ kind: "above", rect: control.current.getBoundingClientRect() });
+				open({ kind: "below", rect: control.current.getBoundingClientRect(), align: "end" });
 			}
 			if (key === "u" && !waiting && !replaced) {
 				event.preventDefault();
@@ -179,18 +186,37 @@ export function Composer({
 	const attachDropped = useRef(attach);
 	attachDropped.current = attach;
 	useEffect(() => {
+		// Entering an element comes before leaving the one around it: above zero while files are over the window.
+		let depth = 0;
+		const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") === true;
+		const onDragEnter = (event: DragEvent) => {
+			if (!carriesFiles(event)) return;
+			depth += 1;
+			setDragging(true);
+		};
+		const onDragLeave = (event: DragEvent) => {
+			if (!carriesFiles(event)) return;
+			depth = Math.max(0, depth - 1);
+			if (depth === 0) setDragging(false);
+		};
 		const onDragOver = (event: DragEvent) => {
-			if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+			if (carriesFiles(event)) event.preventDefault();
 		};
 		const onDrop = (event: DragEvent) => {
+			depth = 0;
+			setDragging(false);
 			const files = [...(event.dataTransfer?.files ?? [])];
 			if (files.length === 0) return;
 			event.preventDefault();
 			if (!waiting && !replaced) attachDropped.current(files);
 		};
+		window.addEventListener("dragenter", onDragEnter);
+		window.addEventListener("dragleave", onDragLeave);
 		window.addEventListener("dragover", onDragOver);
 		window.addEventListener("drop", onDrop);
 		return () => {
+			window.removeEventListener("dragenter", onDragEnter);
+			window.removeEventListener("dragleave", onDragLeave);
 			window.removeEventListener("dragover", onDragOver);
 			window.removeEventListener("drop", onDrop);
 		};
@@ -328,7 +354,7 @@ export function Composer({
 										? t(followUp ? "composer.placeholderQueue" : "composer.placeholderRunning", {
 												key: sendKey,
 											})
-										: t("composer.placeholder")
+										: (placeholder ?? t("composer.placeholder"))
 							}
 							value={text}
 							disabled={waiting}
@@ -352,27 +378,24 @@ export function Composer({
 								event.target.value = "";
 							}}
 						/>
+						{dragging && !waiting && (
+							<div className="drop-zone">
+								<FileUp size={18} strokeWidth={1.6} aria-hidden="true" />
+								{t("composer.dropHere")}
+							</div>
+						)}
 						<div className="cbar">
 							<button
 								type="button"
-								className="btn ghost sm icon"
+								className="cicon"
 								aria-label={t("composer.add")}
 								aria-haspopup="menu"
 								disabled={waiting}
 								onClick={(event) =>
-									openPlus({ kind: "above", rect: event.currentTarget.getBoundingClientRect() })
+									openPlus({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })
 								}
 							>
-								＋
-							</button>
-							<button
-								type="button"
-								className="btn ghost sm"
-								aria-label={t("composer.attachMenu")}
-								disabled={waiting}
-								onClick={() => picker.current?.click()}
-							>
-								{t("composer.attach")}
+								<Plus size={18} strokeWidth={1.8} aria-hidden="true" />
 							</button>
 							{planning && (
 								<button
@@ -382,7 +405,8 @@ export function Composer({
 									title={t("composer.leavePlan")}
 									onClick={approval?.leavePlan}
 								>
-									{t(MODE_KEYS.plan)} ✕
+									{t(MODE_KEYS.plan)}
+									<X size={12} strokeWidth={2} aria-hidden="true" />
 								</button>
 							)}
 							{approval && <ApprovalControl controls={approval} />}
@@ -404,29 +428,35 @@ export function Composer({
 									aria-haspopup="dialog"
 									aria-label={t("composer.model", { model: model.text })}
 									onClick={(event) =>
-										model.open({ kind: "above", rect: event.currentTarget.getBoundingClientRect() })
+										model.open({
+											kind: "below",
+											rect: event.currentTarget.getBoundingClientRect(),
+											align: "end",
+										})
 									}
 								>
-									{model.text} ▾
+									{model.text}
+									<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
 								</button>
 							)}
 							{run ? (
 								<button
 									type="button"
-									className="btn sm danger"
+									className="csend stop"
 									aria-label={t("composer.stop")}
 									onClick={run.onStop}
 								>
-									■ {t("composer.stop")}
+									<Square size={12} fill="currentColor" aria-hidden="true" />
 								</button>
 							) : (
 								<button
 									type="button"
-									className="btn sm primary"
+									className="csend"
+									aria-label={t("composer.send")}
 									disabled={!ready}
 									onClick={() => submit(false)}
 								>
-									{t("composer.send")}
+									<ArrowUp size={18} strokeWidth={2} aria-hidden="true" />
 								</button>
 							)}
 						</div>

@@ -40,6 +40,24 @@ test("asks before a command in Ask mode, explains it and allows it once", async 
 	await close();
 });
 
+test("picks the approval mode on the new-session page, and the session starts in it", async () => {
+	const { page, errors, close } = await launch();
+	await openWorkspace(page);
+	// Before a session exists the control shows the mode sessions start in: the CLI's default, Full access.
+	await page.getByRole("button", { name: "Approval mode: Full access" }).click();
+	await page.getByRole("menu", { name: "Approval mode" }).getByRole("menuitemradio", { name: /^Ask/ }).click();
+	await expect(page.getByRole("button", { name: "Approval mode: Ask" })).toBeVisible();
+
+	await send(page, "run echo from-home");
+	const approval = dock(page, "Shell wants to run a command");
+	await expect(approval.locator(".pre")).toHaveText("echo from-home");
+	await expect(page.getByRole("button", { name: "Approval mode: Ask" })).toBeVisible();
+	await approval.getByRole("button", { name: "Allow once" }).click();
+	await expect(approval).toBeHidden();
+	expect(errors).toEqual([]);
+	await close();
+});
+
 test("denies a command with a note for the agent, Esc denies, and a failed explanation offers a retry", async () => {
 	const { page, errors, close } = await launch({ settings: ASK });
 	await startSession(page, "run echo nope");
@@ -320,7 +338,7 @@ test("notifies when a session nobody looks at asks, and the notification opens i
 	await sidebar(page)
 		.getByRole("button", { name: /^＋ New session/ })
 		.click();
-	await expect(page.getByRole("heading", { name: "Work in project" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await expect.poll(() => notices(app)).toEqual([{ title: "Diffra needs your approval", body: "background" }]);
 	await app.evaluate(() =>
 		(globalThis as { diffraE2eNotices?: Array<{ click(): void }> }).diffraE2eNotices?.[0]?.click(),

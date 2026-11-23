@@ -99,7 +99,7 @@ test("goes through all seven steps on a fresh agent folder and lands on the new-
 	await page.getByRole("button", { name: "Finish" }).click();
 
 	// The workspace's new-session page; sessions run on the model picked.
-	await expect(page.getByRole("heading", { name: "Work in demo" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Workspace: demo" })).toBeVisible();
 	await send(page, "hello after setup");
 	await expect(transcript(page).getByText("Echo: hello after setup")).toBeVisible();
 	expect(json(join(dir, "desktop-state.json")).settings).toMatchObject({ onboarded: true, appearance: "dark" });

@@ -73,7 +73,7 @@ test("the tray menu says what waits and runs, and its items open the session, a 
 	await sidebar(page)
 		.getByRole("button", { name: /^＋ New session/ })
 		.click();
-	await expect(page.getByRole("heading", { name: "Work in project" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await clickTray(app, "slow · approval");
 	await expect(page.getByRole("region", { name: "deploy-helper: which environment?" })).toBeVisible();
 	await page.keyboard.press("Escape");
@@ -81,7 +81,7 @@ test("the tray menu says what waits and runs, and its items open the session, a 
 
 	// New session goes to the new-session page; Settings › General previews the menu.
 	await clickTray(app, "New session");
-	await expect(page.getByRole("heading", { name: "Work in project" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await page.keyboard.press(`${mod}+Comma`);
 	const preview = page.getByRole("list", { name: "Tray menu preview" });
 	await expect(preview.getByRole("listitem")).toHaveText([
@@ -104,7 +104,7 @@ test("closing the last window keeps Diffra in the tray, or quits it when the set
 	await clickTray(app, "Open Diffra");
 	const window = await opened;
 	await window.waitForSelector(".card");
-	await expect(window.getByRole("heading", { name: "Work in project" })).toBeVisible();
+	await expect(window.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await window.keyboard.press(`${mod}+Comma`);
 	await window
 		.getByRole("group", { name: "Closing the last window" })
@@ -156,7 +156,7 @@ test("notifies when a run finishes while nobody looks, opens the session from it
 	await sidebar(page)
 		.getByRole("button", { name: /^＋ New session/ })
 		.click();
-	await expect(page.getByRole("heading", { name: "Work in project" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await expect
 		.poll(() => notices(app), { timeout: 20_000 })
 		.toContainEqual({ title: "Diffra finished", body: "slow" });

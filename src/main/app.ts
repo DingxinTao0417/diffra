@@ -735,8 +735,8 @@ function start(options: AppOptions): void {
 					await host.reloadSettings();
 					return null;
 				},
-				"session.create": async ({ workspaceId, location, model }) => ({
-					sessionId: await directory.create(workspaceId, location, model),
+				"session.create": async ({ workspaceId, location, model, approval }) => ({
+					sessionId: await directory.create(workspaceId, location, model, approval),
 				}),
 				"session.open": ({ sessionId }) => directory.open(sessionId),
 				"session.relocate": async ({ sessionId, workspaceId, how }) => ({

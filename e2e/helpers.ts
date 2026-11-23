@@ -147,7 +147,7 @@ export async function openWorkspace(page: Page, name = "project") {
 	await dialog.getByRole("textbox", { name: "Name" }).fill(name);
 	await dialog.getByRole("button", { name: "Create" }).click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByRole("heading", { name: `Work in ${name}` })).toBeVisible();
+	await expect(page.getByRole("button", { name: `Workspace: ${name}` })).toBeVisible();
 }
 
 /** Opens the project folder and starts a session with `text`. */

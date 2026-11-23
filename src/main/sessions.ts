@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { ImageContent, TextContent } from "@diffra-ai/ai";
 import { SessionManager } from "@diffra-ai/cli";
+import type { StartApproval } from "../shared/decisions.ts";
 import type {
 	ForkPoint,
 	ImportPreview,
@@ -91,12 +92,20 @@ export class SessionDirectory {
 			.catch((error: unknown) => console.error("Failed to list the sessions", error));
 	}
 
-	/** Starts a session in a workspace, in its folder or a worktree, with `model` or the default, and returns its id. */
-	async create(workspaceId: string, location: RunLocation, model: ModelRef | null): Promise<string> {
+	/**
+	 * Starts a session in a workspace, in its folder or a worktree, with `model` or the default and the approval the
+	 * new-session page picked, and returns its id.
+	 */
+	async create(
+		workspaceId: string,
+		location: RunLocation,
+		model: ModelRef | null,
+		approval: StartApproval,
+	): Promise<string> {
 		const workspace = requireWorkspace(this.options.store, workspaceId);
 		const cwd = await locationFolder(workspace, location);
 		if (cwd !== workspace.folder) addWorktree(this.options.store, workspaceId, cwd);
-		return this.options.host.create(workspaceId, cwd, model);
+		return this.options.host.create(workspaceId, cwd, model, approval);
 	}
 
 	/** Opens a listed session so a window can show it; a session whose folder is gone asks where to run first. */

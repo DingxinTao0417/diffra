@@ -1,6 +1,7 @@
 // What the sidebar, the palette and the pages can ask the window for: navigation, opening sessions, the
 // session and workspace menus, the model menu, and the dialogs. The window frame provides it.
 import { createContext, useContext } from "react";
+import type { StartApproval } from "../shared/decisions.ts";
 import type { RunLocation, SessionSummary, Workspace } from "../shared/ipc.ts";
 import type { ModelRef, SignInMethod } from "../shared/models.ts";
 import type { ListTab } from "../shared/session-list.ts";
@@ -41,6 +42,7 @@ export interface Actions {
 		workspace: Workspace,
 		location: RunLocation,
 		model: ModelRef | null,
+		approval: StartApproval,
 		message: Outgoing,
 	): Promise<string>;
 	sessionMenu(session: SessionSummary, anchor: PopoverAnchor, lastReply?: string): void;

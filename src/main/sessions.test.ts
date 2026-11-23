@@ -77,7 +77,7 @@ describe("SessionDirectory", () => {
 		const { directory, workspace, host } = setup();
 		const old = writeSession(folder, "Earlier work");
 		await directory.refresh();
-		const id = await directory.create(workspace.id, { kind: "local" }, null);
+		const id = await directory.create(workspace.id, { kind: "local" }, null, { tier: null, plan: false });
 		host.prompt(id, "Current work");
 		await vi.waitFor(() => expect(host.list()[0]?.title).toBe("Current work"), { timeout: 10_000 });
 		directory.setFlags(old.id, { pinned: true, archived: true });
@@ -100,7 +100,7 @@ describe("SessionDirectory", () => {
 
 	it("counts an open session's messages, not the catalog's count from before it opened", async () => {
 		const { directory, workspace, host } = setup();
-		const id = await directory.create(workspace.id, { kind: "local" }, null);
+		const id = await directory.create(workspace.id, { kind: "local" }, null, { tier: null, plan: false });
 		expect(directory.snapshot().sessions.find((session) => session.id === id)?.messageCount).toBe(0);
 		host.prompt(id, "Current work");
 		await vi.waitFor(() => expect(host.list()[0]?.title).toBe("Current work"), { timeout: 4_000 });
@@ -113,7 +113,7 @@ describe("SessionDirectory", () => {
 
 	it("marks a session unread when its run ends unseen, and read when a window shows it", async () => {
 		const { directory, workspace, host } = setup();
-		const id = await directory.create(workspace.id, { kind: "local" }, null);
+		const id = await directory.create(workspace.id, { kind: "local" }, null, { tier: null, plan: false });
 		host.prompt(id, "go");
 		await vi.waitFor(() => expect(directory.snapshot().sessions[0]?.unread).toBe(true), { timeout: 10_000 });
 		directory.markRead(id);
@@ -157,7 +157,7 @@ describe("SessionDirectory", () => {
 
 	it("forks a session before a message or at a reply into a new open session, and leaves the first as it was", async () => {
 		const { directory, workspace, host } = setup();
-		const id = await directory.create(workspace.id, { kind: "local" }, null);
+		const id = await directory.create(workspace.id, { kind: "local" }, null, { tier: null, plan: false });
 		const idle = () => vi.waitFor(() => expect(host.list()[0]?.state).toBe("idle"), { timeout: 10_000 });
 		host.prompt(id, "one");
 		await vi.waitFor(() => expect(host.list()[0]?.title).toBe("one"), { timeout: 10_000 });
@@ -229,7 +229,10 @@ describe("SessionDirectory", () => {
 		git("config", "user.name", "Test");
 		git("add", "notes.md");
 		git("commit", "-m", "first");
-		const id = await directory.create(workspace.id, { kind: "new-worktree", name: "feature-x" }, null);
+		const id = await directory.create(workspace.id, { kind: "new-worktree", name: "feature-x" }, null, {
+			tier: null,
+			plan: false,
+		});
 		const worktree = join(folder, ".diffra", "worktrees", "feature-x");
 		expect(host.list().find((open) => open.id === id)?.cwd).toBe(worktree);
 		expect(store.state.workspaces[0]?.worktrees).toEqual([worktree]);

@@ -74,37 +74,6 @@
 	min-width: 0;
 }
 
-.footrow {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	width: 100%;
-	max-width: 760px;
-	padding: 6px 2px 0;
-	font-size: 12px;
-	color: var(--muted);
-}
-.foot-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	height: 26px;
-	padding: 0 8px;
-	border: 0;
-	border-radius: 6px;
-	background: none;
-	color: var(--accent);
-	font-size: 12px;
-	cursor: pointer;
-}
-.foot-btn:hover:not(:disabled) {
-	background: var(--hover);
-}
-.foot-btn:disabled {
-	color: var(--faint);
-	cursor: default;
-}
-
 .palette-scrim {
 	align-items: flex-start;
 	padding-top: 12vh;

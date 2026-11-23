@@ -268,6 +268,7 @@
 	font-size: 12.5px;
 }
 .cbox {
+	position: relative;
 	border: 1px solid var(--border2);
 	border-radius: 14px;
 	background: var(--surface);
@@ -278,7 +279,7 @@
 	width: 100%;
 	min-height: 56px;
 	max-height: 240px;
-	padding: 12px 14px 4px;
+	padding: 14px 16px 4px;
 	border: 0;
 	background: transparent;
 	color: var(--text);
@@ -288,22 +289,143 @@
 	resize: none;
 	outline: none;
 }
+/* Over the whole box while files are dragged over the window; the window takes the drop. */
+.drop-zone {
+	position: absolute;
+	inset: 8px;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	border: 1px dashed var(--border2);
+	border-radius: 8px;
+	background: var(--surface);
+	box-shadow: 0 0 0 8px var(--surface);
+	color: var(--text);
+	font-size: 13px;
+	pointer-events: none;
+}
 .cbar {
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	padding: 6px 8px 8px;
+	padding: 6px 12px 10px;
 }
 .ctl {
 	display: inline-flex;
 	align-items: center;
+	gap: 4px;
 	height: 28px;
-	padding: 0 9px;
-	color: var(--muted);
-	font-size: 12px;
+	padding: 0 8px;
+	color: var(--text);
+	font-size: 13px;
 	white-space: nowrap;
 }
-.home-start .composer {
-	padding: 8px 0 0;
+.cicon {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--text);
+	cursor: pointer;
+}
+.cicon:hover:not(:disabled) {
+	background: var(--hover);
+}
+.cicon:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.csend {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	margin-left: 4px;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: var(--accent-solid);
+	color: #fff;
+	cursor: pointer;
+}
+.csend:hover:not(:disabled) {
+	filter: brightness(1.08);
+}
+.csend:disabled {
+	background: var(--accent-bg);
+	color: var(--accent);
+	cursor: default;
+}
+.csend.stop {
+	background: var(--text);
+	color: var(--surface);
+}
+/* The new-session page: the title, and the box on a tray that picks where the session runs. */
+.home-start {
+	max-width: 848px;
+}
+.home-title {
+	margin: 0 0 30px;
+	font-size: 32px;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+}
+.start {
+	width: 100%;
+	border-radius: 16px;
+	background: var(--surface2);
 	text-align: left;
+}
+.start .composer {
+	max-width: none;
+	padding: 0;
+}
+.start .cbox {
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+.tray {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 8px 12px;
+}
+.tray-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--text);
+	font-size: 13px;
+	cursor: pointer;
+}
+.tray-btn:hover:not(:disabled) {
+	background: var(--hover);
+}
+.tray-btn:disabled {
+	color: var(--faint);
+	cursor: default;
+}
+.tray-branch {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-left: auto;
+	padding: 0 8px;
+	color: var(--faint);
+	font-size: 12px;
 }

@@ -166,10 +166,15 @@ export function Shell({
 					.then((opened) => (opened ? request("files.open", { sessionId, path, lines: null }) : null))
 					.catch(report);
 			},
-			startSession: async (workspace, location, model, message) => {
+			startSession: async (workspace, location, model, approval, message) => {
 				const prompt = await request("trust.check", { folder: workspace.folder });
 				if (prompt) await new Promise<void>((done) => setOverlay({ kind: "trust", prompt, done }));
-				const { sessionId } = await request("session.create", { workspaceId: workspace.id, location, model });
+				const { sessionId } = await request("session.create", {
+					workspaceId: workspace.id,
+					location,
+					model,
+					approval,
+				});
 				await request("session.prompt", { sessionId, ...message });
 				return sessionId;
 			},

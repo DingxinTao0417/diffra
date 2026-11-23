@@ -436,6 +436,20 @@ describe("SessionHost", () => {
 		expect(view.current().approval.mode).toBe("default");
 	});
 
+	it("starts a session in the tier and plan mode the new-session page picked", async () => {
+		const { host } = start([], approvals);
+		const id = await host.create(workspace.id, workspace.folder, null, { tier: "auto", plan: true });
+		expect(watch(host, id).initial.approval).toEqual({ mode: "plan", prePlanMode: "auto", trusted: true });
+	});
+
+	it("refuses to start with Full access in a project that is not trusted, and starts no session", async () => {
+		const { host } = start([], approvals, undefined, false);
+		await expect(host.create(workspace.id, workspace.folder, null, { tier: "yolo", plan: false })).rejects.toThrow(
+			"trusted projects only",
+		);
+		expect(host.activity()).toEqual([]);
+	});
+
 	it("follows the runtime to a new session: the old stream says where it moved", async () => {
 		const fresh: InlineExtension = (diffra) => {
 			diffra.registerCommand("fresh", { handler: async (_args, ctx) => void (await ctx.newSession()) });

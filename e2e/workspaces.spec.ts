@@ -22,7 +22,7 @@ test("creates a workspace with a name, icon and color, and starts a session in i
 	await dialog.getByRole("button", { name: "#0E7490" }).click();
 	await dialog.getByRole("button", { name: "Create" }).click();
 
-	await expect(page.getByRole("heading", { name: "Work in Diffra CLI" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Workspace: Diffra CLI" })).toBeVisible();
 	const group = sidebar(page).getByRole("region", { name: "Diffra CLI" });
 	await expect(group.locator(".ws").first()).toHaveText("✦");
 	await expect(group.locator(".ws").first()).toHaveCSS("background-color", "rgb(14, 116, 144)");
@@ -176,11 +176,11 @@ test("goes back and forward between a session and the new-session page", async (
 	await sidebar(page)
 		.getByRole("button", { name: /^＋ New session/ })
 		.click();
-	await expect(page.getByRole("heading", { name: "Work in project" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await page.getByRole("button", { name: "Back" }).click();
 	await expect(transcript(page).getByText("Echo: history one")).toBeVisible();
 	await page.getByRole("button", { name: "Forward" }).click();
-	await expect(page.getByRole("heading", { name: "Work in project" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
 });

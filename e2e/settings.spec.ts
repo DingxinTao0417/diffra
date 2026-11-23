@@ -277,7 +277,7 @@ test("an untrusted workspace is marked in the picker until Project trust trusts 
 	writeFileSync(join(project, ".diffra", "settings.json"), "{}");
 	await openWorkspace(page);
 	const picker = page.getByRole("dialog", { name: "Workspace" });
-	await page.getByRole("button", { name: "project ▾" }).click();
+	await page.getByRole("button", { name: "Workspace: project" }).click();
 	await expect(picker.getByRole("button", { name: /project/ })).toContainText("untrusted");
 	await page.keyboard.press("Escape");
 
@@ -291,7 +291,7 @@ test("an untrusted workspace is marked in the picker until Project trust trusts 
 	await expect(page.getByRole("row", { name: /Trusted/ })).toBeVisible();
 
 	await nav(page).getByRole("button", { name: "← Back to sessions" }).click();
-	await page.getByRole("button", { name: "project ▾" }).click();
+	await page.getByRole("button", { name: "Workspace: project" }).click();
 	await expect(picker.getByRole("button", { name: /project/ })).not.toContainText("untrusted");
 	await page.keyboard.press("Escape");
 

@@ -12,6 +12,12 @@ export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 export const APPROVAL_TIERS = ["default", "auto", "yolo"] as const;
 export type ApprovalTier = (typeof APPROVAL_TIERS)[number];
 
+/** What the new-session page picked for a session: a tier (null keeps the default mode), and plan mode on top. */
+export interface StartApproval {
+	tier: ApprovalTier | null;
+	plan: boolean;
+}
+
 /** A session's approval mode, the mode plan mode returns to, and whether Full access may be chosen. */
 export interface ApprovalState {
 	mode: ApprovalMode;

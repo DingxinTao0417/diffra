@@ -93,6 +93,8 @@ Approval tiers in the composer map to the core's approval modes:
 | Full access | `yolo` (trusted projects only) |
 | Plan (separate switch) | `plan` |
 
+The new-session page shows the same control before a session exists: the mode sessions start in there (a trusted project's own mode, else the user's), and a tier or plan mode picked there goes with `session.create`. Main refuses Full access for a folder that is not trusted before it starts the session.
+
 `auto-edit` is not offered. A session the CLI left in `auto-edit` shows as Ask with "edits allowed this session". Full access needs a trusted project; the default for new sessions stays the CLI's (Full access) unless the user sets one in Settings › Permissions & sandbox, which writes the user settings the CLI shares, or a trusted project's. ＋ › Plan and Shift Tab switch plan mode on and off; approving a plan picks the mode it runs in. The plan approval's model control switches the session's model, so the answer leaves the model to the session.
 
 The core prerequisites C1 to C5 that the decision area needed (a `desktop` extension mode, structured approvals, the question tool, Explain, structured plan approval) are released in 0.2.0. Still missing (`docs/slices.md`, C13 to C16): setters for the sandbox and Auto-approve settings, per-project "always allow" rules, checking an open approval again when the mode changes, and the hook's name and the sandbox's denial for approvals.
@@ -184,8 +186,8 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 | Board | Renderer | Main |
 |---|---|---|
 | 会话主界面（运行中） | `app/Shell`, `session/Transcript`, `session/Composer`, `panel/Monitor` | SessionHost |
-| 新会话首页 | `session/Home` | SessionHost, WorkspaceStore |
-| 输入框 | `session/Composer` and its menus, `session/ApprovalControl` | SessionHost |
+| 新会话首页 (changed, see below) | `session/Home` | SessionHost, WorkspaceStore |
+| 输入框 (changed, see below) | `session/Composer` and its menus, `session/ApprovalControl`, `models/ModelMenu` | SessionHost |
 | 转录 | `session/Transcript`, `session/steps/*` | SessionHost |
 | 决策区 | `decision/DecisionArea`, `decision/ApprovalDock`, `decision/DialogDock`, `decision/QuestionPanel`, `session/QuestionsCard` | SessionHost, `decisions.ts` (queue), `ui-bridge.ts`, `notifications.ts` |
 | 计划模式 | `decision/PlanPanel`, `session/PlanCard`, `panel/PlanPane` | SessionHost |
@@ -206,6 +208,14 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 | Goals · Loops · 自动记忆 · Worktree 与 LSP | `settings/MemoryPage`, `settings/WorktreesPage`, `session/GoalBar`, `dialogs/GoalDialog`, `dialogs/LoopDialog`, `panel/Monitor` (Goal, Loops), `dialogs/DeleteDialog` (Close this session?) | `cli-settings.ts`, `git.ts` (worktrees), SessionHost (`shared/goal.ts`, `shared/loops.ts`) |
 | 首次启动引导 · 报告问题 · 关于与自动更新 | `onboarding/Onboarding`, `onboarding/ToolRows`, `support/ReportPage`, `support/AboutPage` | `onboarding.ts`, `tool-check.ts`, ProblemReports (`problem-reports.ts`, `bug-report.ts`, `zip.ts`), Updater (`updater.ts`), `quitting.ts` (Restart to update) |
 | 设置 · 通用 (the tray menu) | `support/TrayPreview`, `settings/GeneralPage` (start at login) | `tray.ts`, `logo-png.ts`, `shared/app-shell.ts`, `quitting.ts`, `notifications.ts`, `shell-path.ts` |
+
+The new-session page, the box and its two menus follow the user's reference screenshots (2026-11-23), not their boards:
+
+- New-session page: one title, the box, and a tray under the box with where the session runs, the workspace and the branch. The model and the approval mode are picked in the box.
+- Box: icons from lucide; ＋ holds attaching, plan mode, goal, skills, prompt templates and MCP servers; an arrow button sends and a square stops. While files are dragged over the window the box shows a dashed drop zone; a drop anywhere on the window attaches.
+- Approval menu: a question on top with the link to the default in Settings, three tiers with an icon and one line each; Full access reads as a warning.
+- Model menu: a search box, the models grouped by provider, Add models at the bottom; a card beside the highlighted model shows what it can do, context and price, the thinking level and Set as default. The table (`models/ModelTable`) stays in the sign-in and first-run screens.
+- Menus open under what opened them when they fit there, else over it (`ui/Popover`).
 
 ## 13. Open decisions
 

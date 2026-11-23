@@ -36,20 +36,23 @@ test("switches a session's model and its thinking level from the model menu", as
 	await expect(transcript(page).getByText("Echo: first")).toBeVisible();
 
 	const control = page.getByRole("button", { name: "Model: faux-1" });
-	await expect(control).toHaveText("faux-1 ▾");
+	await expect(control).toHaveText("faux-1");
 	await control.click();
 	const menu = modelMenu(page);
+	// The card beside the list tells what the highlighted model can do: the current one, then the one pointed at.
+	const card = menu.getByRole("region");
 	const current = menu.getByRole("option", { name: /faux-1/ });
 	await expect(current).toHaveAttribute("aria-selected", "true");
-	await expect(current).toContainText("✓");
-	await expect(current).toContainText("faux · default");
-	await expect(current).toContainText("image");
+	await expect(current.getByRole("img", { name: "Current model" })).toBeVisible();
+	await expect(current).toContainText("default");
+	await expect(card).toContainText("Reads images");
+	await expect(card).not.toContainText("Reasoning");
 	const thinker = menu.getByRole("option", { name: /faux-think/ });
-	await expect(thinker).toContainText("200k");
-	await expect(thinker).toContainText("3 / 15");
-	await expect(thinker).toContainText("think");
-	await expect(menu.getByText("faux-1 does not think")).toBeVisible();
-	await expect(menu.getByText("Enter uses it for this session")).toBeVisible();
+	await thinker.hover();
+	await expect(card).toContainText("200k");
+	await expect(card).toContainText("3 / 15");
+	await expect(card).toContainText("Reasoning");
+	await expect(card).not.toContainText("Reads images");
 	await thinker.click();
 	await expect(menu).toBeHidden();
 	await expect(page.getByRole("button", { name: "Model: faux-think" })).toBeVisible();
@@ -57,7 +60,6 @@ test("switches a session's model and its thinking level from the model menu", as
 	// Ctrl L opens the menu; a level for the session's model applies now and becomes the model's default.
 	await page.keyboard.press(`${mod}+L`);
 	await expect(menu).toBeVisible();
-	await expect(menu.getByText("faux-think supports off–high")).toBeVisible();
 	const levels = menu.getByRole("group", { name: "Thinking level" });
 	await expect(levels.getByRole("button")).toHaveText(["Off", "Minimal", "Low", "Medium", "High"]);
 	await levels.getByRole("button", { name: "High" }).click();
@@ -76,22 +78,19 @@ test("switches a session's model and its thinking level from the model menu", as
 test("picks the model on the new-session page and sets the default model", async () => {
 	const { page, dir, errors, close } = await launch();
 	await openWorkspace(page);
-	const heading = page.getByRole("heading", { name: "Work in project with faux-1" });
-	await expect(heading).toBeVisible();
-	await heading.getByRole("button", { name: /faux-1/ }).click();
+	await page.getByRole("button", { name: "Model: faux-1" }).click();
 	const menu = modelMenu(page);
-	await expect(menu.getByText("Enter uses it for the new session")).toBeVisible();
 	// The search narrows the list; Enter takes the highlighted row.
 	await menu.getByRole("textbox", { name: "Search provider, id or name" }).fill("think");
 	await expect(menu.getByRole("option")).toHaveCount(1);
 	await page.keyboard.press("Enter");
-	await expect(page.getByRole("heading", { name: /with faux-think/ })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Model: faux-think" })).toBeVisible();
 	await send(page, "picked");
 	await expect(transcript(page).getByText("Echo: picked")).toBeVisible();
 
 	await page.getByRole("button", { name: "Model: faux-think" }).click();
 	await menu.getByRole("button", { name: "Set as default model" }).click();
-	await expect(menu.getByRole("option", { name: /faux-think/ })).toContainText("faux · default");
+	await expect(menu.getByRole("option", { name: /faux-think/ })).toContainText("default");
 	await expect(menu.getByRole("button", { name: "Set as default model" })).toBeDisabled();
 	await page.keyboard.press("Escape");
 	expect(agentFile(dir, "settings.json")).toMatchObject({ defaultProvider: "faux", defaultModel: "faux-think" });
@@ -99,7 +98,7 @@ test("picks the model on the new-session page and sets the default model", async
 	await sidebar(page)
 		.getByRole("button", { name: /^＋ New session/ })
 		.click();
-	await expect(page.getByRole("heading", { name: /with faux-think/ })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Model: faux-think" })).toBeVisible();
 	await send(page, "with the default");
 	await expect(transcript(page).getByText("Echo: with the default")).toBeVisible();
 	await expect(page.getByRole("button", { name: "Model: faux-think" })).toBeVisible();
@@ -216,7 +215,6 @@ test("sets the default model, thinking, per-model thinking and cache warming in 
 	await page.getByRole("tab", { name: "Defaults" }).click();
 	await page.getByRole("button", { name: "faux/faux-1 ▾" }).click();
 	const menu = modelMenu(page);
-	await expect(menu.getByText("Enter makes it the default model")).toBeVisible();
 	await menu.getByRole("option", { name: /faux-think/ }).click();
 	await expect(page.getByRole("button", { name: "faux/faux-think ▾" })).toBeVisible();
 
@@ -296,12 +294,11 @@ test("adds a custom provider with models fetched from its endpoint, and shows wh
 test("shows that there are no models yet and leads to sign-in", async () => {
 	const { page, errors, close } = await launch({ env: { DIFFRA_E2E_NO_MODELS: "1" } });
 	await openWorkspace(page);
-	const heading = page.getByRole("heading", { name: /with no model yet/ });
-	await heading.getByRole("button", { name: /no model yet/ }).click();
+	await page.getByRole("button", { name: /^Model: No model yet/ }).click();
 	const menu = modelMenu(page);
 	await expect(menu.getByText("No models yet.")).toBeVisible();
 	await expect(menu.getByText("Only models from signed-in providers appear here.")).toBeVisible();
-	await menu.getByRole("button", { name: "Sign in", exact: true }).click();
+	await menu.getByRole("button", { name: "Add models" }).click();
 	await expect(page.getByRole("dialog", { name: "Sign in", exact: true })).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();

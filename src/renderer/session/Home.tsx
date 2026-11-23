@@ -1,7 +1,9 @@
-// The new-session page: describe a task to start a session. The workspace and the model are picked in the
-// title ("Work in <workspace> with <model>"), where the session runs (the folder itself, a new or existing
-// worktree, a pull request's branch) under the box.
+// The new-session page: describe a task to start a session. The model is picked in the box; the tray under the box
+// picks where the session runs (the folder itself, a new or existing worktree, a pull request's branch) and the
+// workspace, and shows the folder's branch.
+import { ChevronDown, FolderGit2, GitBranch, GitPullRequest, Monitor } from "lucide-react";
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import type { ApprovalMode, StartApproval } from "../../shared/decisions.ts";
 import type { RunLocation, Workspace, WorkspaceGit } from "../../shared/ipc.ts";
 import { type ModelSummary, modelKey } from "../../shared/models.ts";
 import { useActions } from "../actions.tsx";
@@ -12,6 +14,7 @@ import { request } from "../request.ts";
 import { WorkspaceIcon } from "../sidebar/WorkspaceIcon.tsx";
 import { useModels } from "../streams.ts";
 import { Popover, type PopoverAnchor } from "../ui/Popover.tsx";
+import type { ApprovalControls } from "./ApprovalControl.tsx";
 import type { Outgoing } from "./attachments.ts";
 import type { CompletionSource } from "./Completion.tsx";
 import { Composer } from "./Composer.tsx";
@@ -37,12 +40,17 @@ export function Home({
 	const [error, setError] = useState<string | null>(null);
 	// The model picked for this session; until then it starts with the default model.
 	const [model, setModel] = useState<ModelSummary | null>(null);
+	// The approval picked for this session; until a tier is picked it starts in the default mode.
+	const [approval, setApproval] = useState<StartApproval>({ tier: null, plan: false });
+	// The mode sessions start in here and whether the folder is trusted; null until read.
+	const [standing, setStanding] = useState<{ mode: ApprovalMode; trusted: boolean } | null>(null);
 	const catalog = useModels();
 	// What is typed while the session starts goes with it into the session's box.
 	const typed = useRef("");
 	const workspace = workspaces.find(({ id }) => id === chosenId) ?? workspaces[0];
 	// The workspace list is re-sent on every session change; git is read again only for another workspace.
 	const gitWorkspaceId = workspace && !workspace.missing ? workspace.id : null;
+	const gitFolder = workspace?.folder ?? null;
 	// Before the session exists only `@` completes, from the workspace folder; commands belong to a session.
 	const completion = useMemo<CompletionSource | null>(
 		() =>
@@ -59,8 +67,18 @@ export function Home({
 	useEffect(() => {
 		setGit(null);
 		setLocation({ kind: "local" });
+		setStanding(null);
+		setApproval({ tier: null, plan: false });
 		if (!gitWorkspaceId) return;
 		let current = true;
+		request("settings.permissions", { folder: gitFolder })
+			.then(({ approvalMode, project }) => {
+				if (!current) return;
+				// A trusted project's own mode goes first, as the session's settings load it.
+				const mode = (project?.trusted ? project.approvalMode : null) ?? approvalMode;
+				setStanding({ mode, trusted: project?.trusted ?? false });
+			})
+			.catch((error: unknown) => console.error("Reading the approval mode failed", error));
 		request("workspace.git", { workspaceId: gitWorkspaceId })
 			.then((found) => {
 				if (current) setGit(found);
@@ -71,7 +89,7 @@ export function Home({
 		return () => {
 			current = false;
 		};
-	}, [gitWorkspaceId]);
+	}, [gitWorkspaceId, gitFolder]);
 
 	if (!workspace) {
 		return (
@@ -94,6 +112,7 @@ export function Home({
 				workspace,
 				location,
 				model && { provider: model.provider, id: model.id },
+				approval,
 				message,
 			);
 			leaveDraft(sessionId, typed.current);
@@ -114,71 +133,80 @@ export function Home({
 	const openModels = (anchor: PopoverAnchor) =>
 		actions.modelMenu(anchor, { kind: "new", current: model, pick: setModel });
 
-	// Both languages name the workspace before the model.
-	const [before, rest = ""] = t("home.title").split("{name}");
-	const [between, after] = rest.split("{model}");
+	// The control as a session has it: a tier replaces the default mode, and plan mode goes on top of either.
+	const tier = approval.tier ?? standing?.mode ?? null;
+	const controls: ApprovalControls | null = tier &&
+		standing && {
+			state: {
+				mode: approval.plan ? "plan" : tier,
+				prePlanMode: approval.plan ? tier : null,
+				trusted: standing.trusted,
+			},
+			setMode: (mode) => setApproval(mode === "plan" ? { ...approval, plan: true } : { tier: mode, plan: false }),
+			leavePlan: () => setApproval({ ...approval, plan: false }),
+		};
+	const LocationIcon = LOCATION_ICONS[location.kind];
 	return (
 		<div className="home home-start">
-			<span className="logo logo-large" aria-hidden="true" />
-			<h1 className="h1">
-				{before}
-				<button type="button" className="link" aria-haspopup="dialog" onClick={open("workspace")}>
-					{workspace.name}
-					<span aria-hidden="true"> ▾</span>
-				</button>
-				{between}
-				<button
-					type="button"
-					className="link"
-					aria-haspopup="dialog"
-					onClick={(event) => openModels({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })}
-				>
-					{modelText}
-					<span aria-hidden="true"> ▾</span>
-				</button>
-				{after}
-			</h1>
-			<p className="muted">{t("home.subtitle")}</p>
+			<h1 className="home-title">{t("home.title")}</h1>
 			{workspace.missing && <p className="note warn">{t("home.folderMissing", { folder: workspace.folder })}</p>}
-			<Composer
-				disabled={workspace.missing}
-				starting={starting}
-				queue={null}
-				model={{
-					text: shown ? modelControlText(shown, thinking, t) : modelText,
-					open: openModels,
-					id: shown?.id ?? null,
-					image: shown?.image ?? true,
-				}}
-				approval={null}
-				dock={null}
-				status={null}
-				replaced={false}
-				run={null}
-				completion={completion}
-				draft=""
-				onTyped={(text) => {
-					typed.current = text;
-				}}
-				onSend={(message) => void start(message)}
-			/>
-			<div className="footrow">
-				<button type="button" className="foot-btn" aria-haspopup="dialog" onClick={open("workspace")}>
-					<WorkspaceIcon workspace={workspace} /> {workspace.name} ▾
-				</button>
-				<button
-					type="button"
-					className="foot-btn"
-					aria-haspopup="dialog"
-					disabled={!git?.branch}
-					onClick={open("location")}
-				>
-					{locationLabel(location, t)} ▾
-				</button>
-				{git?.branch && <span className="faint">⎇ {git.branch}</span>}
+			<div className="start">
+				<Composer
+					disabled={workspace.missing}
+					starting={starting}
+					queue={null}
+					model={{
+						text: shown ? modelControlText(shown, thinking, t) : modelText,
+						open: openModels,
+						id: shown?.id ?? null,
+						image: shown?.image ?? true,
+					}}
+					approval={controls}
+					dock={null}
+					status={null}
+					replaced={false}
+					run={null}
+					completion={completion}
+					placeholder={t("composer.placeholderNew")}
+					draft=""
+					onTyped={(text) => {
+						typed.current = text;
+					}}
+					onSend={(message) => void start(message)}
+				/>
+				<div className="tray">
+					<button
+						type="button"
+						className="tray-btn"
+						aria-haspopup="dialog"
+						aria-label={t("home.locationButton", { location: locationLabel(location, t) })}
+						disabled={!git?.branch}
+						onClick={open("location")}
+					>
+						<LocationIcon size={15} strokeWidth={1.7} aria-hidden="true" />
+						{locationLabel(location, t)}
+						<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
+					</button>
+					<button
+						type="button"
+						className="tray-btn"
+						aria-haspopup="dialog"
+						aria-label={t("home.workspaceButton", { name: workspace.name })}
+						onClick={open("workspace")}
+					>
+						<WorkspaceIcon workspace={workspace} />
+						{workspace.name}
+						<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
+					</button>
+					{git?.branch && (
+						<span className="tray-branch">
+							<GitBranch size={14} strokeWidth={1.7} aria-hidden="true" />
+							{git.branch}
+						</span>
+					)}
+				</div>
 			</div>
 			{error && <p className="home-error">{error}</p>}
-			<p className="home-folder mono xs faint">{workspace.folder}</p>
 			{picker?.kind === "workspace" && (
 				<WorkspacePicker
 					anchor={picker.anchor}
@@ -376,6 +404,13 @@ function LocationPicker({
 		</Popover>
 	);
 }
+
+const LOCATION_ICONS = {
+	local: Monitor,
+	"new-worktree": FolderGit2,
+	worktree: FolderGit2,
+	"pull-request": GitPullRequest,
+} satisfies Record<RunLocation["kind"], typeof Monitor>;
 
 function locationLabel(location: RunLocation, t: ReturnType<typeof useT>): string {
 	switch (location.kind) {

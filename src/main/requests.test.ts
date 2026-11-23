@@ -68,7 +68,13 @@ describe("createDispatcher", () => {
 			{ kind: "pull-request", ref: "#12" },
 		]) {
 			expect(
-				await dispatch({ name: "session.create", params: { workspaceId: "w", location, model: null } }, "w"),
+				await dispatch(
+					{
+						name: "session.create",
+						params: { workspaceId: "w", location, model: null, approval: { tier: null, plan: false } },
+					},
+					"w",
+				),
 			).toMatchObject({
 				kind: "ok",
 			});
@@ -80,7 +86,13 @@ describe("createDispatcher", () => {
 			{ kind: "pull-request" },
 		]) {
 			expect(
-				await dispatch({ name: "session.create", params: { workspaceId: "w", location, model: null } }, "w"),
+				await dispatch(
+					{
+						name: "session.create",
+						params: { workspaceId: "w", location, model: null, approval: { tier: null, plan: false } },
+					},
+					"w",
+				),
 			).toMatchObject({
 				kind: "error",
 				code: "bad_request",

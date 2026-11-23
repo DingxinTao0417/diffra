@@ -1,8 +1,10 @@
-// The model menu: the models of signed-in providers with context, price and capabilities, the thinking
-// level of the highlighted model, and Set as default. Opened from the composer's model control (Ctrl L), from
-// "with <model>" on the new-session page, and from Default model in Settings. It shows the cached list at
-// once and refreshes the catalogs over the network while it is open, as the CLI's /model does.
-import { type KeyboardEvent, useEffect, useState } from "react";
+// The model menu: the models of signed-in providers in a list grouped by provider, with a search box on top and
+// Add models at the bottom. A card beside the list shows the highlighted model: what it can do, its context
+// window and price, its thinking level, and Set as default. Opened from the composer's model control (Ctrl L)
+// and from Default model in Settings. It shows the cached list at once and refreshes the catalogs over the
+// network while it is open, as the CLI's /model does.
+import { Box, Check, CircleCheck, Search, Settings } from "lucide-react";
+import { Fragment, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	type CatalogRefresh,
 	type ModelRef,
@@ -15,8 +17,8 @@ import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { useModels, useSession } from "../streams.ts";
 import { Popover, type PopoverAnchor } from "../ui/Popover.tsx";
-import { ModelTable, same } from "./ModelTable.tsx";
-import { THINKING_KEYS, thinks } from "./model-text.ts";
+import { same } from "./ModelTable.tsx";
+import { contextText, priceText, THINKING_KEYS, thinks } from "./model-text.ts";
 
 /** What picking a model does: switch a session, choose the new session's model, or set the default. */
 export type ModelMenuTarget =
@@ -45,6 +47,8 @@ export function ModelMenu({
 	const [highlight, setHighlight] = useState<ModelRef | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const showError = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
+	const list = useRef<HTMLDivElement>(null);
+	const card = useRef<HTMLElement>(null);
 
 	useEffect(() => {
 		let current = true;
@@ -80,9 +84,8 @@ export function ModelMenu({
 				? (target.current ?? defaultModel)
 				: defaultModel;
 	const customProviders = new Set(catalog?.custom.kind === "ok" ? catalog.custom.providers.map(({ id }) => id) : []);
-	// The current model first, then the default, then by provider; the catalog's order within a provider.
-	const rank = (model: ModelSummary) => (same(model, current) ? 0 : same(model, defaultModel) ? 1 : 2);
-	const sorted = [...(models ?? [])].sort((a, b) => rank(a) - rank(b) || a.provider.localeCompare(b.provider));
+	// Grouped by provider; the catalog's order within a provider.
+	const sorted = [...(models ?? [])].sort((a, b) => a.provider.localeCompare(b.provider));
 	const needle = query.trim().toLowerCase();
 	const shown = needle
 		? sorted.filter((model) =>
@@ -129,11 +132,37 @@ export function ModelMenu({
 		);
 	};
 
+	// The highlighted row stays in view as the arrow keys move it, and the card sits beside it: right of the
+	// list, or left of it when the window ends there, and never past the window's top or bottom.
+	const activeKey = active ? modelKey(active) : null;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: placed again when the highlighted model or the list changes
+	useLayoutEffect(() => {
+		const row = list.current?.querySelector<HTMLElement>("[aria-selected=true]");
+		const box = card.current;
+		const menu = list.current?.parentElement;
+		if (!row || !box || !menu) return;
+		row.scrollIntoView({ block: "nearest" });
+		const place = () => {
+			const around = menu.getBoundingClientRect();
+			const { width, height } = box.getBoundingClientRect();
+			const top = Math.min(row.getBoundingClientRect().top, window.innerHeight - height - CARD_MARGIN);
+			const fitsRight = around.right + CARD_GAP + width <= window.innerWidth - CARD_MARGIN;
+			box.style.top = `${Math.max(CARD_MARGIN, top) - around.top}px`;
+			box.style.left = fitsRight ? `${around.width + CARD_GAP}px` : `${-width - CARD_GAP}px`;
+			// As the menu, which is hidden until it has its own place.
+			box.style.visibility = "inherit";
+		};
+		place();
+		// Again once the menu has moved to its place, which decides the card's side.
+		const frame = requestAnimationFrame(place);
+		return () => cancelAnimationFrame(frame);
+	}, [activeKey, models, refresh, anchor]);
+
 	return (
 		<Popover anchor={anchor} label={t("models.menu")} className="model-menu" onClose={onClose}>
-			<div className="row mm-sec">
+			<div className="mm-search">
+				<Search size={15} strokeWidth={1.7} aria-hidden="true" />
 				<input
-					className="input"
 					// biome-ignore lint/a11y/noAutofocus: the menu opens to type a model's name
 					autoFocus
 					aria-label={t("models.search")}
@@ -145,51 +174,78 @@ export function ModelMenu({
 			</div>
 			<RefreshStatus refresh={refresh} />
 			{error && <p className="note err mm-note">{error}</p>}
-			{models?.length === 0 ? (
-				<div className="note row wrap mm-note">
+			{models?.length === 0 && (
+				<div className="note col mm-note">
 					<span className="b">{t("models.noneTitle")}</span>
-					<span className="grow">{t("models.noneBody")}</span>
-					<button
-						type="button"
-						className="btn sm primary"
-						onClick={() => {
-							onClose();
-							actions.signIn();
-						}}
-					>
-						{t("models.signIn")}
-					</button>
+					<span>{t("models.noneBody")}</span>
 				</div>
-			) : (
-				<ModelTable
-					models={shown}
-					label={t("models.list")}
-					highlighted={active ?? null}
-					current={current}
-					defaultModel={defaultModel}
-					customProviders={customProviders}
-					onUse={use}
-				/>
 			)}
+			<div ref={list} className="mm-list" role="listbox" aria-label={t("models.list")}>
+				{shown.map((model, index) => {
+					const on = active !== undefined && same(model, active);
+					return (
+						<Fragment key={modelKey(model)}>
+							{model.provider !== shown[index - 1]?.provider && (
+								<div className="mm-group" aria-hidden="true">
+									{model.providerName}
+									{customProviders.has(model.provider) && ` · ${t("models.customProvider")}`}
+								</div>
+							)}
+							<button
+								type="button"
+								role="option"
+								aria-selected={on}
+								className={on ? "mm-row on" : "mm-row"}
+								onMouseEnter={() => setHighlight(model)}
+								onClick={() => use(model)}
+							>
+								<Box size={15} strokeWidth={1.6} aria-hidden="true" />
+								<span className="grow ell">{model.id}</span>
+								{same(model, defaultModel) && <span className="xs faint">{t("models.default")}</span>}
+								{same(model, current) && (
+									<Check
+										className="ok"
+										size={15}
+										strokeWidth={2}
+										role="img"
+										aria-label={t("models.current")}
+									/>
+								)}
+							</button>
+						</Fragment>
+					);
+				})}
+			</div>
 			{models !== null && models.length > 0 && shown.length === 0 && (
 				<p className="xs faint mm-note">{t("models.noMatch")}</p>
 			)}
+			<hr className="pop-sep" />
+			<button
+				type="button"
+				className="mm-row mm-add"
+				onClick={() => {
+					onClose();
+					actions.signIn();
+				}}
+			>
+				<Settings size={15} strokeWidth={1.6} aria-hidden="true" />
+				{t("models.add")}
+			</button>
 			{active && (
-				<div className="col g4 mm-sec mm-line">
-					<div className="row">
-						<span className="b sm grow">{t("models.thinking")}</span>
-						<span className="xs faint">
-							{thinks(active)
-								? t("models.supports", {
-										model: active.id,
-										from: t(THINKING_KEYS[active.thinkingLevels[0] ?? "off"]).toLowerCase(),
-										to: t(THINKING_KEYS[active.thinkingLevels.at(-1) ?? "off"]).toLowerCase(),
-									})
-								: t("models.noThinking", { model: active.id })}
-						</span>
-					</div>
+				<section ref={card} className="mm-card" aria-label={active.id}>
+					{(active.image || thinks(active)) && <span className="b">{t("models.abilities")}</span>}
+					{active.image && <Ability label={t("models.abilityImage")} />}
+					{thinks(active) && <Ability label={t("models.abilityThinking")} />}
+					<dl className="mm-facts">
+						<dt>{t("models.context")}</dt>
+						<dd>{contextText(active.contextWindow)}</dd>
+						<dt>{t("models.price")}</dt>
+						<dd>{priceText(active.price)}</dd>
+					</dl>
 					{thinks(active) && (
 						<>
+							<hr className="pop-sep" />
+							<span className="b">{t("models.thinkingLevel")}</span>
 							<fieldset className="seg" aria-label={t("models.thinkingLevel")}>
 								{active.thinkingLevels.map((level) => (
 									<button
@@ -205,45 +261,39 @@ export function ModelMenu({
 							<span className="xs faint">{t("models.thinkingHint")}</span>
 						</>
 					)}
-				</div>
-			)}
-			<div className="row wrap mm-sec mm-line">
-				<span className="xs faint grow">
-					{t(
-						target.kind === "session"
-							? "models.enterSession"
-							: target.kind === "new"
-								? "models.enterNew"
-								: "models.enterDefault",
+					{target.kind !== "default" && (
+						<>
+							<hr className="pop-sep" />
+							<button
+								type="button"
+								className="btn sm"
+								disabled={same(active, defaultModel)}
+								onClick={() => {
+									request("models.setDefault", { model: { provider: active.provider, id: active.id } }).catch(
+										showError,
+									);
+								}}
+							>
+								{t("models.setDefault")}
+							</button>
+						</>
 					)}
-				</span>
-				{target.kind !== "default" && (
-					<button
-						type="button"
-						className="btn sm"
-						disabled={!active || same(active, defaultModel)}
-						onClick={() => {
-							if (!active) return;
-							request("models.setDefault", { model: { provider: active.provider, id: active.id } }).catch(
-								showError,
-							);
-						}}
-					>
-						{t("models.setDefault")}
-					</button>
-				)}
-				<button
-					type="button"
-					className="btn sm ghost"
-					onClick={() => {
-						onClose();
-						actions.signIn();
-					}}
-				>
-					{t("models.signInMore")}
-				</button>
-			</div>
+				</section>
+			)}
 		</Popover>
+	);
+}
+
+// The card's distance from the list, and from the window's edges.
+const CARD_GAP = 6;
+const CARD_MARGIN = 8;
+
+function Ability({ label }: { label: string }) {
+	return (
+		<span className="mm-able">
+			<CircleCheck size={15} strokeWidth={1.8} aria-hidden="true" />
+			{label}
+		</span>
 	);
 }
 

@@ -31,7 +31,7 @@ import {
 import { goalWorks, type SessionActivity } from "../shared/app-shell.ts";
 import type { BrowserState } from "../shared/browser.ts";
 import type { ReviewComment } from "../shared/changes.ts";
-import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
+import type { ApprovalState, ApprovalTier, Decision, StartApproval } from "../shared/decisions.ts";
 import type { ExtensionIssue } from "../shared/extensions.ts";
 import type { FilesState, LineRange } from "../shared/files.ts";
 import {
@@ -208,10 +208,24 @@ export class SessionHost {
 		return this.sessions.get(id)?.stream;
 	}
 
-	/** Starts a new session in a folder of a workspace, with `model` or the default model, and returns its id. */
-	async create(workspaceId: string, cwd: string, model: ModelRef | null = null): Promise<string> {
+	/**
+	 * Starts a new session in a folder of a workspace, with `model` or the default model and in the approval mode
+	 * `approval` picks (the default mode without one), and returns its id.
+	 */
+	async create(
+		workspaceId: string,
+		cwd: string,
+		model: ModelRef | null = null,
+		approval: StartApproval = { tier: null, plan: false },
+	): Promise<string> {
+		// Refused before the session exists, so a refusal leaves none behind.
+		if (approval.tier === "yolo" && !this.options.trusted(cwd)) {
+			throw new Error("Full access is for trusted projects only.");
+		}
 		const id = await this.start(workspaceId, cwd, SessionManager.create(cwd));
 		if (model) await this.setModel(id, model);
+		if (approval.tier) this.setApprovalMode(id, approval.tier);
+		if (approval.plan) this.setApprovalMode(id, "plan");
 		return id;
 	}
 

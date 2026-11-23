@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { launch, send, startSession, transcript } from "./helpers.ts";
+import { launch, openWorkspace, send, startSession, transcript } from "./helpers.ts";
 
 // A 1×1 PNG.
 const PIXEL = Buffer.from(
@@ -93,6 +93,27 @@ test("＋ attaches files and starts a prompt template; images go to the model, w
 	await expect(page.getByText("faux-think can't read images; it will see a placeholder")).toBeVisible();
 	await attachments(page).getByRole("button", { name: "Remove dropped.png" }).click();
 	await expect(page.getByText(/can't read images/)).toBeHidden();
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("shows where dragged files go while they are over the window", async () => {
+	const { page, errors, close } = await launch();
+	await openWorkspace(page);
+	const drag = (type: string) =>
+		page.evaluate((name) => {
+			const data = new DataTransfer();
+			data.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
+			document.body.dispatchEvent(new DragEvent(name, { dataTransfer: data, bubbles: true, cancelable: true }));
+		}, type);
+	await drag("dragenter");
+	await expect(page.getByText("Drop files here to attach")).toBeVisible();
+	await drag("dragleave");
+	await expect(page.getByText("Drop files here to attach")).toBeHidden();
+	await drag("dragenter");
+	await drag("drop");
+	await expect(page.getByText("Drop files here to attach")).toBeHidden();
+	await expect(attachments(page).getByText("notes.txt")).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
 });
