@@ -8,7 +8,9 @@
 // the review comments of its Changes pane, its terminal tabs, its browser tabs and dev servers, and its Files pane's
 // folder and file; sessions get the desktop's own tools (`show_pane`, the terminal and the browser tools) next to the
 // CLI's built-in extensions. What a session's extensions report (load errors, conflicts, errors in their handlers, UI
-// the desktop cannot host) and the MCP tools they registered are read here for the settings pages.
+// the desktop cannot host) and the MCP tools they registered are read here for the settings pages. The session tree
+// (labels, moving to another point with a branch summary), the goal (`/goal`, followed through its status line) and
+// loops (`/loop`) go through what the SDK and the CLI's extensions offer hosts.
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -31,6 +33,16 @@ import type { ReviewComment } from "../shared/changes.ts";
 import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
 import type { ExtensionIssue } from "../shared/extensions.ts";
 import type { FilesState, LineRange } from "../shared/files.ts";
+import {
+	type GoalBudgets,
+	type GoalCommand,
+	type GoalState,
+	goalBudgets,
+	goalFromStatus,
+	goalMessage,
+	NO_GOAL,
+	readGoalCommand,
+} from "../shared/goal.ts";
 import type {
 	DecisionAnswer,
 	ForkPoint,
@@ -38,8 +50,10 @@ import type {
 	SessionDetails,
 	SessionState,
 	SlashCommand,
+	TreeNavigation,
 	UndoResult,
 } from "../shared/ipc.ts";
+import { type LoopSchedule, type LoopsState, loopMaxAgeDays, loopMessage, readLoopCommand } from "../shared/loops.ts";
 import type { CacheWarming, CatalogRefresh, ModelRef, ModelSummary, ThinkingLevel } from "../shared/models.ts";
 import type { AgentPane, BuiltPane, PanelState } from "../shared/panes.ts";
 import {
@@ -51,6 +65,7 @@ import {
 	type SessionQueue,
 	type SessionSnapshot,
 } from "../shared/session.ts";
+import type { SessionTree } from "../shared/session-tree.ts";
 import type { StringKey } from "../shared/strings.ts";
 import type { ShellChoice, ShellKind } from "../shared/terminals.ts";
 import type { BrowserService, BrowserSessionContext } from "./browser-service.ts";
@@ -69,6 +84,7 @@ import { samePath } from "./paths.ts";
 import { addComment, type NewComment, removeComment, reviewMessage } from "./review.ts";
 import { firstLine } from "./session-catalog.ts";
 import { cacheWarmingState, measureEntries, sessionUsage } from "./session-details.ts";
+import { entryCopyText, readTree, treeFilter } from "./session-tree.ts";
 import { fastModel, SideTask } from "./side-task.ts";
 import { Stream } from "./streams.ts";
 import { SubagentLogs } from "./subagents.ts";
@@ -126,6 +142,8 @@ export interface OpenSession {
 	state: SessionState;
 	/** The last time a run started or ended, in milliseconds since the epoch. */
 	active: number;
+	/** Its messages, counted as the SDK counts a session file's: the catalog's count of an open file lags behind. */
+	messageCount: number;
 }
 
 /** The sessions open in this app, by SDK session id. */
@@ -207,11 +225,78 @@ export class SessionHost {
 			.catch(() => {});
 	}
 
-	/** Cancels a compaction or a retry the session waits for. */
+	/** Cancels a compaction, a branch summary or a retry the session waits for. */
 	cancelActivity(id: string): void {
 		const session = this.require(id).session;
-		if (session.isCompacting) session.abortCompaction();
+		if (session.isCompacting) {
+			session.abortCompaction();
+			session.abortBranchSummary();
+		}
 		if (session.isRetrying) session.abortRetry();
+	}
+
+	/** The session file's tree, with the Tree view's starting filter and whether it asks about branch summaries. */
+	tree(id: string): SessionTree {
+		const session = this.require(id).session;
+		return readTree(session.sessionManager, {
+			filter: treeFilter(session.settingsManager.getTreeFilterMode()),
+			skipSummaryQuestion: session.settingsManager.getBranchSummarySkipPrompt(),
+		});
+	}
+
+	/** Labels an entry of the session's tree, or removes its label, as the CLI's tree does. */
+	setLabel(id: string, entryId: string, label: string | null): void {
+		this.require(id).session.sessionManager.appendLabelChange(entryId, label ?? undefined);
+	}
+
+	/** Moves the session to another point of its tree, as the CLI's `/tree` does. */
+	navigateTree(id: string, entryId: string, summary: { instructions: string | null } | null): Promise<TreeNavigation> {
+		return this.require(id).navigateTree(entryId, summary);
+	}
+
+	/** The whole text of an entry of the session's tree, for Copy. */
+	entryText(id: string, entryId: string): string {
+		const entry = this.require(id).session.sessionManager.getEntry(entryId);
+		const text = entry ? entryCopyText(entry) : null;
+		if (text === null) throw new Error("This entry has no text to copy.");
+		return text;
+	}
+
+	/** What Esc twice on an empty message box does in the session. */
+	doubleEscape(id: string): "tree" | "fork" | "none" {
+		return this.require(id).session.settingsManager.getDoubleEscapeAction();
+	}
+
+	/** Runs a `/goal` command in the session. */
+	goal(id: string, command: GoalCommand): void {
+		this.require(id).send(goalMessage(command), [], "steer");
+	}
+
+	/** Hides a goal that is complete. */
+	dismissGoal(id: string): void {
+		this.require(id).dismissGoal();
+	}
+
+	/** The budgets the session's settings give new goals. */
+	goalBudgets(id: string): GoalBudgets {
+		return goalBudgets(this.require(id).session.settingsManager.getSettings().goals ?? {});
+	}
+
+	/** Starts a loop with `/loop`; the cron extension runs it now and then on its schedule. */
+	loop(id: string, prompt: string, schedule: LoopSchedule): void {
+		if (schedule.kind === "self-paced" && prompt.trim() === "")
+			throw new Error("A loop Diffra paces needs a prompt.");
+		this.require(id).send(loopMessage(prompt, schedule), [], "steer");
+	}
+
+	/** Lists the session's loops into its transcript, or cancels them all. */
+	loopCommand(id: string, command: "list" | "clear"): void {
+		this.require(id).send(`/loop ${command}`, [], "steer");
+	}
+
+	/** Whether an open session runs loops and has scheduled one; null for a session that is not open. */
+	loops(id: string): LoopsState | null {
+		return this.sessions.get(id)?.loopsState() ?? null;
 	}
 
 	/** Restores the files a turn changed, unless the SDK refuses; paths come back relative to the session's folder. */
@@ -785,6 +870,13 @@ class HostedSession {
 	private runState: "idle" | "running" | "failed" = "idle";
 	private active = Date.now();
 	private unsubscribe: (() => void) | undefined;
+	// The goal as its status line and this app run's own `/goal` commands tell it, and the objective this app run set.
+	private goal: GoalState = NO_GOAL;
+	private objective: string | null = null;
+	// The objective of a `/goal set` or `/goal edit` that runs: it is the goal's once the extension updates its status.
+	private pendingObjective: string | null = null;
+	// Whether a loop was scheduled in the session this app run (`/loop`, `cron_create`, `loop_wakeup`) and not cleared.
+	private scheduled = false;
 	// Messages sent while the context is being compacted, oldest first.
 	private readonly held: Array<{
 		text: string;
@@ -871,6 +963,7 @@ class HostedSession {
 			title: this.title,
 			state: this.state(),
 			active: this.active,
+			messageCount: this.session.sessionManager.getEntries().filter((entry) => entry.type === "message").length,
 		};
 	}
 
@@ -889,7 +982,10 @@ class HostedSession {
 				ask: (spec, options) => this.decisions.ask(spec, options),
 				notify: (message, level) => this.notice(level, message),
 				trusted: () => this.trusted(),
-				status: (key, text) => this.publish(this.displays.setStatus(key, text)),
+				status: (key, text) => {
+					this.publish(this.displays.setStatus(key, text));
+					if (key === GOAL_STATUS) this.followGoal(this.snapshot.statuses.find((status) => status.key === key));
+				},
 				widget: (key, lines) => this.publish(this.displays.setWidget(key, lines)),
 				unsupported: (what, key) => this.addProblem({ kind: "desktop", what, key }),
 			}),
@@ -1122,11 +1218,56 @@ class HostedSession {
 			this.publish({ kind: "queue", queue: this.queueState() });
 			return;
 		}
+		const objective = attachments.length === 0 ? this.expectGoal(text) : null;
+		if (attachments.length === 0) this.expectLoops(text);
 		const images = attachments.map((image) => ({ type: "image" as const, ...image }));
 		// prompt() resolves when the run ends; a refusal (no model) goes into the transcript.
-		this.session.prompt(text, { streamingBehavior, images }).catch((error: unknown) => {
-			this.notice("error", error instanceof Error ? error.message : String(error));
-		});
+		this.session
+			.prompt(text, { streamingBehavior, images })
+			.catch((error: unknown) => {
+				this.notice("error", error instanceof Error ? error.message : String(error));
+			})
+			.finally(() => {
+				if (objective !== null && this.pendingObjective === objective) this.pendingObjective = null;
+			});
+	}
+
+	/** Moves the session to another point of its tree; a run that goes on stops first, as in the CLI. */
+	async navigateTree(entryId: string, summary: { instructions: string | null } | null): Promise<TreeNavigation> {
+		const session = this.session;
+		if (entryId === session.sessionManager.getLeafId()) return { kind: "here" };
+		if (session.isStreaming) await session.abort();
+		if (session.isCompacting) throw new Error(this.options.t("tree.busy"));
+		try {
+			const result = await session.navigateTree(entryId, {
+				summarize: summary !== null,
+				customInstructions: summary?.instructions ?? undefined,
+			});
+			if (result.cancelled) return { kind: "cancelled" };
+			this.publish({ kind: "reset", snapshot: this.read() });
+			this.title = this.titleFromSession();
+			this.options.onChange();
+			return { kind: "moved", text: result.editorText ?? null };
+		} finally {
+			// Messages sent while the branch was summarized waited for it, as for a compaction.
+			this.sendHeld();
+		}
+	}
+
+	/** Hides a complete goal. */
+	dismissGoal(): void {
+		if (this.goal.kind !== "goal" || this.goal.status !== "complete") return;
+		this.objective = null;
+		this.changeGoal(NO_GOAL);
+	}
+
+	/** Whether the session runs loops, as its settings and extensions say. */
+	loopsState(): LoopsState {
+		if (!this.session.extensionRunner.getCommand("loop")) return { kind: "off", reason: "extension" };
+		const experimental = this.session.settingsManager.getSettings().experimental;
+		if (experimental?.cron === false || process.env.DIFFRA_DISABLE_CRON) return { kind: "off", reason: "setting" };
+		const maxAgeDays = loopMaxAgeDays(process.env.DIFFRA_CRON_MAX_AGE_DAYS, experimental?.cronRecurringMaxAgeDays);
+		return { kind: "on", maxAgeDays, scheduled: this.scheduled };
 	}
 
 	async dispose(): Promise<void> {
@@ -1145,6 +1286,10 @@ class HostedSession {
 	private async rebind(): Promise<void> {
 		this.decisions.dismissAll();
 		this.displays.clear();
+		// The replaced session's extensions are gone, and their loops with them; its goal shows again when its status does.
+		this.goal = NO_GOAL;
+		this.scheduled = false;
+		if (this.session.sessionId !== this.id) this.objective = null;
 		this.problems = [];
 		this.side?.dispose();
 		this.side = undefined;
@@ -1174,6 +1319,59 @@ class HostedSession {
 		this.title = this.titleFromSession();
 		this.options.onChange();
 		this.reportDiagnostics();
+	}
+
+	// Sends what waited for a compaction or a branch summary to end.
+	private sendHeld(): void {
+		if (this.held.length === 0 || this.session.isCompacting) return;
+		const held = this.held.splice(0);
+		for (const message of held) this.send(message.text, message.attachments, message.streamingBehavior);
+		this.publish({ kind: "queue", queue: this.queueState() });
+	}
+
+	// A `/goal` message: a set or edit names the objective the goal will have, a clear ends the goal here at once (the
+	// status line going away after a clear is no completion). Returns the objective it waits for.
+	private expectGoal(text: string): string | null {
+		const command = readGoalCommand(text);
+		if (command?.kind === "clear") {
+			this.objective = null;
+			this.changeGoal(NO_GOAL);
+		}
+		if (command?.kind !== "set" && command?.kind !== "edit") return null;
+		this.pendingObjective = command.objective;
+		return command.objective;
+	}
+
+	private expectLoops(text: string): void {
+		const command = readLoopCommand(text);
+		if (command?.kind === "schedule") this.setScheduled(true);
+		if (command?.kind === "clear") this.setScheduled(false);
+	}
+
+	private setScheduled(scheduled: boolean): void {
+		if (this.scheduled === scheduled) return;
+		this.scheduled = scheduled;
+		this.publish({ kind: "loops", loops: this.loopsState() });
+	}
+
+	// The goal extension changed its status line: a set or edit this app run sent made the objective the goal's, and a
+	// goal that appears without one (restored when the session opened, or set by a plan's approval) has none known.
+	private followGoal(status: { text: string } | undefined): void {
+		if (status !== undefined && this.pendingObjective !== null) {
+			this.objective = this.pendingObjective;
+			this.pendingObjective = null;
+		} else if (status !== undefined && (this.goal.kind === "none" || this.goal.status === "complete")) {
+			this.objective = null;
+		}
+		const goal = goalFromStatus(status?.text ?? null, this.goal, this.objective);
+		if (goal.kind === "none") this.objective = null;
+		this.changeGoal(goal);
+	}
+
+	private changeGoal(goal: GoalState): void {
+		if (JSON.stringify(goal) === JSON.stringify(this.goal)) return;
+		this.goal = goal;
+		this.publish({ kind: "goal", goal });
 	}
 
 	private notice(level: NoticeLevel, text: string): void {
@@ -1211,11 +1409,10 @@ class HostedSession {
 		this.subagents.map(event);
 		this.followMonitor(event);
 		// The SDK takes messages again once compaction_end is out (it clears its state before the event).
-		if (event.type === "compaction_end" && this.held.length > 0) {
-			const held = this.held.splice(0);
-			for (const message of held) this.send(message.text, message.attachments, message.streamingBehavior);
-			this.publish({ kind: "queue", queue: this.queueState() });
-		}
+		if (event.type === "compaction_end") this.sendHeld();
+		// The cron extension's tools schedule loops for the model.
+		if (event.type === "tool_execution_end" && !event.isError && LOOP_TOOLS.has(event.toolName))
+			this.setScheduled(true);
 		// Extensions and commands can switch the model too; the SDK sends no event for that.
 		if (event.type === "thinking_level_changed" || event.type === "agent_start" || event.type === "agent_settled") {
 			this.publishModel();
@@ -1293,6 +1490,8 @@ class HostedSession {
 			terminals: this.terminals.state(),
 			browser: this.browserState(),
 			files: this.filesState,
+			goal: this.goal,
+			loops: this.loopsState(),
 		};
 	}
 
@@ -1363,6 +1562,10 @@ class HostedSession {
 
 // Handler errors and unsupported UI calls one session keeps for the issues list.
 const PROBLEM_LIMIT = 20;
+
+// The goals extension's status key, and the cron extension's tools that schedule loops.
+const GOAL_STATUS = "goal";
+const LOOP_TOOLS = new Set(["cron_create", "loop_wakeup"]);
 
 // Diffra wants to open a page of a site the workspace does not allow: Deny, Always for the site, or Allow once.
 function siteSpec(url: string, site: string): DecisionSpec<"once" | "always" | "deny"> {

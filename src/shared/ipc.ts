@@ -27,6 +27,8 @@ import {
 	ResourceToggleSchema,
 } from "./extensions.ts";
 import type { FilesChange, FilesWatch, FileView, FolderListing } from "./files.ts";
+import type { GoalBudgets } from "./goal.ts";
+import { LOOP_UNITS, type LoopsState } from "./loops.ts";
 import {
 	type CatalogRefresh,
 	CUSTOM_APIS,
@@ -45,6 +47,7 @@ import type {
 	SubagentEvent,
 	SubagentLog,
 } from "./session.ts";
+import type { SessionTree } from "./session-tree.ts";
 import {
 	DEFAULT_TRUST,
 	DesktopChangeSchema,
@@ -179,6 +182,29 @@ const PageBoundsSchema = Type.Object({
 	width: Type.Number({ minimum: 0, maximum: 20_000 }),
 	height: Type.Number({ minimum: 0, maximum: 20_000 }),
 });
+
+// A goal's objective: text that says what done looks like; the goals extension sends it again every turn.
+const Objective = Type.String({ minLength: 1, maxLength: 10_000, pattern: "\\S" });
+
+/** What the goal bar and the goal dialog ask the goals extension, as `/goal` commands. */
+export const GoalCommandSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("set"), objective: Objective }),
+	Type.Object({ kind: Type.Literal("edit"), objective: Objective }),
+	Type.Object({ kind: Type.Literal("pause") }),
+	Type.Object({ kind: Type.Literal("resume") }),
+	Type.Object({ kind: Type.Literal("clear") }),
+]);
+
+/** How a new loop comes back: every so many minutes, hours or days, when Diffra decides, or autonomously. */
+export const LoopScheduleSchema = Type.Union([
+	Type.Object({
+		kind: Type.Literal("every"),
+		count: Type.Integer({ minimum: 1, maximum: 100_000 }),
+		unit: Type.Enum([...LOOP_UNITS]),
+	}),
+	Type.Object({ kind: Type.Literal("self-paced") }),
+	Type.Object({ kind: Type.Literal("autonomous") }),
+]);
 
 /** A window's answer to an open decision; `dismiss` gives the default answer (Esc: deny, keep planning). */
 export const DecisionAnswerSchema = Type.Union([
@@ -330,6 +356,49 @@ export const requestSchemas = {
 	"session.removeComment": Type.Object({ sessionId: Id, commentId: Id }),
 	/** Sends the review comments not sent yet to Diffra as one message. */
 	"session.sendComments": SessionId,
+	/** The session file's tree: its entries with their labels, and the entry the session is at. */
+	"session.tree": SessionId,
+	/** Labels an entry of the tree, or removes its label with null. */
+	"session.setLabel": Type.Object({
+		sessionId: Id,
+		entryId: Id,
+		label: Type.Union([Type.String({ minLength: 1, maxLength: 200 }), Type.Null()]),
+	}),
+	/**
+	 * Moves the session to another point of its tree, summarizing the branch it leaves or not; a run that goes on
+	 * stops first. A user message's text comes back for the composer.
+	 */
+	"session.navigateTree": Type.Object({
+		sessionId: Id,
+		entryId: Id,
+		summary: Type.Union([
+			Type.Object({ kind: Type.Literal("none") }),
+			Type.Object({ kind: Type.Literal("summarize"), instructions: Type.Union([AnswerText, Type.Null()]) }),
+		]),
+	}),
+	/** Copies the whole text of an entry of the tree. */
+	"session.copyEntry": Type.Object({ sessionId: Id, entryId: Id }),
+	/** What Esc twice on an empty message box does, as the CLI's `doubleEscapeAction` setting says. */
+	"session.doubleEscape": SessionId,
+	/** Runs a `/goal` command in the session. */
+	"session.goal": Type.Object({ sessionId: Id, command: GoalCommandSchema }),
+	/** Hides a goal that is complete. */
+	"session.dismissGoal": SessionId,
+	/** The budgets the settings give new goals. */
+	"session.goalBudgets": SessionId,
+	/** Starts a loop with `/loop`: it runs now, then on its schedule. */
+	"session.loop": Type.Object({
+		sessionId: Id,
+		prompt: Type.String({ maxLength: 10_000 }),
+		schedule: LoopScheduleSchema,
+	}),
+	/** Lists the session's loops into its transcript (`/loop list`), or cancels them all (`/loop clear`). */
+	"session.loopCommand": Type.Object({
+		sessionId: Id,
+		command: Type.Union([Type.Literal("list"), Type.Literal("clear")]),
+	}),
+	/** Whether an open session runs loops and has scheduled one; null for a session that is not open. */
+	"session.loops": SessionId,
 	/** Puts text (such as `@src/todo.js:19`) into the session's message box in the windows that show it. */
 	"session.mention": Type.Object({ sessionId: Id, text: Type.String({ minLength: 1, maxLength: 5000 }) }),
 	/** Opens a pane in the session's panel and shows it. */
@@ -758,6 +827,12 @@ export type UndoRefusal =
 /** What undoing a turn did; a refusal names the files that caused it, relative to the session's folder. */
 export type UndoResult = { kind: "undone" } | { kind: "refused"; reason: UndoRefusal; paths: string[] };
 
+/**
+ * What moving to another point of the tree did: the session moved (with a user message's text for the composer), it
+ * was already there, or the branch summary was cancelled.
+ */
+export type TreeNavigation = { kind: "moved"; text: string | null } | { kind: "here" } | { kind: "cancelled" };
+
 /** A user message a session can be forked before. */
 export interface ForkPoint {
 	entryId: string;
@@ -856,6 +931,17 @@ export interface RequestResults {
 	"session.removeComment": null;
 	"session.sendComments": null;
 	"session.mention": null;
+	"session.tree": SessionTree;
+	"session.setLabel": null;
+	"session.navigateTree": TreeNavigation;
+	"session.copyEntry": null;
+	"session.doubleEscape": "tree" | "fork" | "none";
+	"session.goal": null;
+	"session.dismissGoal": null;
+	"session.goalBudgets": GoalBudgets;
+	"session.loop": null;
+	"session.loopCommand": null;
+	"session.loops": LoopsState | null;
 	"panel.open": null;
 	"panel.close": null;
 	"panel.toggle": null;

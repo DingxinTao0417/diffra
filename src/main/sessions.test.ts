@@ -98,6 +98,19 @@ describe("SessionDirectory", () => {
 		expect(directory.snapshot().sessions.find((session) => session.id === old.id)?.archivedAt).toBeNull();
 	});
 
+	it("counts an open session's messages, not the catalog's count from before it opened", async () => {
+		const { directory, workspace, host } = setup();
+		const id = await directory.create(workspace.id, { kind: "local" }, null);
+		expect(directory.snapshot().sessions.find((session) => session.id === id)?.messageCount).toBe(0);
+		host.prompt(id, "Current work");
+		await vi.waitFor(() => expect(host.list()[0]?.title).toBe("Current work"), { timeout: 4_000 });
+		await vi.waitFor(() => expect(host.list()[0]?.state).toBe("idle"), { timeout: 4_000 });
+		// The system prompt, the message and the reply, as the SDK counts the file's messages.
+		const listed = (await SessionManager.list(folder)).find((info) => info.id === id);
+		expect(listed?.messageCount).toBe(3);
+		expect(directory.snapshot().sessions.find((session) => session.id === id)?.messageCount).toBe(3);
+	});
+
 	it("marks a session unread when its run ends unseen, and read when a window shows it", async () => {
 		const { directory, workspace, host } = setup();
 		const id = await directory.create(workspace.id, { kind: "local" }, null);

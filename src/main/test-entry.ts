@@ -143,6 +143,26 @@ const CODE = [
 	"```",
 ].join("\n");
 
+// A goal turn's answer after its command: long enough (about two seconds) to see the goal active and pause it.
+const GOAL_ANSWER = Array.from({ length: 24 }, (_, line) => `Goal work, step ${line + 1}.`).join("\n");
+
+// The goal checker's verdict, with a reason long enough to stream for a moment, so the goal shows as checking.
+const VERDICT = JSON.stringify({
+	decision: "accept",
+	reason: Array.from({ length: 30 }, () => "The listed files prove the objective.").join(" "),
+});
+
+// The objective of a goal's continuation turn, as the goals extension writes it into the turn's prompt.
+function goalObjective(prompt: string): string | undefined {
+	if (!prompt.startsWith("Continue working on the active Goal.")) return undefined;
+	const data = /<goal_runtime_data>(.*?)<\/goal_runtime_data>/s.exec(prompt)?.[1];
+	if (!data) return "";
+	const parsed: unknown = JSON.parse(data);
+	return typeof parsed === "object" && parsed !== null && "objective" in parsed && typeof parsed.objective === "string"
+		? parsed.objective
+		: "";
+}
+
 // "flaky" fails with an overload every other time it is asked, so the SDK retries it once.
 let flakyCalls = 0;
 
@@ -160,8 +180,9 @@ let flakyCalls = 0;
  * while, "fail" fails. A tool's result is answered with what it said (slowly when the message ends in
  * "slowly"), a message with images with how many it got. Explain's side request gets an explanation, unless the
  * call it explains is "run unexplainable", a compaction's request gets a summary, and a commit message draft
- * "feat: list done todos". The reminders plan mode adds after the conversation, and the prompt patches after it,
- * are skipped.
+ * "feat: list done todos". A goal's turns run a command (their evidence) and answer for about two seconds; a goal whose
+ * objective says "finish" proposes that it is complete, and the goal checker accepts every proposal. The reminders
+ * plan mode adds after the conversation, and the prompt patches after it, are skipped.
  */
 function respond(context: TranscriptContext): AssistantMessage {
 	const system = context.messages.find((message) => message.role === "system");
@@ -180,10 +201,14 @@ function respond(context: TranscriptContext): AssistantMessage {
 		return fauxAssistantMessage(SUMMARY);
 	}
 	if (system && text(system.content) === COMMIT_MESSAGE_PROMPT) return fauxAssistantMessage("feat: list done todos");
+	if (system && text(system.content).startsWith("You are the independent verifier of a Goal")) {
+		return fauxAssistantMessage(VERDICT);
+	}
 	if (last?.role === "toolResult") {
 		const result = text(last.content).trim();
 		const asked = context.messages.findLast((message) => message.role === "user");
 		if (asked && text(asked.content).trimEnd().endsWith(" slowly")) return fauxAssistantMessage(SLOW_ANSWER);
+		if (asked && goalObjective(text(asked.content)) !== undefined) return fauxAssistantMessage(GOAL_ANSWER);
 		const turn = context.messages.slice(context.messages.findLastIndex((message) => message.role === "user") + 1);
 		if (turn.some((message) => message.role === "toolResult" && message.toolName === "todo_write")) {
 			return fauxAssistantMessage("Steps done.");
@@ -200,6 +225,12 @@ function respond(context: TranscriptContext): AssistantMessage {
 	if (images > 0) return fauxAssistantMessage(`Echo: ${prompt} · ${images === 1 ? "1 image" : `${images} images`}`);
 	const call = (name: string, args: JsonObject) =>
 		fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+	const objective = goalObjective(prompt);
+	if (objective !== undefined) {
+		if (objective.includes("finish"))
+			return call("update_goal", { status: "complete", reason: "ls shows the files." });
+		return call("bash", { command: "echo goal step" });
+	}
 	if (prompt === "steps") {
 		return fauxAssistantMessage(
 			STEPS.map(([name, args]) => fauxToolCall(name, args)),

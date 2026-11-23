@@ -2,7 +2,7 @@
 // archived sessions and Import JSONL; its rows also make Settings › Archived sessions.
 import type { ReactNode } from "react";
 import type { SessionSummary, Workspace, WorkspacesSnapshot } from "../../shared/ipc.ts";
-import { LIST_TABS, type ListTab, listSessions } from "../../shared/session-list.ts";
+import { LIST_TABS, type ListTab, listSessions, type RowTime, rowTime } from "../../shared/session-list.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
@@ -98,10 +98,7 @@ export function SessionRows({
 								{t("list.row", {
 									workspace: workspace?.name ?? "",
 									count: String(session.messageCount),
-									when:
-										session.archivedAt === null
-											? ago(session.modified, now, t)
-											: t("list.archivedAgo", { when: ago(session.archivedAt, now, t) }),
+									when: rowTimeText(rowTime(session, now), now, t),
 								})}
 							</span>
 						</button>
@@ -128,4 +125,15 @@ export function RestoreButton({ session }: { session: SessionSummary }) {
 			{t("menu.session.restore")}
 		</button>
 	);
+}
+
+function rowTimeText(time: RowTime, now: number, t: ReturnType<typeof useT>): string {
+	switch (time.kind) {
+		case "modified":
+			return ago(time.at, now, t);
+		case "archived":
+			return t("list.archivedAgo", { when: ago(time.at, now, t) });
+		case "archived-now":
+			return t("list.archivedNow");
+	}
 }

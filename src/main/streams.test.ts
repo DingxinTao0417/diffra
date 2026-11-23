@@ -135,6 +135,8 @@ describe("Stream", () => {
 			terminals: { tabs: [], active: null, unseen: [] },
 			browser: { tabs: [], active: null, servers: [], launch: { kind: "missing" as const } },
 			files: { file: null, pointed: null },
+			goal: { kind: "none" as const },
+			loops: { kind: "off" as const, reason: "extension" as const },
 		};
 		const stream = new Stream("session", "s-1", () => snapshot);
 		const a = target(1);

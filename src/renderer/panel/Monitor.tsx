@@ -1,11 +1,14 @@
-// Monitor: what goes on in a session besides its transcript. The goal (the goal extension's status), the latest
-// plan, the environment (what the session's turns changed, which opens Changes, where it runs, its branch with
-// Commit or push…, and the branch's pull request with its checks), the documents it
+// Monitor: what goes on in a session besides its transcript. The goal (its objective, or the goal extension's status;
+// it opens the goal), the latest plan, the environment (what the session's turns changed, which opens Changes, where
+// it runs, its branch with Commit or push…, and the branch's pull request with its checks), the documents it
 // made, its subagents (each opens its own view; one in the background can be stopped), its background commands
-// (with their output, and Stop), its browser tabs (each opens the Browser pane, and says when Diffra uses it), the
-// MCP servers and skills it used, the other statuses and widgets extensions show, and its context use and cost.
+// (with their output, and Stop), its loops (New loop, the cron extension's list in the transcript, Clear all), its
+// browser tabs (each opens the Browser pane, and says when Diffra uses it), the MCP servers and skills it used, the
+// other statuses and widgets extensions show, and its context use and cost.
 import { type CSSProperties, useEffect, useState } from "react";
-import type { ExtensionStatus, ExtensionWidget, TranscriptItem } from "../../shared/session.ts";
+import type { ExtensionStatus, ExtensionWidget, SessionSnapshot, TranscriptItem } from "../../shared/session.ts";
+import { GoalDialog } from "../dialogs/GoalDialog.tsx";
+import { LoopDialog } from "../dialogs/LoopDialog.tsx";
 import { useT } from "../i18n.tsx";
 import { cacheWarmingText, contextText } from "../models/model-text.ts";
 import { request } from "../request.ts";
@@ -46,19 +49,36 @@ export function Monitor({ sessionId, snapshot, summary, workspace, host }: PaneP
 	const branch = useBranch(sessionId, snapshot.running);
 	const local = !summary || !workspace || summary.cwd === workspace.folder;
 	const pages = snapshot.browser.tabs.filter((tab) => tab.url !== null);
+	const [goalOpen, setGoalOpen] = useState(false);
+	const known = snapshot.goal.kind === "goal" ? snapshot.goal : null;
 
 	return (
 		<div className="mon">
-			{goal && (
+			{(known || goal) && (
 				<section className="mon-s" aria-label={t("monitor.goal")}>
 					<span className="eyebrow">{t("monitor.goal")}</span>
-					<div className="mon-i">
+					<button
+						type="button"
+						className="mon-i link-row"
+						aria-label={t("monitor.openGoal")}
+						onClick={() => setGoalOpen(true)}
+					>
 						<span className="accent" aria-hidden="true">
 							◎
 						</span>
-						<span className="grow ell">{goal.text}</span>
-					</div>
+						<span className="grow ell">{known?.objective ?? goal?.text}</span>
+					</button>
 				</section>
+			)}
+			{goalOpen && (
+				<GoalDialog
+					sessionId={sessionId}
+					mode={known?.status === "complete" ? "set" : "edit"}
+					objective={known?.objective ?? null}
+					trusted={snapshot.approval.trusted}
+					onClose={() => setGoalOpen(false)}
+					report={host.report}
+				/>
 			)}
 			{plan && (
 				<section className="mon-s" aria-label={t("monitor.plan")}>
@@ -154,6 +174,7 @@ export function Monitor({ sessionId, snapshot, summary, workspace, host }: PaneP
 					))}
 				</section>
 			)}
+			<Loops sessionId={sessionId} snapshot={snapshot} host={host} />
 			{pages.length > 0 && (
 				<section className="mon-s" aria-label={t("monitor.browser")}>
 					<span className="eyebrow">{t("monitor.browser")}</span>
@@ -265,6 +286,59 @@ function AgentLine({
 				</button>
 			)}
 		</div>
+	);
+}
+
+// The session's loops: off (and why), or New loop, the list the cron extension prints into the transcript, Clear
+// all, and that a loop was scheduled; the extension tells hosts nothing more (C44).
+function Loops({
+	sessionId,
+	snapshot,
+	host,
+}: {
+	sessionId: string;
+	snapshot: SessionSnapshot;
+	host: PaneProps["host"];
+}) {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+	const loops = snapshot.loops;
+	const run = (command: "list" | "clear") => {
+		request("session.loopCommand", { sessionId, command }).catch(host.report);
+	};
+	return (
+		<section className="mon-s" aria-label={t("monitor.loops")}>
+			<span className="eyebrow">{t("monitor.loops")}</span>
+			{loops.kind === "off" ? (
+				<p className="note sm">{t(loops.reason === "setting" ? "loop.offSetting" : "loop.offExtension")}</p>
+			) : (
+				<>
+					{loops.scheduled && (
+						<div className="mon-i">
+							<span className="accent" aria-hidden="true">
+								↻
+							</span>
+							<span className="grow">{t("monitor.loopsScheduled")}</span>
+						</div>
+					)}
+					<div className="row wrap g4">
+						<button type="button" className="btn sm" onClick={() => setOpen(true)}>
+							{t("monitor.newLoop")}
+						</button>
+						<button type="button" className="btn ghost sm" onClick={() => run("list")}>
+							{t("monitor.listLoops")}
+						</button>
+						<button type="button" className="btn ghost sm" onClick={() => run("clear")}>
+							{t("monitor.clearLoops")}
+						</button>
+					</div>
+					<p className="xs faint">{t("loop.notice")}</p>
+					{open && (
+						<LoopDialog sessionId={sessionId} loops={loops} onClose={() => setOpen(false)} report={host.report} />
+					)}
+				</>
+			)}
+		</section>
 	);
 }
 

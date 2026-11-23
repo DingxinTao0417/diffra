@@ -161,6 +161,8 @@ describe("SessionHost", () => {
 				title: "read hello.txt",
 				state: "idle",
 				active: expect.any(Number),
+				// The system prompt, the message, the tool call, its result and the answer.
+				messageCount: 5,
 			},
 		]);
 		expect(changes).toHaveBeenCalled();
@@ -1429,5 +1431,200 @@ describe("SessionHost extensions", () => {
 		expect(await host.reloadResources(workspace.folder)).toEqual({ reloaded: 1, busy: 0 });
 		expect(await host.reloadResources(join(root, "elsewhere"))).toEqual({ reloaded: 0, busy: 0 });
 		expect(host.mcpState(id).tools).toHaveLength(1);
+	});
+});
+
+describe("SessionHost session tools", () => {
+	const text = (content: string | ReadonlyArray<{ type: string; text?: string }>) =>
+		typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
+
+	it("reads the tree with labels, and moves to another point with or without a branch summary", async () => {
+		const respond: FauxResponseFactory = (context) => {
+			const system = context.messages.find((message) => message.role === "system");
+			if (system && text(system.content).startsWith("You are a context summarization assistant")) {
+				return fauxAssistantMessage("## Goal\nTried the second idea.");
+			}
+			const last = context.messages.findLast((message) => message.role === "user");
+			return fauxAssistantMessage(`Echo: ${last ? text(last.content) : ""}`);
+		};
+		const { host } = start(Array.from({ length: 10 }, () => respond));
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "first idea");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Echo: first idea" }), {
+			timeout: 10_000,
+		});
+		await vi.waitFor(() => expect(view.current().running).toBe(false));
+		host.prompt(id, "second idea");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Echo: second idea" }), {
+			timeout: 10_000,
+		});
+		await vi.waitFor(() => expect(view.current().running).toBe(false));
+
+		const tree = host.tree(id);
+		expect(tree).toMatchObject({ filter: "default", skipSummaryQuestion: false });
+		const users = tree.entries.filter((entry) => entry.kind === "user");
+		expect(users.map((entry) => (entry.kind === "user" ? entry.text : ""))).toEqual(["first idea", "second idea"]);
+		const second = users[1];
+		if (!second) throw new Error("No second message.");
+		host.setLabel(id, second.id, "idea-2");
+		expect(host.tree(id).entries.find((entry) => entry.id === second.id)).toMatchObject({
+			label: "idea-2",
+			labelAt: expect.any(Number),
+		});
+		expect(host.entryText(id, second.id)).toBe("second idea");
+
+		// Back to before the second message: its text comes back for the box, and the transcript ends before it.
+		expect(await host.navigateTree(id, second.id, null)).toEqual({ kind: "moved", text: "second idea" });
+		const texts = shown(view.current()).map((item) =>
+			item.kind === "text" || item.kind === "user" ? item.text : item.kind,
+		);
+		expect(texts).toEqual(["first idea", "Echo: first idea"]);
+		const leaf = host.tree(id).leafId;
+		expect(await host.navigateTree(id, leaf ?? "", null)).toEqual({ kind: "here" });
+
+		// A new message makes a second branch; going back to the second reply summarizes the branch it leaves, and the
+		// summary is a row where the session now is.
+		host.prompt(id, "third idea");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Echo: third idea" }), {
+			timeout: 10_000,
+		});
+		await vi.waitFor(() => expect(view.current().running).toBe(false));
+		const reply = host
+			.tree(id)
+			.entries.find((entry) => entry.kind === "assistant" && entry.text === "Echo: second idea");
+		expect(await host.navigateTree(id, reply?.id ?? "", { instructions: null })).toEqual({
+			kind: "moved",
+			text: null,
+		});
+		expect(view.current().items.find((item) => item.kind === "summary")).toMatchObject({
+			source: "branch",
+			text: expect.stringContaining("Tried the second idea."),
+		});
+		expect(host.tree(id).entries.some((entry) => entry.kind === "branch-summary")).toBe(true);
+		expect(host.doubleEscape(id)).toBe("tree");
+	});
+
+	it("follows a goal through its status line: active, checking, complete with the objective it was set with", async () => {
+		const goals = builtInExtensions.filter(({ name }) => name === "goals");
+		const respond: FauxResponseFactory = (context) => {
+			const system = context.messages.find((message) => message.role === "system");
+			if (system && text(system.content).startsWith("You are the independent verifier of a Goal")) {
+				return fauxAssistantMessage(JSON.stringify({ decision: "accept", reason: "The listing shows it." }));
+			}
+			const last = context.messages.at(-1);
+			if (last?.role === "toolResult") return fauxAssistantMessage("Proposed.");
+			if (last && text(last.content).startsWith("Continue working on the active Goal.")) {
+				return fauxAssistantMessage([fauxToolCall("update_goal", { status: "complete", reason: "ls shows it." })], {
+					stopReason: "toolUse",
+				});
+			}
+			return fauxAssistantMessage("Noted.");
+		};
+		const { host } = start(
+			Array.from({ length: 20 }, () => respond),
+			goals,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(view.current().goal).toEqual({ kind: "none" });
+		host.goal(id, { kind: "set", objective: "List the folder" });
+		await vi.waitFor(() =>
+			expect(view.current().goal).toMatchObject({ kind: "goal", status: "active", objective: "List the folder" }),
+		);
+		await vi.waitFor(
+			() =>
+				expect(view.current().goal).toEqual({
+					kind: "goal",
+					status: "complete",
+					meters: "",
+					objective: "List the folder",
+				}),
+			{ timeout: 15_000 },
+		);
+		const statuses = view.events.flatMap((event) =>
+			event.kind === "goal" && event.goal.kind === "goal" ? [event.goal.status] : [],
+		);
+		expect(statuses).toContain("checking");
+		host.dismissGoal(id);
+		expect(view.current().goal).toEqual({ kind: "none" });
+		expect(host.goalBudgets(id)).toEqual({ tokens: 30_000_000, turns: null, minutes: null });
+	});
+
+	it("pauses and clears a goal typed in the box, keeping the objective it was set with", async () => {
+		const goals = builtInExtensions.filter(({ name }) => name === "goals");
+		const { host } = start(
+			Array.from({ length: 20 }, () => fauxAssistantMessage(SLOW)),
+			goals,
+			fauxProvider({ tokensPerSecond: 200 }),
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "/goal Keep going");
+		await vi.waitFor(() => expect(view.current().goal).toMatchObject({ status: "active", objective: "Keep going" }));
+		host.goal(id, { kind: "pause" });
+		await vi.waitFor(() => expect(view.current().goal).toMatchObject({ status: "paused", objective: "Keep going" }), {
+			timeout: 10_000,
+		});
+		host.goal(id, { kind: "clear" });
+		await vi.waitFor(() => expect(view.current().goal).toEqual({ kind: "none" }));
+		await host.abort(id);
+	});
+
+	it("starts loops with /loop, shows a loop's prompt as a system line, and clears them", async () => {
+		const cron = builtInExtensions.filter(({ name }) => name === "cron");
+		const { host } = start(
+			Array.from({ length: 10 }, () => fauxAssistantMessage("Checked.")),
+			cron,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(view.current().loops).toEqual({ kind: "on", maxAgeDays: 7, scheduled: false });
+		expect(() => host.loop(id, " ", { kind: "self-paced" })).toThrow("needs a prompt");
+		host.loop(id, "check the build", { kind: "every", count: 7, unit: "minutes" });
+		await vi.waitFor(() => expect(view.current().loops).toMatchObject({ scheduled: true }));
+		await vi.waitFor(
+			() =>
+				expect(view.current().items).toEqual(
+					expect.arrayContaining([
+						expect.objectContaining({ kind: "notice", text: expect.stringContaining("(*/6 * * * *)") }),
+						expect.objectContaining({ kind: "notice", text: "Loop: check the build" }),
+						expect.objectContaining({ kind: "text", text: "Checked." }),
+					]),
+				),
+			{ timeout: 10_000 },
+		);
+		host.loopCommand(id, "list");
+		await vi.waitFor(() =>
+			expect(view.current().items).toContainEqual(
+				expect.objectContaining({
+					kind: "notice",
+					text: expect.stringMatching(/^\w{8} — \*\/6 \* \* \* \* \(recurring\)/),
+				}),
+			),
+		);
+		host.loopCommand(id, "clear");
+		await vi.waitFor(() => expect(view.current().loops).toMatchObject({ scheduled: false }));
+		await vi.waitFor(() =>
+			expect(view.current().items).toContainEqual(
+				expect.objectContaining({ kind: "notice", text: "Cancelled 1 job." }),
+			),
+		);
+		expect(host.loops("not-open")).toBeNull();
+	});
+
+	it("says loops are off when a setting turns the cron extension off, or when it is not loaded", async () => {
+		writeFileSync(
+			join(root, "agent", "settings.json"),
+			JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1", experimental: { cron: false } }),
+		);
+		const cron = builtInExtensions.filter(({ name }) => name === "cron");
+		const { host } = start([], cron);
+		const id = await host.create(workspace.id, workspace.folder);
+		expect(host.loops(id)).toEqual({ kind: "off", reason: "setting" });
+		await host.dispose();
+		const without = start([]).host;
+		const other = await without.create(workspace.id, workspace.folder);
+		expect(without.loops(other)).toEqual({ kind: "off", reason: "extension" });
 	});
 });

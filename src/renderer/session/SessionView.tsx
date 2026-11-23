@@ -1,15 +1,17 @@
 // One session: its title bar (the session menu, New window, and Panel, which shows or hides the right panel), the
 // transcript (kept scrolled to the end while the user is there) and the composer, with the decision area:
-// approvals dock above the composer, questions and plans take its place. A subagent's view takes the
-// transcript's place. The right panel sits next to them unless it was popped out into its own window. Diffra
-// Desktop's own `/` commands run here; every other message goes to the session. File links in the transcript and
-// the panel open the session's Files pane, and the Files pane's Mention writes into the composer.
+// approvals dock above the composer, questions and plans take its place, and the goal bar sits over the box. A
+// subagent's view or the session's tree (Ctrl Shift T, or Esc twice on an empty box as the CLI's setting says)
+// takes the transcript's place. The right panel sits next to them unless it was popped out into its own window.
+// Diffra Desktop's own `/` commands run here; every other message goes to the session. File links in the transcript
+// and the panel open the session's Files pane, and the Files pane's Mention writes into the composer.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FileReference } from "../../shared/files.ts";
 import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
 import { DecisionArea } from "../decision/DecisionArea.tsx";
+import { GoalDialog } from "../dialogs/GoalDialog.tsx";
 import { useT } from "../i18n.tsx";
 import { modelControlText } from "../models/model-text.ts";
 import { Panel, type PanelHost, usePaneShortcuts } from "../panel/Panel.tsx";
@@ -23,23 +25,27 @@ import { Composer, type McpServersSource } from "./Composer.tsx";
 import { DESKTOP_COMMANDS, desktopCommand } from "./commands.ts";
 import { takeDraft } from "./drafts.ts";
 import { FileLinks } from "./file-links.ts";
+import { GoalBar } from "./GoalBar.tsx";
 import { mention, useMentions } from "./mentions.ts";
 import { SessionStatus } from "./SessionStatus.tsx";
 import { SubagentTitle, SubagentView } from "./SubagentView.tsx";
 import { Transcript } from "./Transcript.tsx";
+import { TreeTitle, TreeView } from "./Tree.tsx";
 
 // How close to the end counts as "at the end": new output then keeps the view there.
 const FOLLOW_DISTANCE = 80;
 
-/** `agentId` shows one of the session's subagents in the transcript's place. */
+/** `agentId` shows one of the session's subagents in the transcript's place, `tree` the session's tree. */
 export function SessionView({
 	summary,
 	workspace,
 	agentId,
+	tree,
 }: {
 	summary: SessionSummary;
 	workspace: Workspace | undefined;
 	agentId: string | null;
+	tree: boolean;
 }) {
 	const t = useT();
 	const actions = useActions();
@@ -55,11 +61,24 @@ export function SessionView({
 	}, []);
 	// What the Files pane mentioned last, for the composer to add; the number tells two mentions of one file apart.
 	const [inserted, setInserted] = useState<{ text: string; id: number } | null>(null);
+	const [goalDialog, setGoalDialog] = useState<"set" | "edit" | null>(null);
 	const movedTo = snapshot?.movedTo ?? null;
 	const sessionId = summary.id;
 	const detail = settings?.transcriptDetail ?? "normal";
 	usePaneShortcuts(sessionId, actions.report);
 	useMentions(sessionId, (text) => setInserted((old) => ({ text, id: (old?.id ?? 0) + 1 })));
+
+	// Ctrl Shift T (Cmd Shift T on macOS) opens the session's tree, as the session menu's Tree does.
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent) => {
+			const mod = window.diffra.platform === "darwin" ? event.metaKey : event.ctrlKey;
+			if (!mod || !event.shiftKey || event.key.toLowerCase() !== "t") return;
+			event.preventDefault();
+			actions.navigate({ kind: "tree", sessionId });
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [actions, sessionId]);
 
 	// The runtime now runs another session (a new one, or one it switched to): show that one instead.
 	useEffect(() => {
@@ -163,6 +182,21 @@ export function SessionView({
 	const stop = () => {
 		request("session.abort", { sessionId }).catch((error: unknown) => console.error(error));
 	};
+	// Esc twice on an empty box does what the CLI's `doubleEscapeAction` setting says: the tree, a fork, or nothing.
+	const doubleEscape = () => {
+		request("session.doubleEscape", { sessionId })
+			.then((action) => {
+				if (action === "tree") actions.navigate({ kind: "tree", sessionId });
+				if (action === "fork") actions.forkFrom(summary);
+			})
+			.catch(actions.report);
+	};
+	const backFromTree = (text: string | null) => {
+		// A user message's text goes back into the box unless something is typed there, as in the CLI.
+		if (text !== null && (typed.current ?? "").trim() === "") typed.current = text;
+		actions.navigate({ kind: "session", sessionId });
+	};
+	const goal = snapshot?.goal;
 	const model = snapshot?.model ?? null;
 	const modelControl = model && {
 		text: modelControlText(model, snapshot?.thinking ?? null, t),
@@ -186,7 +220,9 @@ export function SessionView({
 		<FileLinks.Provider value={openFile}>
 			<div className="session">
 				<header className="titlebar">
-					{agent?.kind === "agent" ? (
+					{tree ? (
+						<TreeTitle sessionTitle={title} onBack={() => backFromTree(null)} />
+					) : agent?.kind === "agent" ? (
 						<SubagentTitle sessionId={sessionId} sessionTitle={title} agent={agent} />
 					) : (
 						<>
@@ -237,7 +273,9 @@ export function SessionView({
 				</header>
 				<div className="session-body">
 					<div className="session-main">
-						{agentId !== null ? (
+						{tree ? (
+							<TreeView sessionId={sessionId} onLeave={backFromTree} />
+						) : agentId !== null ? (
 							agent?.kind === "agent" ? (
 								<SubagentView sessionId={sessionId} agent={agent} detail={detail} />
 							) : (
@@ -265,6 +303,18 @@ export function SessionView({
 									model={modelControl}
 									approval={approval}
 									dock={area ?? null}
+									goal={
+										goal?.kind === "goal" ? (
+											<GoalBar
+												sessionId={sessionId}
+												goal={goal}
+												onEdit={() => setGoalDialog("edit")}
+												report={actions.report}
+											/>
+										) : null
+									}
+									onGoal={() => setGoalDialog("set")}
+									onDoubleEscape={doubleEscape}
 									status={snapshot && <SessionStatus sessionId={sessionId} snapshot={snapshot} />}
 									replaced={first?.kind === "questions" || first?.kind === "plan"}
 									run={snapshot?.running ? { onQueue: send("session.followUp"), onStop: stop } : null}
@@ -278,6 +328,20 @@ export function SessionView({
 							</>
 						)}
 					</div>
+					{goalDialog && snapshot && (
+						<GoalDialog
+							sessionId={sessionId}
+							mode={goalDialog}
+							objective={goalDialog === "edit" && goal?.kind === "goal" ? goal.objective : null}
+							trusted={snapshot.approval.trusted}
+							onTrust={() => {
+								setGoalDialog(null);
+								actions.navigate({ kind: "settings", page: "trust" });
+							}}
+							onClose={() => setGoalDialog(null)}
+							report={actions.report}
+						/>
+					)}
 					{snapshot && panel?.shown && !panel.poppedOut && (
 						<Panel
 							placement="docked"

@@ -15,6 +15,8 @@ export type View =
 	| { kind: "session"; sessionId: string }
 	/** A subagent of a session, by its `agent` call's id, with the session's panel next to it. */
 	| { kind: "subagent"; sessionId: string; agentId: string }
+	/** A session's tree, in its transcript's place. */
+	| { kind: "tree"; sessionId: string }
 	| { kind: "list"; tab: ListTab }
 	/** A settings page, scrolled to a field when a search result named one. */
 	| { kind: "settings"; page: SettingsPage; field?: string };
@@ -42,6 +44,8 @@ export interface Actions {
 		message: Outgoing,
 	): Promise<string>;
 	sessionMenu(session: SessionSummary, anchor: PopoverAnchor, lastReply?: string): void;
+	/** Opens a session's tree in its transcript's place, opening the session first. */
+	openTree(id: string): void;
 	rename(session: SessionSummary): void;
 	/** Opens the dialog that forks a session before one of its messages. */
 	forkFrom(session: SessionSummary): void;

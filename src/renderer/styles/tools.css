@@ -1,0 +1,172 @@
+/* Session tools: the session tree in the transcript's place, the goal bar over the message box, and the cards the
+   goals and loops boards share (a titled card, the accent question card). */
+.tcard {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--surface);
+}
+.tcard-h {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 16px;
+	border-bottom: 1px solid var(--border);
+}
+.tcard-b {
+	padding: 16px;
+}
+.tcard-b p {
+	margin: 0;
+}
+
+/* The tree: the entries on the left, what to do with the one picked on the right. */
+.tree-view {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	gap: 24px;
+	align-items: flex-start;
+	padding: 20px 24px;
+	overflow-y: auto;
+}
+.tree-card {
+	flex: 3 1 560px;
+	max-height: 100%;
+}
+.tree-card .tcard-h .input {
+	max-width: 280px;
+	height: 30px;
+}
+.tree-rows {
+	flex: 1 1 auto;
+	min-height: 120px;
+	max-height: calc(100vh - 260px);
+	overflow-y: auto;
+	padding: 8px 0;
+	outline: none;
+}
+.tree-rows:focus-visible {
+	box-shadow: inset 0 0 0 2px var(--accent);
+}
+.tree-row {
+	padding: 2px 12px;
+	min-height: 26px;
+	border-radius: 0;
+	cursor: default;
+	white-space: nowrap;
+}
+.tree-row > .grow {
+	min-width: 0;
+}
+.tree-prefix {
+	flex: none;
+	white-space: pre;
+}
+.tree-fold {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+.tree-mark {
+	flex: none;
+	width: 1ch;
+}
+.tree-empty {
+	margin: 0;
+	padding: 8px 16px;
+}
+.tree-side {
+	flex: 2 1 340px;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.tree-text {
+	overflow-wrap: anywhere;
+}
+
+/* The accent question card, as the decision area's dock cards look. */
+.acard {
+	border: 1px solid var(--warn);
+	border-radius: 12px;
+	background: var(--surface);
+	overflow: hidden;
+	color: var(--text);
+}
+.acard.acc {
+	border-color: var(--accent);
+}
+.acard-h {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 14px;
+	background: var(--warn-bg);
+	font-size: 13px;
+	font-weight: 620;
+}
+.acard.acc .acard-h {
+	background: var(--accent-bg);
+}
+.acard-b {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px 14px;
+}
+.acard-f {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 0 14px 12px;
+}
+
+/* The goal bar, between what docks over the box and the box. */
+.goalbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	margin: 0 0 8px;
+	padding: 8px 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--surface);
+	font-size: 12px;
+}
+.goalbar > .grow {
+	min-width: 0;
+}
+.goal-budgets {
+	gap: 10px;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* New loop's schedule: the interval's field and unit inside the first option. */
+.loop-schedule {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	gap: 8px;
+}
+.loop-count {
+	width: 64px;
+	height: 28px;
+}
+.loop-unit {
+	width: 110px;
+	height: 28px;
+}
+.tree-note {
+	display: block;
+}

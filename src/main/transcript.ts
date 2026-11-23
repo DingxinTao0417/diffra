@@ -50,6 +50,8 @@ export interface TranscriptOptions {
 const TURN_FILES_ENTRY = "diffra.turn-files";
 // The shell tools' notification when a background command ended by itself (background-tasks.ts in the SDK).
 const COMMAND_NOTIFICATION_TYPE = "background-command-notification";
+// A prompt a loop runs (cron/index.ts in the SDK), labelled as the CLI shows it: "Loop: <prompt>" or "Cron: <prompt>".
+const LOOP_MESSAGE_TYPE = "loop-prompt";
 
 /** Maps one session's SDK events; it numbers the items it creates, so keep one per hosted session. */
 export class TranscriptMapper {
@@ -553,8 +555,8 @@ export class TranscriptMapper {
 		);
 	}
 
-	// Notifications about subagents and background commands are system lines; a subagent's also ends its
-	// row. Other messages show with their type.
+	// Notifications about subagents and background commands, and the prompts loops run, are system lines; a
+	// subagent's also ends its row. Other messages show with their type.
 	private customItems(
 		customType: string,
 		content: CustomMessage["content"],
@@ -588,6 +590,8 @@ export class TranscriptMapper {
 			const error = stringField(details, "error") ?? "";
 			return [this.notice("error", t("notice.commandFailed", { command: label, error }))];
 		}
+		const loop = customType === LOOP_MESSAGE_TYPE ? stringField(details, "label") : undefined;
+		if (loop !== undefined) return [this.notice("info", loop)];
 		const text =
 			typeof content === "string"
 				? content

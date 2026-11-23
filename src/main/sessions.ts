@@ -66,7 +66,7 @@ export class SessionDirectory {
 					state: session.state,
 					cwd: session.cwd,
 					modified: Math.max(entry?.modified ?? 0, session.active),
-					messageCount: entry?.messageCount ?? 0,
+					messageCount: session.messageCount,
 				});
 			}),
 			...catalog

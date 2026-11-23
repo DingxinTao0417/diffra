@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionSummary, WorkspacesSnapshot } from "./ipc.ts";
-import { listSessions } from "./session-list.ts";
+import { listSessions, rowTime } from "./session-list.ts";
 
 const session = (id: string, change: Partial<SessionSummary> = {}): SessionSummary => ({
 	id,
@@ -40,5 +40,20 @@ describe("listSessions", () => {
 	it("leaves archived sessions out of Active and Pinned", () => {
 		expect(listSessions(snapshot, "active").map(({ id }) => id)).toEqual(["active", "pinned"]);
 		expect(listSessions(snapshot, "pinned").map(({ id }) => id)).toEqual(["pinned"]);
+	});
+});
+
+describe("rowTime", () => {
+	const now = 10_000_000;
+	it('says an archived session was archived just now under a minute, not "now ago"', () => {
+		expect(rowTime(session("a", { archivedAt: now - 5_000 }), now)).toEqual({ kind: "archived-now" });
+		expect(rowTime(session("a", { archivedAt: now - 120_000 }), now)).toEqual({
+			kind: "archived",
+			at: now - 120_000,
+		});
+	});
+
+	it("names the last change of a session that is not archived", () => {
+		expect(rowTime(session("a", { modified: now - 5_000 }), now)).toEqual({ kind: "modified", at: now - 5_000 });
 	});
 });

@@ -643,6 +643,40 @@ function start(options: AppOptions): void {
 					}
 					return null;
 				},
+				"session.tree": ({ sessionId }) => host.tree(sessionId),
+				"session.setLabel": ({ sessionId, entryId, label }) => {
+					host.setLabel(sessionId, entryId, label);
+					return null;
+				},
+				"session.navigateTree": ({ sessionId, entryId, summary }) =>
+					host.navigateTree(
+						sessionId,
+						entryId,
+						summary.kind === "none" ? null : { instructions: summary.instructions },
+					),
+				"session.copyEntry": ({ sessionId, entryId }) => {
+					copy(host.entryText(sessionId, entryId));
+					return null;
+				},
+				"session.doubleEscape": ({ sessionId }) => host.doubleEscape(sessionId),
+				"session.goal": ({ sessionId, command }) => {
+					host.goal(sessionId, command);
+					return null;
+				},
+				"session.dismissGoal": ({ sessionId }) => {
+					host.dismissGoal(sessionId);
+					return null;
+				},
+				"session.goalBudgets": ({ sessionId }) => host.goalBudgets(sessionId),
+				"session.loop": ({ sessionId, prompt, schedule }) => {
+					host.loop(sessionId, prompt, schedule);
+					return null;
+				},
+				"session.loopCommand": ({ sessionId, command }) => {
+					host.loopCommand(sessionId, command);
+					return null;
+				},
+				"session.loops": ({ sessionId }) => host.loops(sessionId),
 				"panel.open": ({ sessionId, pane }) => {
 					host.openPane(sessionId, pane);
 					return null;

@@ -1,5 +1,5 @@
 // The session menu, the same on a sidebar row (right click) and in the session's title bar.
-import type { SessionFlagChanges, SessionSummary } from "../../shared/ipc.ts";
+import type { Platform, SessionFlagChanges, SessionSummary } from "../../shared/ipc.ts";
 import type { StringKey } from "../../shared/strings.ts";
 import { request } from "../request.ts";
 import type { MenuEntry } from "../ui/Menu.tsx";
@@ -9,6 +9,7 @@ export interface SessionMenuHandlers {
 	rename(): void;
 	fork(): void;
 	info(): void;
+	tree(): void;
 	exportIt(): void;
 	deleteIt(): void;
 	openSession(id: string): void;
@@ -20,6 +21,7 @@ export function sessionMenuEntries(
 	session: SessionSummary,
 	lastReply: string | undefined,
 	t: (key: StringKey) => string,
+	platform: Platform,
 	handlers: SessionMenuHandlers,
 ): MenuEntry[] {
 	const flags = (changes: SessionFlagChanges) => () => {
@@ -58,6 +60,12 @@ export function sessionMenuEntries(
 		},
 		{ kind: "separator" },
 		{ kind: "item", label: t("menu.session.info"), onSelect: handlers.info },
+		{
+			kind: "item",
+			label: t("menu.session.tree"),
+			hint: t(platform === "darwin" ? "menu.session.treeKeyMac" : "menu.session.treeKey"),
+			onSelect: handlers.tree,
+		},
 		{
 			kind: "item",
 			label: t("menu.session.clone"),

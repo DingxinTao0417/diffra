@@ -50,6 +50,9 @@ export function Composer({
 	model,
 	approval,
 	dock,
+	goal = null,
+	onGoal,
+	onDoubleEscape,
 	status,
 	replaced,
 	run,
@@ -69,6 +72,12 @@ export function Composer({
 	approval: ApprovalControls | null;
 	/** What docks above the box (an approval, an extension's question); the box waits while it is there. */
 	dock: ReactElement | null;
+	/** The goal bar, over the box; null without a goal. */
+	goal?: ReactElement | null;
+	/** Opens the goal dialog, for ＋ › Goal; without it ＋ › Goal puts `/goal` in the box. */
+	onGoal?: () => void;
+	/** Esc twice on an empty box. */
+	onDoubleEscape?: () => void;
 	/** Notes over the box: a compaction or a retry with its Cancel, the files a run changes. */
 	status: ReactElement | null;
 	/** The dock takes the box's place (questions, a plan approval); what was typed stays for later. */
@@ -105,6 +114,8 @@ export function Composer({
 	const picker = useRef<HTMLInputElement>(null);
 	// Where the caret goes after a completion rewrote the text.
 	const pendingCaret = useRef<number | null>(null);
+	// When Esc was last pressed on the empty box, for Esc twice.
+	const lastEscape = useRef(0);
 	const waiting = dock !== null;
 	const message = outgoing(text, attachments);
 	const ready = message !== null && !disabled && !waiting && !starting;
@@ -212,6 +223,17 @@ export function Composer({
 			else edit(completed.edit);
 			return;
 		}
+		if (event.key === "Escape" && onDoubleEscape && text === "" && attachments.length === 0) {
+			// Within half a second, as the CLI's editor counts Esc twice.
+			const now = Date.now();
+			if (now - lastEscape.current < 500) {
+				lastEscape.current = 0;
+				onDoubleEscape();
+			} else {
+				lastEscape.current = now;
+			}
+			return;
+		}
 		if (event.key === "Tab" && event.shiftKey && approval) {
 			event.preventDefault();
 			togglePlan();
@@ -276,6 +298,7 @@ export function Composer({
 				</ul>
 			)}
 			{dock}
+			{!replaced && goal}
 			{!replaced && (
 				<div className="cbox-wrap">
 					<CompletionList completion={complete} onPick={edit} />
@@ -429,6 +452,7 @@ export function Composer({
 					entries={plusEntries(plus, commands, servers, t, {
 						attach: () => picker.current?.click(),
 						plan: approval ? { planning, toggle: togglePlan } : null,
+						goal: onGoal ?? null,
 						insert,
 						open: (kind) => setPlus({ kind, anchor: plus.anchor }),
 						manage: mcp?.manage ?? null,
@@ -475,6 +499,7 @@ function plusEntries(
 	handlers: {
 		attach: () => void;
 		plan: { planning: boolean; toggle: () => void } | null;
+		goal: (() => void) | null;
 		insert: (command: string) => void;
 		open: (kind: "skills" | "prompts" | "mcp") => void;
 		manage: ((server: string | null) => void) | null;
@@ -510,7 +535,14 @@ function plusEntries(
 			onSelect: plan.toggle,
 		});
 	}
-	if (goal) entries.push({ kind: "item", label: t("composer.goal"), onSelect: () => handlers.insert(goal.name) });
+	if (goal) {
+		const open = handlers.goal;
+		entries.push({
+			kind: "item",
+			label: t("composer.goal"),
+			onSelect: open ?? (() => handlers.insert(goal.name)),
+		});
+	}
 	if (skills.length > 0) {
 		entries.push({
 			kind: "item",

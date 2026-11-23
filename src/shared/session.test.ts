@@ -21,6 +21,8 @@ const empty: SessionSnapshot = {
 	terminals: { tabs: [], active: null, unseen: [] },
 	browser: { tabs: [], active: null, servers: [], launch: { kind: "missing" } },
 	files: { file: null, pointed: null },
+	goal: { kind: "none" },
+	loops: { kind: "off", reason: "extension" },
 };
 
 const model: ModelSummary = {

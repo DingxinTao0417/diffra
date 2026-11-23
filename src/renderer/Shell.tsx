@@ -141,7 +141,7 @@ export function Shell({
 				const sessionId = paletteSession(
 					workspaces?.sessions ?? [],
 					workspaceId,
-					shown.kind === "session" || shown.kind === "subagent" ? shown.sessionId : null,
+					shown.kind === "session" || shown.kind === "subagent" || shown.kind === "tree" ? shown.sessionId : null,
 				);
 				if (sessionId === null) {
 					request("file.reveal", { workspaceId, path }).catch(report);
@@ -159,6 +159,13 @@ export function Shell({
 				return sessionId;
 			},
 			sessionMenu: (session, anchor, lastReply) => setOverlay({ kind: "session-menu", session, anchor, lastReply }),
+			openTree: (id) => {
+				open(id)
+					.then((opened) => {
+						if (opened) navigate({ kind: "tree", sessionId: id });
+					})
+					.catch(report);
+			},
 			rename: (session) => setOverlay({ kind: "rename", session }),
 			forkFrom: (session) => setOverlay({ kind: "fork", session }),
 			exportSession: (session) => setOverlay({ kind: "export", session }),
@@ -254,7 +261,7 @@ export function Shell({
 			},
 		);
 
-	const shown = view.kind === "session" || view.kind === "subagent" ? view.sessionId : null;
+	const shown = view.kind === "session" || view.kind === "subagent" || view.kind === "tree" ? view.sessionId : null;
 	const session = workspaces?.sessions.find(({ id }) => id === shown);
 	// The pages' Project scope is about where the user came from: a session's folder, else a workspace's.
 	const origin = history.entries.slice(0, history.index).findLast((entry) => entry.kind !== "settings");
@@ -293,6 +300,7 @@ export function Shell({
 								summary={session}
 								workspace={workspaces.workspaces.find(({ id }) => id === session.workspaceId)}
 								agentId={view.kind === "subagent" ? view.agentId : null}
+								tree={view.kind === "tree"}
 							/>
 						) : view.kind === "list" && workspaces ? (
 							<SessionList snapshot={workspaces} tab={view.tab} />
@@ -369,7 +377,9 @@ function SettingsPageView({
 
 // What a view the user left for Settings says about the project there.
 function originOf(view: View | undefined): SettingsOrigin {
-	if (view?.kind === "session" || view?.kind === "subagent") return { kind: "session", sessionId: view.sessionId };
+	if (view?.kind === "session" || view?.kind === "subagent" || view?.kind === "tree") {
+		return { kind: "session", sessionId: view.sessionId };
+	}
 	return { kind: "workspace", workspaceId: view?.kind === "home" ? view.workspaceId : null };
 }
 
@@ -395,10 +405,11 @@ function OverlayView({
 					anchor={overlay.anchor}
 					label={t("menu.session")}
 					onClose={close}
-					entries={sessionMenuEntries(overlay.session, overlay.lastReply, t, {
+					entries={sessionMenuEntries(overlay.session, overlay.lastReply, t, window.diffra.platform, {
 						rename: () => setOverlay({ kind: "rename", session: overlay.session }),
 						fork: () => setOverlay({ kind: "fork", session: overlay.session }),
 						info: () => setOverlay({ kind: "info", sessionId: overlay.session.id }),
+						tree: () => actions.openTree(overlay.session.id),
 						exportIt: () => setOverlay({ kind: "export", session: overlay.session }),
 						deleteIt: () => setOverlay({ kind: "delete", session: overlay.session }),
 						openSession: actions.openSession,
@@ -500,7 +511,7 @@ function WorkspaceMenu({
 /** The workspace a new session should start in: the one of the session on screen, or the default. */
 function currentWorkspaceId(view: View, sessions: SessionSummary[]): string | null {
 	if (view.kind === "home") return view.workspaceId;
-	if (view.kind === "session" || view.kind === "subagent") {
+	if (view.kind === "session" || view.kind === "subagent" || view.kind === "tree") {
 		return sessions.find(({ id }) => id === view.sessionId)?.workspaceId ?? null;
 	}
 	return null;
