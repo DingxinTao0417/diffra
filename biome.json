@@ -24,6 +24,8 @@
 			"src/**/*.tsx",
 			"src/**/*.css",
 			"e2e/**/*.ts",
+			"scripts/**/*.ts",
+			"electron-builder.ts",
 			"website/*.mjs",
 			"website/src/assets/*.js",
 			"website/src/assets/*.css",

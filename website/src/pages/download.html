@@ -8,17 +8,21 @@
 <section>
   <div class="wrap">
     <h2>{{download.desktopTitle}}</h2>
+    <p class="muted release-line">{{download.version}} {{version}} · {{download.desktopNote}}</p>
     <div class="grid2">
       <article class="card platform">
         <div><h3>{{download.mac}}</h3><p class="muted">{{download.macNote}}</p></div>
-        <span class="btn disabled" aria-disabled="true">{{download.soon}}</span>
+        <div class="choices">
+          <a class="btn primary" href="{{macArm64}}">{{download.macArm64}}</a>
+          <a class="btn" href="{{macX64}}">{{download.macX64}}</a>
+        </div>
       </article>
       <article class="card platform">
         <div><h3>{{download.win}}</h3><p class="muted">{{download.winNote}}</p></div>
-        <span class="btn disabled" aria-disabled="true">{{download.soon}}</span>
+        <a class="btn primary" href="{{winInstaller}}">{{download.winInstaller}}</a>
       </article>
     </div>
-    <p class="muted small">{{download.desktopNote}}</p>
+    <p class="muted small">{{download.smartScreen}}</p>
   </div>
 </section>
 

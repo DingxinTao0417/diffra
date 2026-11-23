@@ -48,6 +48,7 @@ Diffra Desktop is the Electron app for the Diffra coding agent. The agent itself
 - `npm run test:e2e`: Playwright against the built Electron app with the diffra-cli faux provider. No real provider keys or paid tokens in tests.
 - `npm run dev`: run the app with hot reload.
 - `npm run dist:win` / `npm run dist:mac`: build installers locally with electron-builder. Windows builds run on Windows, macOS builds (and notarization) on a Mac.
+- `npm run release:win` / `npm run release:mac`: upload a built release to update.diffra.dev (see Releasing; ask first).
 - If you create or modify a test file, run it and iterate until it passes.
 - For ad-hoc scripts, write them to a temp file, run, and remove when done.
 
@@ -72,6 +73,12 @@ Diffra Desktop is the Electron app for the Diffra coding agent. The agent itself
 
 ## Releasing
 
-- Releases are built and uploaded from the user's machines, not CI: Windows installers on Windows, macOS on the user's Mac (signed and notarized there).
-- Installers and update metadata go to the update server (`update.diffra.dev`) over SSH. Host, port, user and key path come from the publishing machine's environment; they are never written to the repo.
-- Bump the version in `package.json` and commit `chore: release vX.Y.Z` before building.
+Releases are built and uploaded from the user's machines, not CI: the Windows installer on Windows, the macOS builds on the user's Mac (signed and notarized there). `electron-builder.ts` is the packaging configuration, `scripts/release.ts` the upload, design §11 the reasons. Uploading and deploying change public servers: an agent asks first, every time. In order:
+
+1. Version (the agent, when asked): set the version in `package.json` and at the top of `package-lock.json` (`npm version X.Y.Z --no-git-tag-version --ignore-scripts`) and commit `chore: release vX.Y.Z`. The update metadata and the download page take it from there.
+2. Windows build (on Windows; the agent may run it): `npm run dist:win` writes `release/Diffra-Setup-X.Y.Z.exe`, its `.blockmap`, `latest.yml` and `release/win-unpacked/`. It packages the Electron in `node_modules`; on a machine that never built, electron-builder downloads NSIS from its GitHub releases, checked against its checksums. Then start `release/win-unpacked/Diffra.exe` with a temporary `--user-data-dir`, `DIFFRA_CODING_AGENT_DIR`, home and temp folder, without credential variables and with `DIFFRA_OFFLINE=1`: it starts, About shows X.Y.Z, a terminal tab works, it quits cleanly. Never run the installer for this.
+3. macOS build (the user, on the Mac): the Developer ID Application certificate in the keychain (or `CSC_LINK` and `CSC_KEY_PASSWORD`), and notarization credentials in the environment: `APPLE_API_KEY` (the .p8 file), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`, or `APPLE_KEYCHAIN_PROFILE`. Then `npm run dist:mac`: the dmg and zip for arm64 and x64, their blockmaps and `latest-mac.yml`. It stops without notarization credentials and fails unsigned; the log must say `notarization successful` for both architectures.
+4. Upload (the user, or the agent after asking): set `DIFFRA_DEPLOY_HOST` and `DIFFRA_DEPLOY_USER` (and `DIFFRA_DEPLOY_PORT`, `DIFFRA_DEPLOY_KEY`, `DIFFRA_UPDATE_DIR` when they differ from the defaults in the script's header). `npm run release:win -- --dry-run` prints the files, the staging folder and the commands without connecting; show it, ask, then `npm run release:win` on Windows and `npm run release:mac` on the Mac. Earlier versions stay on the server: differential updates read them.
+5. Website (the user, or the agent after asking): after both uploads, `npm run site:build`, check the download page as the Website section says, then `npm run site:deploy`.
+6. Update check (the user, on Windows and on the Mac): with the previous version installed, About & updates › Check now finds X.Y.Z, downloads it and installs it on Restart to update.
+7. Tag (the user, or the agent after asking): `git tag vX.Y.Z`, pushed with the release commit.

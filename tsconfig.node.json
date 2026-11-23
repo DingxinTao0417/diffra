@@ -8,7 +8,9 @@
 		"src/main/**/*.ts",
 		"src/preload/**/*.ts",
 		"src/shared/**/*.ts",
+		"scripts/**/*.ts",
 		"electron.vite.config.ts",
+		"electron-builder.ts",
 		"vitest.config.ts"
 	]
 }

@@ -16,7 +16,7 @@
 		},
 		"download": {
 			"title": "下载 Diffra",
-			"description": "Diffra 桌面端（Windows、macOS）即将推出；命令行版现在就能通过 npm 安装。"
+			"description": "下载 Diffra 桌面端（Windows、macOS），或用 npm 安装命令行版。"
 		},
 		"changelog": {
 			"title": "更新日志 · Diffra",
@@ -72,14 +72,18 @@
 	},
 	"download": {
 		"title": "下载 Diffra",
-		"lede": "桌面端正在开发中，命令行版现在就能装。",
+		"lede": "Windows 和 macOS 桌面端，以及在任意终端里都能用的命令行版。",
 		"desktopTitle": "桌面端",
-		"soon": "即将推出",
+		"version": "版本",
+		"desktopNote": "装好之后应用会自动更新。",
 		"mac": "macOS",
-		"macNote": "Apple 芯片和 Intel",
+		"macNote": "按芯片选安装包：苹果菜单 › 关于本机可以看到你的芯片。",
+		"macArm64": "Apple 芯片",
+		"macX64": "Intel 芯片",
 		"win": "Windows",
 		"winNote": "64 位",
-		"desktopNote": "发布后安装包会放在这里，之后应用内自动更新。",
+		"winInstaller": "下载 Windows 版",
+		"smartScreen": "Windows 安装包暂未签名，首次运行时 SmartScreen 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。",
 		"cliTitle": "命令行版",
 		"cliNote": "需要 Node.js 22.19 或更新版本。Windows、macOS、Linux 都可以。",
 		"cliStart": "启动",

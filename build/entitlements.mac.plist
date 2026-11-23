@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The hardened runtime's exceptions Diffra needs on macOS (electron-builder.ts signs the app and its helpers with it). -->
+<plist version="1.0">
+<dict>
+	<!-- V8 compiles JavaScript at run time; Electron on Apple silicon crashes without it. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<!-- Extensions run in the main process, and their native modules are signed by others or not at all. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

@@ -373,6 +373,15 @@ body[data-page="changelog"] .nav a[data-nav="changelog"] {
 .platform h3 {
 	margin: 0;
 }
+.release-line {
+	margin: -12px 0 20px;
+}
+.choices {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	gap: 10px;
+}
 .grid2 + .small {
 	margin-top: 16px;
 }

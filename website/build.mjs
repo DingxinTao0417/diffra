@@ -1,5 +1,5 @@
 // Builds the static diffra.dev site into website/dist: one layout, page templates filled from the
-// zh-CN and en string tables. Chinese is served at the root, English under /en/.
+// zh-CN and en string tables and the desktop app's release. Chinese is served at the root, English under /en/.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const src = join(root, "src");
 const out = join(root, "dist");
 const SITE = "https://diffra.dev";
+const UPDATES = "https://update.diffra.dev";
 const LANGS = [
 	{ code: "zh-CN", prefix: "" },
 	{ code: "en", prefix: "en/" },
@@ -22,6 +23,7 @@ function build() {
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
 	const layout = read("layout.html");
+	const release = desktopRelease();
 	for (const lang of LANGS) {
 		const strings = JSON.parse(read(`i18n/${lang.code}.json`));
 		const other = LANGS.find((l) => l !== lang);
@@ -39,6 +41,7 @@ function build() {
 				title: strings.pages[page].title,
 				description: strings.pages[page].description,
 				year: String(new Date().getFullYear()),
+				...release,
 			};
 			const body = fill(readPage(page, lang.code), vars, page);
 			const html = fill(layout, { ...vars, content: body }, "layout");
@@ -51,6 +54,18 @@ function build() {
 	writeFileSync(join(out, "robots.txt"), `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`);
 	writeFileSync(join(out, "sitemap.xml"), sitemap());
 	console.log(`built ${PAGES.length * LANGS.length} pages into ${out}`);
+}
+
+// The desktop app's release the download page lists: the app's version, and the installers the release script
+// uploads to the update server under the names electron-builder.ts gives them.
+function desktopRelease() {
+	const { version } = JSON.parse(readFileSync(join(root, "..", "package.json"), "utf8"));
+	return {
+		version,
+		winInstaller: `${UPDATES}/win/Diffra-Setup-${version}.exe`,
+		macArm64: `${UPDATES}/mac/Diffra-${version}-arm64.dmg`,
+		macX64: `${UPDATES}/mac/Diffra-${version}-x64.dmg`,
+	};
 }
 
 function read(path) {

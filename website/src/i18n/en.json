@@ -16,7 +16,7 @@
 		},
 		"download": {
 			"title": "Download Diffra",
-			"description": "The Diffra desktop app for Windows and macOS is coming soon. Install the CLI with npm today."
+			"description": "Download Diffra Desktop for Windows and macOS, or install the CLI with npm."
 		},
 		"changelog": {
 			"title": "Changelog · Diffra",
@@ -72,14 +72,18 @@
 	},
 	"download": {
 		"title": "Download Diffra",
-		"lede": "The desktop app is in development. The CLI is ready to install now.",
+		"lede": "The desktop app for Windows and macOS, and the CLI for any terminal.",
 		"desktopTitle": "Desktop app",
-		"soon": "Coming soon",
+		"version": "Version",
+		"desktopNote": "Once installed, the app updates itself.",
 		"mac": "macOS",
-		"macNote": "Apple silicon and Intel",
+		"macNote": "One disk image per chip: Apple menu › About This Mac shows yours.",
+		"macArm64": "Apple silicon",
+		"macX64": "Intel",
 		"win": "Windows",
 		"winNote": "64-bit",
-		"desktopNote": "Installers will appear here at release; the app updates itself after that.",
+		"winInstaller": "Download for Windows",
+		"smartScreen": "The Windows installer is not code-signed yet, so the first time it runs SmartScreen may say “Windows protected your PC”. Choose More info, then Run anyway.",
 		"cliTitle": "CLI",
 		"cliNote": "Requires Node.js 22.19 or newer. Windows, macOS and Linux.",
 		"cliStart": "Start",

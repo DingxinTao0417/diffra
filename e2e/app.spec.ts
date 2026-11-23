@@ -10,6 +10,8 @@ import { appEnvironment } from "./helpers.ts";
 // resolve() drops the trailing separator: on Windows "D:\diffra\" would escape the argument's closing quote.
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const windows = process.platform === "win32";
+// The version the app must report: package.json's, whatever the release.
+const packageVersion: string = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 
 // The real entry has no test switches: its agent folder points into the test's own folder, so nothing can reach
 // the user's ~/.diffra, and DIFFRA_OFFLINE keeps the SDK from going online by itself (catalogs, tool downloads).
@@ -50,7 +52,7 @@ test("opens the frame: window bar, sidebar and the inset card", async () => {
 	await expect(page.getByRole("button", { name: "Open folder" })).toBeVisible();
 	// Launched from the project folder, the app reads its version from package.json.
 	expect(await page.evaluate(() => window.diffra.request("app.info", {}))).toMatchObject({
-		value: { version: "0.0.0" },
+		value: { version: packageVersion },
 	});
 	if (windows) {
 		for (const label of ["File", "Edit", "View", "Help"]) {

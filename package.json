@@ -1,9 +1,10 @@
 {
 	"name": "diffra-desktop",
 	"productName": "Diffra",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"private": true,
 	"description": "Desktop app for the Diffra coding agent",
+	"author": "Diffra",
 	"type": "module",
 	"main": "out/main/index.js",
 	"engines": {
@@ -15,8 +16,10 @@
 		"check": "biome check --write . && tsc -p tsconfig.node.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json",
 		"test": "vitest --run",
 		"test:e2e": "electron-vite build --mode e2e && playwright test",
-		"dist:win": "electron-vite build && electron-builder --win",
-		"dist:mac": "electron-vite build && electron-builder --mac",
+		"dist:win": "electron-vite build && node scripts/app-icons.ts && electron-builder --win --publish never",
+		"dist:mac": "electron-vite build && node scripts/app-icons.ts && electron-builder --mac --publish never",
+		"release:win": "node scripts/release.ts win",
+		"release:mac": "node scripts/release.ts mac",
 		"site:build": "node website/build.mjs",
 		"site:deploy": "node website/deploy.mjs"
 	},
