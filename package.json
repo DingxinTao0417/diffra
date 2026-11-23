@@ -21,8 +21,8 @@
 		"site:deploy": "node website/deploy.mjs"
 	},
 	"dependencies": {
-		"@diffra-ai/ai": "0.2.0",
-		"@diffra-ai/cli": "0.2.0",
+		"@diffra-ai/ai": "0.2.1",
+		"@diffra-ai/cli": "0.2.1",
 		"electron-updater": "6.8.11",
 		"node-pty": "1.1.0",
 		"typebox": "1.3.27"
