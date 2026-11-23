@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { getAgentDir, type ModelRuntime } from "@diffra-ai/cli";
+import { builtInExtensions, getAgentDir, type InlineExtension, type ModelRuntime } from "@diffra-ai/cli";
 import {
 	app,
 	BrowserWindow,
@@ -26,6 +26,8 @@ import { resolveLanguage } from "./language.ts";
 import { buildMenu, popupMenu } from "./menu.ts";
 import { ModelCatalog, refreshCatalogs } from "./model-catalog.ts";
 import { ModelSettings } from "./model-settings.ts";
+import { decisionNotifier, type Notice, showNotice } from "./notifications.ts";
+import { Permissions } from "./permission-settings.ts";
 import { ProjectTrust } from "./project-trust.ts";
 import { createDispatcher } from "./requests.ts";
 import { SessionCatalog } from "./session-catalog.ts";
@@ -55,6 +57,10 @@ export interface AppOptions {
 	trash?: (path: string) => Promise<void>;
 	/** Opens an http or https URL in the system browser; the end-to-end entry records it instead. */
 	openExternal?: (url: string) => void;
+	/** Extensions every session loads besides the CLI's built-in ones; the end-to-end entry adds a test extension. */
+	extensions?: InlineExtension[];
+	/** Shows a system notification; the end-to-end entry records it instead. */
+	notify?: (notice: Notice) => void;
 }
 
 const APP_ID = "dev.diffra.desktop";
@@ -140,16 +146,26 @@ function start(options: AppOptions): void {
 			const agentDir = getAgentDir();
 			const trust = new ProjectTrust(agentDir);
 			const settings = new ModelSettings(agentDir);
+			const permissions = new Permissions(agentDir);
+			const t = (key: StringKey, values?: Record<string, string>) => translate(language, key, values);
 			const models = await ModelCatalog.create({
 				agentDir,
 				settings,
 				registerProviders: options.registerProviders,
 			});
-			const host = new SessionHost({
-				t: (key: StringKey, values?: Record<string, string>) => translate(language, key, values),
+			const host: SessionHost = new SessionHost({
+				t,
 				onChange: () => publish(),
 				onUnseenRun: (id) => directory.markUnread(id),
+				onDecision: decisionNotifier({
+					host: () => host,
+					t,
+					notify: options.notify ?? showNotice,
+					mainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined),
+					openSessionWindow: (sessionId) => createSessionWindow(windowOptions, sessionId),
+				}),
 				trusted: (cwd) => trust.trusted(cwd),
+				extensionFactories: options.extensions && [...builtInExtensions, ...options.extensions],
 				registerProviders: options.registerProviders,
 			});
 			// Settings live in a file each session reads once; after a change every session reads it again.
@@ -286,6 +302,25 @@ function start(options: AppOptions): void {
 					await host.setModel(sessionId, model);
 					return null;
 				},
+				"session.answerDecision": ({ sessionId, decisionId, answer }) => {
+					host.answerDecision(sessionId, decisionId, answer);
+					return null;
+				},
+				"session.explainDecision": ({ sessionId, decisionId }) => host.explainDecision(sessionId, decisionId),
+				"session.openPlanFile": async ({ sessionId, decisionId }) => {
+					// The path comes from main's own decision, never from the renderer.
+					const error = await shell.openPath(host.planFile(sessionId, decisionId));
+					if (error) throw new Error(error);
+					return null;
+				},
+				"session.setApprovalMode": ({ sessionId, mode }) => {
+					host.setApprovalMode(sessionId, mode);
+					return null;
+				},
+				"session.leavePlanMode": ({ sessionId }) => {
+					host.leavePlanMode(sessionId);
+					return null;
+				},
 				"models.list": ({ sessionId }) => (sessionId ? host.models(sessionId) : models.models()),
 				"models.refresh": async ({ sessionId }) => {
 					if (sessionId) return host.refreshCatalogs(sessionId);
@@ -329,6 +364,12 @@ function start(options: AppOptions): void {
 				"settings.hideExtraUsageWarning": async () => {
 					await settings.hideExtraUsageWarning();
 					await settingsChanged();
+					return null;
+				},
+				"settings.permissions": () => permissions.read(),
+				"settings.setApprovalMode": async ({ mode }) => {
+					await permissions.setApprovalMode(mode);
+					await host.reloadSettings();
 					return null;
 				},
 				"auth.signIn": ({ providerId, method }, window) => ({

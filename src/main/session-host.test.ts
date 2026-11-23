@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,8 +8,9 @@ import {
 	fauxProvider,
 	fauxToolCall,
 } from "@diffra-ai/ai";
-import { type InlineExtension, ModelRuntime } from "@diffra-ai/cli";
+import { builtInExtensions, type InlineExtension, ModelRuntime } from "@diffra-ai/cli";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Decision } from "../shared/decisions.ts";
 import { applySessionEvent, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
 import { translate } from "../shared/strings.ts";
 import { ModelSettings } from "./model-settings.ts";
@@ -41,20 +42,39 @@ afterEach(async () => {
 // A slow answer streams long enough to steer, queue or stop it.
 const SLOW = Array.from({ length: 40 }, (_, line) => `Line ${line + 1}.`).join("\n");
 
-function start(responses: FauxResponseStep[], extensionFactories: InlineExtension[] = [], faux?: FauxProviderHandle) {
+function start(
+	responses: FauxResponseStep[],
+	extensionFactories: InlineExtension[] = [],
+	faux?: FauxProviderHandle,
+	trusted = true,
+) {
 	const provider = faux ?? fauxProvider();
 	provider.setResponses(responses);
 	const changes = vi.fn();
 	const unseen = vi.fn();
+	const decided: Decision[] = [];
 	host = new SessionHost({
 		t: (key, values) => translate("en", key, values),
 		onChange: changes,
 		onUnseenRun: unseen,
-		trusted: () => true,
+		onDecision: (_id, decision) => decided.push(decision),
+		trusted: () => trusted,
 		extensionFactories,
 		registerProviders: (modelRuntime) => modelRuntime.registerNativeProvider(provider.provider),
 	});
-	return { host, changes, unseen };
+	return { host, changes, unseen, decided };
+}
+
+// The CLI's approval modes and its question tool, without the extensions that make side requests to the
+// model (memory, for one), which would take answers meant for the session from the faux provider.
+const approvals = builtInExtensions.filter(({ name }) => name === "approval" || name === "questions");
+
+/** Waits until the session has an open decision and returns it. */
+async function opened(view: { current: () => SessionSnapshot }): Promise<Decision> {
+	await vi.waitFor(() => expect(view.current().decisions).toHaveLength(1), { timeout: 10_000 });
+	const decision = view.current().decisions[0];
+	if (!decision) throw new Error("No decision.");
+	return decision;
 }
 
 /** Subscribes like a window would and keeps every event it receives. */
@@ -160,7 +180,7 @@ describe("SessionHost", () => {
 		expect(view.current().items.at(-1)).toMatchObject({ kind: "notice", level: "error", text: "boom" });
 	});
 
-	it("binds extensions in desktop mode and cancels questions it cannot answer yet", async () => {
+	it("binds extensions in desktop mode and asks what they ask in the decision area", async () => {
 		const asker: InlineExtension = (diffra) => {
 			diffra.registerCommand("ask", {
 				handler: async (_args, ctx) => {
@@ -169,20 +189,218 @@ describe("SessionHost", () => {
 				},
 			});
 		};
-		const { host } = start([], [asker]);
+		const { host, decided } = start([], [asker]);
 		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.prompt(id, "/ask");
-		await vi.waitFor(() => expect(view.current().items).toHaveLength(2));
+		const decision = await opened(view);
+		expect(decision).toMatchObject({ kind: "select", title: "Pick one", options: ["a", "b"], closesAt: null });
+		expect(decided).toEqual([decision]);
+		expect(host.list()[0]?.state).toBe("waiting");
+		expect(() => host.answerDecision(id, decision.id, { kind: "select", value: "c" })).toThrow("does not fit");
+		host.answerDecision(id, decision.id, { kind: "select", value: "b" });
+		await vi.waitFor(() => expect(view.current().items).toHaveLength(1));
 		expect(view.current().items).toEqual([
-			{
-				kind: "notice",
-				id: expect.any(String),
-				level: "warning",
-				text: expect.stringContaining("“Pick one”"),
-			},
-			{ kind: "notice", id: expect.any(String), level: "info", text: "mode desktop, has UI true, answer undefined" },
+			{ kind: "notice", id: expect.any(String), level: "info", text: "mode desktop, has UI true, answer b" },
 		]);
+		expect(view.current().decisions).toEqual([]);
+		expect(host.list()[0]?.state).toBe("idle");
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	});
+
+	it("asks before an edit in Ask mode, remembers edits for the session, and tells the agent about a denial", async () => {
+		const write = (path: string, id: string) =>
+			fauxAssistantMessage([fauxToolCall("write", { path, content: `${path} written` }, { id })], {
+				stopReason: "toolUse",
+			});
+		const { host } = start(
+			[
+				write("one.txt", "w1"),
+				fauxAssistantMessage("Wrote one."),
+				write("two.txt", "w2"),
+				fauxAssistantMessage("Wrote two."),
+				write("three.txt", "w3"),
+				fauxAssistantMessage("Wrote three."),
+			],
+			approvals,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(view.initial.approval).toEqual({ mode: "yolo", prePlanMode: null, trusted: true });
+		host.setApprovalMode(id, "default");
+		expect(view.current().approval.mode).toBe("default");
+
+		host.prompt(id, "write one");
+		const first = await opened(view);
+		expect(first).toMatchObject({
+			kind: "approval",
+			approval: {
+				kind: "tool-call",
+				toolName: "write",
+				subject: {
+					kind: "edit",
+					path: "one.txt",
+					diff: { lines: [{ kind: "add", number: 1, text: "one.txt written" }] },
+				},
+				cause: { kind: "mode" },
+				remember: { kind: "edits" },
+			},
+		});
+		expect(host.list()[0]?.state).toBe("waiting");
+		host.answerDecision(id, first.id, { kind: "approval", answer: { kind: "once" } });
+		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Wrote one." }), {
+			timeout: 10_000,
+		});
+		expect(readFileSync(join(workspace.folder, "one.txt"), "utf8")).toBe("one.txt written");
+
+		host.prompt(id, "write two");
+		const second = await opened(view);
+		host.answerDecision(id, second.id, { kind: "approval", answer: { kind: "always" } });
+		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Wrote two." }), {
+			timeout: 10_000,
+		});
+		// Edits are allowed for the rest of the session without changing the mode.
+		host.prompt(id, "write three");
+		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Wrote three." }), {
+			timeout: 10_000,
+		});
+		expect(view.current().decisions).toEqual([]);
+		expect(existsSync(join(workspace.folder, "three.txt"))).toBe(true);
+		expect(view.current().approval.mode).toBe("default");
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	}, 30_000);
+
+	it("tells the agent the user denied a call, with the user's note", async () => {
+		const { host } = start(
+			[
+				fauxAssistantMessage([fauxToolCall("write", { path: "x.txt", content: "x" }, { id: "w1" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("Understood."),
+			],
+			approvals,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.setApprovalMode(id, "default");
+		host.prompt(id, "write x");
+		const decision = await opened(view);
+		host.answerDecision(id, decision.id, { kind: "approval", answer: { kind: "deny", feedback: "use y.txt" } });
+		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Understood." }), {
+			timeout: 10_000,
+		});
+		expect(view.current().items).toContainEqual({
+			kind: "tool",
+			id: "w1",
+			name: "write",
+			summary: "x.txt",
+			status: "failed",
+			output: expect.stringContaining("The user said: use y.txt"),
+		});
+		expect(existsSync(join(workspace.folder, "x.txt"))).toBe(false);
+	}, 30_000);
+
+	it("closes what the run asked when the run stops", async () => {
+		const { host } = start(
+			[fauxAssistantMessage([fauxToolCall("write", { path: "x.txt", content: "x" })], { stopReason: "toolUse" })],
+			approvals,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.setApprovalMode(id, "default");
+		host.prompt(id, "write x");
+		await opened(view);
+		await host.abort(id);
+		await vi.waitFor(() => expect(view.current().running).toBe(false));
+		expect(view.current().decisions).toEqual([]);
+		expect(host.list()[0]?.state).toBe("idle");
+	}, 30_000);
+
+	it("approves a plan from plan mode into another mode, with the plan card in the transcript", async () => {
+		const plan = ["# IPC layer", "", "1. One", "2. Two"].join("\n");
+		const { host } = start(
+			[
+				fauxAssistantMessage([fauxToolCall("exit_plan_mode", { plan }, { id: "p1" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("Implementing."),
+			],
+			approvals,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.setApprovalMode(id, "default");
+		host.setApprovalMode(id, "plan");
+		expect(view.current().approval).toEqual({ mode: "plan", prePlanMode: "default", trusted: true });
+		host.prompt(id, "plan it");
+		const decision = await opened(view);
+		expect(decision).toMatchObject({ kind: "plan", toolCallId: "p1", previousMode: "default" });
+		const file = decision.kind === "plan" ? decision.planFile : null;
+		expect(file).toBe(join(workspace.folder, ".diffra", "plans", "ipc-layer.md"));
+		expect(host.planFile(id, decision.id)).toBe(file);
+		expect(view.current().items.at(-1)).toMatchObject({ kind: "plan", id: "p1", status: { kind: "waiting" } });
+		host.answerDecision(id, decision.id, { kind: "plan", answer: { kind: "approve", mode: "auto", goal: false } });
+		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Implementing." }), {
+			timeout: 10_000,
+		});
+		expect(view.current().items).toContainEqual({
+			kind: "plan",
+			id: "p1",
+			plan,
+			status: { kind: "approved", mode: "auto", goal: false },
+		});
+		expect(view.current().approval).toEqual({ mode: "auto", prePlanMode: null, trusted: true });
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	}, 30_000);
+
+	it("waits for answers to the agent's questions, and leaves plan mode back to the mode before it", async () => {
+		const { host } = start(
+			[
+				fauxAssistantMessage(
+					[
+						fauxToolCall(
+							"ask_user_question",
+							{ questions: [{ question: "Which?", header: "Pick", options: [{ label: "A" }, { label: "B" }] }] },
+							{ id: "q1" },
+						),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("Thanks."),
+			],
+			approvals,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "ask me");
+		const decision = await opened(view);
+		expect(decision).toMatchObject({ kind: "questions", questions: [{ question: "Which?", multiSelect: false }] });
+		expect(host.list()[0]?.state).toBe("question");
+		host.answerDecision(id, decision.id, { kind: "questions", answers: [{ kind: "options", labels: ["B"] }] });
+		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ text: "Thanks." }), {
+			timeout: 10_000,
+		});
+		expect(view.current().items).toContainEqual(
+			expect.objectContaining({
+				kind: "questions",
+				status: { kind: "answered", answers: [{ kind: "options", labels: ["B"] }] },
+			}),
+		);
+
+		host.setApprovalMode(id, "auto");
+		host.setApprovalMode(id, "plan");
+		host.leavePlanMode(id);
+		expect(view.current().approval.mode).toBe("auto");
+	}, 30_000);
+
+	it("offers Full access only in a trusted project", async () => {
+		const { host } = start([], [], undefined, false);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(view.initial.approval.trusted).toBe(false);
+		host.setApprovalMode(id, "default");
+		expect(() => host.setApprovalMode(id, "yolo")).toThrow("trusted projects only");
+		expect(view.current().approval.mode).toBe("default");
 	});
 
 	it("follows the runtime to a new session: the old stream says where it moved", async () => {
@@ -257,6 +475,7 @@ describe("SessionHost models", () => {
 			t: (key, values) => translate("en", key, values),
 			onChange: () => {},
 			onUnseenRun: () => {},
+			onDecision: () => {},
 			trusted: () => true,
 			extensionFactories: [],
 			registerProviders: (runtime) => {

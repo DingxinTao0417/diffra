@@ -1,0 +1,359 @@
+/* The decision area at the composer: approval docks, extension dialogs, the question and plan panels, the
+   question and plan cards in the transcript, the approval control, and the Permissions settings page. */
+/* The area takes the focus only so Enter and Esc reach it; its buttons show their own focus. */
+.decision-area:focus {
+	outline: none;
+}
+.dock {
+	margin-bottom: 8px;
+	overflow: hidden;
+	border: 1px solid var(--border2);
+	border-radius: 14px;
+	background: var(--surface);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+	color: var(--text);
+	outline: none;
+}
+.dock.blocked {
+	border-color: var(--err);
+}
+.dock-h {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 11px 14px 6px;
+	font-size: 13px;
+	font-weight: 620;
+	overflow-wrap: anywhere;
+}
+.dock-h .muted {
+	font-weight: 400;
+}
+.dock-b {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 4px 14px 10px;
+}
+.dock-b p {
+	margin: 0;
+}
+.dock-b.options {
+	gap: 2px;
+}
+.dock-f {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 14px 12px;
+}
+.dock-b .row > .input {
+	flex: 1 1 auto;
+	width: auto;
+	height: 30px;
+}
+.dock textarea.input {
+	height: auto;
+	min-height: 140px;
+	padding: 8px 10px;
+	font-family: var(--mono);
+	font-size: 12px;
+	resize: vertical;
+}
+
+.pre {
+	margin: 0;
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--code);
+	font-family: var(--mono);
+	font-size: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 320px;
+	overflow-y: auto;
+}
+.note.info {
+	background: var(--info-bg);
+	color: var(--text);
+}
+.note.row {
+	display: flex;
+}
+.btn.start {
+	align-self: flex-start;
+}
+.pre-line {
+	white-space: pre-line;
+}
+.own-answer {
+	padding: 6px 4px 0;
+}
+
+/* Diff lines of an edit */
+.diff {
+	margin: 0;
+	max-height: 320px;
+	overflow: auto;
+	padding: 4px 0;
+	border-top: 1px solid var(--border);
+	border-bottom: 1px solid var(--border);
+	background: var(--code);
+}
+.dl {
+	display: grid;
+	grid-template-columns: 40px 18px minmax(0, 1fr);
+	font-family: var(--mono);
+	font-size: 12px;
+	line-height: 1.65;
+	white-space: pre;
+}
+.dl .n {
+	padding-right: 8px;
+	color: var(--faint);
+	text-align: right;
+}
+.dl.add {
+	background: rgba(21, 128, 61, 0.09);
+}
+.dl.del {
+	background: rgba(220, 38, 38, 0.08);
+}
+.dl.gap {
+	color: var(--faint);
+}
+@media (prefers-color-scheme: dark) {
+	.dl.add {
+		background: rgba(74, 222, 128, 0.12);
+	}
+	.dl.del {
+		background: rgba(248, 113, 113, 0.12);
+	}
+}
+
+/* Options of a question, a plan approval or an extension's select */
+.aopt {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	width: 100%;
+	padding: 9px 12px;
+	border: 1px solid transparent;
+	border-radius: 10px;
+	background: transparent;
+	color: var(--text);
+	text-align: left;
+	cursor: pointer;
+}
+.aopt:hover,
+.aopt:focus-visible,
+.aopt.on {
+	border-color: var(--border);
+	background: var(--surface2);
+	outline: none;
+}
+.anum {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	flex: none;
+	border: 1px solid var(--border2);
+	border-radius: 50%;
+	color: var(--muted);
+	font-size: 11px;
+}
+.aopt.on .anum {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+.check {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	margin-top: 2px;
+	flex: none;
+	border: 1.5px solid var(--border2);
+	border-radius: 4px;
+}
+.check.on {
+	border-color: var(--accent-solid);
+	background: var(--accent-solid);
+}
+.check.on::after {
+	content: "";
+	width: 8px;
+	height: 4px;
+	border-bottom: 2px solid #fff;
+	border-left: 2px solid #fff;
+	transform: rotate(-45deg) translate(1px, -1px);
+}
+
+.badge.b-ok {
+	background: rgba(21, 128, 61, 0.1);
+	color: var(--ok);
+}
+@media (prefers-color-scheme: dark) {
+	.badge.b-ok {
+		background: rgba(74, 222, 128, 0.12);
+	}
+}
+
+/* Cards in the transcript: a plan, and the record of the agent's questions */
+.efc {
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--surface);
+}
+.efc-h {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--border);
+}
+.efc-h:last-child {
+	border-bottom: 0;
+}
+.efc-h .col {
+	gap: 0;
+}
+.efc-i {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 6px 12px;
+	font-size: 12.5px;
+	overflow-wrap: anywhere;
+}
+.efc-i:last-child {
+	padding-bottom: 10px;
+}
+.efc-b {
+	padding: 10px 14px 12px;
+	font-size: 13px;
+}
+.ficon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 34px;
+	height: 34px;
+	flex: none;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--surface2);
+	color: var(--muted);
+	font-size: 11px;
+}
+
+/* The composer's approval control, plan chip and their menus */
+button.ctl.warn {
+	color: var(--warn);
+}
+button.ctl.acc {
+	color: var(--accent);
+}
+button.ctl.err {
+	color: var(--err);
+}
+.plan-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 6px;
+	background: rgba(21, 128, 61, 0.1);
+	color: var(--ok);
+	font-size: 11px;
+	font-weight: 620;
+	cursor: pointer;
+}
+@media (prefers-color-scheme: dark) {
+	.plan-chip {
+		background: rgba(74, 222, 128, 0.12);
+	}
+}
+.cin:disabled {
+	opacity: 0.55;
+}
+.pop.tier-menu {
+	width: 340px;
+	padding: 4px 0 0;
+}
+.tier-menu .pop-i {
+	align-items: flex-start;
+}
+.tier-menu .pop-i .col {
+	gap: 0;
+}
+.tier-foot {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 4px;
+	padding: 6px 12px;
+	border-top: 1px solid var(--border);
+}
+
+/* Settings › Permissions & sandbox */
+.grid3 {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: 10px;
+}
+.opt .col {
+	gap: 2px;
+}
+.sw {
+	position: relative;
+	width: 34px;
+	height: 20px;
+	flex: none;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: var(--border2);
+}
+.sw::after {
+	content: "";
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: #fff;
+}
+.sw[aria-checked="true"] {
+	background: var(--accent-solid);
+}
+.sw[aria-checked="true"]::after {
+	left: 16px;
+}
+.sw:disabled,
+.seg button:disabled {
+	cursor: default;
+}
+.chip.warn {
+	border-color: transparent;
+	background: var(--warn-bg);
+	color: var(--warn);
+}
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.chips .chip {
+	cursor: default;
+}

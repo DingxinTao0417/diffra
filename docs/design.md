@@ -59,11 +59,11 @@ The SDK runs in-process instead of through `diffra --mode rpc` because RPC has n
 Two shapes cross the preload bridge.
 
 - Request: `request(name, payload)` returns `{ kind: "ok", value } | { kind: "error", code, message }`. Main validates `payload` against the request's TypeBox schema before doing anything. Names are grouped: `app.*`, `workspace.*`, `session.*`, `models.*`, `providers.*`, `settings.*`, `auth.*`, `git.*`, `terminal.*`, `browser.*`, `files.*`.
-- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `commands` (per window: what the menu and its shortcuts ask for), `workspaces` (workspaces and every listed session), `models` (providers, available models, model defaults and custom providers), `session` (keyed by the SDK session id), `signIn` (one sign-in, keyed by its id: its current step; prompts are answered with `auth.answer`). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model; later also open decision requests and pane requests), then live events from the snapshot's sequence number on.
+- Stream: `subscribe(stream, key)` delivers one stream instance's events in order, each with a sequence number: `window` (per window), `commands` (per window: what the menu and its shortcuts ask for, and a clicked notification's session), `workspaces` (workspaces and every listed session), `models` (providers, available models, model defaults and custom providers), `session` (keyed by the SDK session id), `signIn` (one sign-in, keyed by its id: its current step; prompts are answered with `auth.answer`). A new subscriber first gets a snapshot (for a session: transcript items, run state, queued messages, model, open decision requests and the approval mode; later also pane requests), then live events from the snapshot's sequence number on.
 
-Session requests mirror the SDK: `prompt` (steers when a run goes on), `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `compact`, `navigateTree`, `fork`, `export`, `import`, `rename`, `answerDecision`.
+Session requests mirror the SDK: `prompt` (steers when a run goes on), `followUp`, `abort`, `setModel`, `setThinkingLevel`, `setApprovalMode`, `leavePlanMode`, `compact`, `navigateTree`, `fork`, `export`, `import`, `rename`, `answerDecision`, `explainDecision`, `openPlanFile`.
 
-Session events are desktop transcript events that main maps from the SDK's `AgentSessionEvent`s: items added and changed, text deltas, run state, queue, a reset after the SDK reloaded the session, and `moved` when the runtime switched to another session, which windows then follow. Assistant text streams as deltas, never the whole message per token. Main and renderer apply them with one shared reducer, so main's snapshot is what a window builds from the events. Host events follow in later slices: `decision_open`, `decision_closed`, `status`, `widget`, `pane_open`.
+Session events are desktop transcript events that main maps from the SDK's `AgentSessionEvent`s: items added and changed, text deltas, run state, queue, a reset after the SDK reloaded the session, and `moved` when the runtime switched to another session, which windows then follow. Assistant text streams as deltas, never the whole message per token. Main and renderer apply them with one shared reducer, so main's snapshot is what a window builds from the events. Host events: `decision_open`, `decision_closed` and `approval` (the mode, the mode plan mode returns to, and whether Full access is allowed) since S4; `status`, `widget` and `pane_open` follow in later slices.
 
 One session can show in two windows. Both get the same stream; a decision answered in one window closes in the other.
 
@@ -79,7 +79,7 @@ SessionHost implements the SDK's `ExtensionUIContext` and binds it with `session
 | `setTitle`, `setEditorText`, `pasteToEditor` | Session title, composer text. |
 | `custom`, component widgets, `setEditorComponent`, `onTerminalInput`, header, footer | Not supported, as in RPC mode; the extension page lists extensions that use them. |
 
-Decision requests queue one at a time per session. While one is open the session row shows a yellow dot, and a system notification fires if the window is not focused. Esc answers No.
+Decision requests queue one at a time per session: every open request is in the session snapshot, oldest first, and the decision area shows the first ("1 of 2" when more wait). While one is open the session row shows a yellow dot (`waiting`, or `question` for the agent's questions), and a system notification fires when no focused window follows the session; clicking it brings a window up at the session. Esc answers No: deny, dismiss, keep planning. Main checks each answer against its request before the SDK sees it. The structured requests come from the SDK (`approve`, `askQuestions`, `approvePlan`); `select`, `confirm`, `input` and `editor` dock the same way, with a countdown when they time out.
 
 Approval tiers in the composer map to the core's approval modes:
 
@@ -90,15 +90,9 @@ Approval tiers in the composer map to the core's approval modes:
 | Full access | `yolo` (trusted projects only) |
 | Plan (separate switch) | `plan` |
 
-`auto-edit` is not offered. A session the CLI left in `auto-edit` shows as Ask with "edits allowed this session".
+`auto-edit` is not offered. A session the CLI left in `auto-edit` shows as Ask with "edits allowed this session". Full access needs a trusted project; the default for new sessions stays the CLI's (Full access) unless the user sets one in Settings › Permissions & sandbox, which writes the user settings the CLI shares. ＋ › Plan and Shift Tab switch plan mode on and off; approving a plan picks the mode it runs in. The plan approval's model control switches the session's model, so the answer leaves the model to the session.
 
-Gaps in the core that the decision area needs (details in `docs/slices.md`, Core prerequisites):
-
-- `ExtensionMode` has no desktop value; binding as `rpc` would make extensions misreport the host.
-- Approvals reach hosts as `ctx.ui.select(title, ["Yes, allow once", "...", "No"])`: the desktop can't render the command, the diff, the reason or the remember choice from strings. Approvals need a structured request with a `select` fallback for TUI and RPC. "Always allow edits" switches the core to `auto-edit` today; the desktop wants an allowance for this session that keeps the mode.
-- No tool asks the user structured questions; the question panel needs one.
-- No API explains a tool call; Explain needs one, run on the fast model.
-- Plan approval (`exit_plan_mode`) is also a plain `select`; the plan approval panel needs the plan, its file, the choices (including "run it as a goal") and the model to run it with.
+The core prerequisites C1 to C5 that the decision area needed (a `desktop` extension mode, structured approvals, the question tool, Explain, structured plan approval) are released in 0.2.0. Still missing (`docs/slices.md`, C13 to C16): setters for the sandbox and Auto-approve settings, per-project "always allow" rules, checking an open approval again when the mode changes, and the hook's name and the sandbox's denial for approvals.
 
 ## 6. Data
 
@@ -172,10 +166,10 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 |---|---|---|
 | 会话主界面（运行中） | `app/Shell`, `session/Transcript`, `session/Composer`, `panel/Monitor` | SessionHost |
 | 新会话首页 | `session/Home` | SessionHost, WorkspaceStore |
-| 输入框 | `session/Composer` and its menus | SessionHost |
+| 输入框 | `session/Composer` and its menus, `session/ApprovalControl` | SessionHost |
 | 转录 | `session/Transcript`, `session/steps/*` | SessionHost |
-| 决策区 | `decision/*` | SessionHost (UI bridge) |
-| 计划模式 | `decision/PlanApproval`, `panel/Plan` | SessionHost |
+| 决策区 | `decision/DecisionArea`, `decision/ApprovalDock`, `decision/DialogDock`, `decision/QuestionPanel`, `session/QuestionsCard` | SessionHost, `decisions.ts` (queue), `ui-bridge.ts`, `notifications.ts` |
+| 计划模式 | `decision/PlanPanel`, `session/PlanCard`, `panel/Plan` (S6) | SessionHost |
 | Changes 面板 | `panel/Changes`, `dialogs/Commit` | GitService |
 | 右侧面板 | `panel/Panel`, `panel/Terminal`, `panel/SideTask` | TerminalService, SessionHost |
 | 子智能体视图 · Monitor | `session/SubagentView`, `panel/Monitor` | SessionHost |
@@ -188,12 +182,12 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 | 模型与思考 · 供应商 · 登录流程 | `models/*`, `settings/ModelsPage` and its panels, `sign-in/*` | ModelCatalog, SignIns, ModelSettings (the SDK's `ModelRuntime` and `SettingsManager`), SessionHost |
 | 设置 and the other settings boards | `settings/*` | SettingsManager, WorkspaceStore |
 | 扩展管理 · MCP | `settings/Extensions/*` | package manager and MCP through the SDK |
-| 权限与沙箱 · 项目信任 · Hooks | `settings/Permissions`, `settings/Trust`, `settings/Hooks` | SettingsManager |
+| 权限与沙箱 · 项目信任 · Hooks | `settings/PermissionsPage`, `settings/Trust`, `settings/Hooks` | SettingsManager (`permission-settings.ts`) |
 | Goals · Loops · 自动记忆 · Worktree 与 LSP | `settings/*`, `session/GoalBar` | SessionHost |
 | 首次启动引导 · 报告问题 · 关于与自动更新 | `onboarding/*`, `support/*` | Updater, log bundle |
 
 ## 13. Open decisions
 
 1. App ID and data folder. Recommended: app ID `dev.diffra.desktop` and data folder `diffra-desktop`, so nothing collides with data an earlier Diffra app may have left (`%APPDATA%\Diffra`).
-2. Default approval mode. Settings are shared with the CLI, whose default is `yolo`; the canvas shows Ask. Recommended: onboarding asks once and writes `approvalMode` to the user settings, which also changes the CLI default.
+2. Default approval mode. Decided: it stays the CLI's `yolo` (Full access), with no onboarding question; Settings › Permissions & sandbox changes it for the user, and the CLI follows.
 3. Commit messages and docs in English, as in diffra-cli.

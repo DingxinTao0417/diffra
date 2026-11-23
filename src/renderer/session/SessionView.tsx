@@ -1,13 +1,16 @@
-// One session: its title bar, the transcript (kept scrolled to the end while the user is there) and the composer.
+// One session: its title bar, the transcript (kept scrolled to the end while the user is there) and the
+// composer, with the decision area: approvals dock above the composer, questions and plans take its place.
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
+import { DecisionArea } from "../decision/DecisionArea.tsx";
 import { useT } from "../i18n.tsx";
 import { modelControlText } from "../models/model-text.ts";
 import { request } from "../request.ts";
 import { useSession } from "../streams.ts";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
+import type { ApprovalControls } from "./ApprovalControl.tsx";
 import { Composer } from "./Composer.tsx";
 import { Transcript } from "./Transcript.tsx";
 
@@ -32,6 +35,18 @@ export function SessionView({ summary, workspace }: { summary: SessionSummary; w
 		if (element && following.current && snapshot) element.scrollTop = element.scrollHeight;
 	}, [snapshot]);
 
+	// The decision area changes the composer's height (a question's next page, a note row): the transcript
+	// above it keeps showing its end.
+	useEffect(() => {
+		const element = scroller.current;
+		if (!element) return;
+		const observer = new ResizeObserver(() => {
+			if (following.current) element.scrollTop = element.scrollHeight;
+		});
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, []);
+
 	const send = (name: "session.prompt" | "session.followUp") => (text: string) => {
 		following.current = true;
 		request(name, { sessionId: summary.id, text }).catch((error: unknown) => console.error(error));
@@ -44,6 +59,14 @@ export function SessionView({ summary, workspace }: { summary: SessionSummary; w
 		text: modelControlText(model, snapshot?.thinking ?? null, t),
 		open: (anchor: PopoverAnchor) => actions.modelMenu(anchor, { kind: "session", sessionId: summary.id }),
 	};
+	const approval: ApprovalControls | null = snapshot && {
+		state: snapshot.approval,
+		setMode: (mode) => request("session.setApprovalMode", { sessionId: summary.id, mode }).catch(actions.report),
+		leavePlan: () => request("session.leavePlanMode", { sessionId: summary.id }).catch(actions.report),
+	};
+	const decisions = snapshot?.decisions ?? [];
+	const first = decisions[0];
+	const area = first && <DecisionArea sessionId={summary.id} decisions={decisions} model={modelControl} />;
 
 	return (
 		<div className="session">
@@ -87,6 +110,9 @@ export function SessionView({ summary, workspace }: { summary: SessionSummary; w
 				disabled={snapshot === null}
 				queue={snapshot?.queue ?? null}
 				model={modelControl}
+				approval={approval}
+				dock={area ?? null}
+				replaced={first?.kind === "questions" || first?.kind === "plan"}
 				run={snapshot?.running ? { onQueue: send("session.followUp"), onStop: stop } : null}
 				onSend={send("session.prompt")}
 			/>

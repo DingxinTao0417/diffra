@@ -2,7 +2,8 @@
 // with a `session` stream windows subscribe to. Sessions outlive the windows that show them. A session is
 // known by its SDK session id; when its runtime switches to another session, its windows follow. Each
 // runtime keeps its own copy of credentials, models.json and settings: after the app changes them, the
-// host makes every open session read them again.
+// host makes every open session read them again. What extensions ask the user waits in each session's
+// decision queue until a window answers it.
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -20,10 +21,12 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@diffra-ai/cli";
-import type { SessionDetails, SessionState } from "../shared/ipc.ts";
+import type { ApprovalState, ApprovalTier, Decision } from "../shared/decisions.ts";
+import type { DecisionAnswer, SessionDetails, SessionState } from "../shared/ipc.ts";
 import type { CacheWarming, CatalogRefresh, ModelRef, ModelSummary, ThinkingLevel } from "../shared/models.ts";
 import { applySessionEvent, type NoticeLevel, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
+import { DecisionQueue } from "./decisions.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { firstLine } from "./session-catalog.ts";
 import { measureMessages } from "./session-details.ts";
@@ -38,6 +41,8 @@ export interface SessionHostOptions {
 	onChange: () => void;
 	/** A run ended while no window showed the session. */
 	onUnseenRun: (id: string) => void;
+	/** A session opened a decision; the app tells the user when no window shows it. */
+	onDecision: (id: string, decision: Decision) => void;
 	/** Whether sessions in a folder load its project resources. */
 	trusted: (cwd: string) => boolean;
 	/** The extensions every session loads; the CLI's built-in ones unless a test passes its own. */
@@ -192,7 +197,46 @@ export class SessionHost {
 
 	/** Makes every open session read the settings file again after the app changed it. */
 	async reloadSettings(): Promise<void> {
-		await Promise.all([...this.sessions.values()].map((hosted) => hosted.session.settingsManager.reload()));
+		await Promise.all(
+			[...this.sessions.values()].map(async (hosted) => {
+				await hosted.session.settingsManager.reload();
+				// A session that never changed its mode follows the default mode in the settings.
+				hosted.publishApproval();
+			}),
+		);
+	}
+
+	/** Settles an open decision with a window's answer; throws when the answer does not fit it. */
+	answerDecision(id: string, decisionId: string, answer: DecisionAnswer): void {
+		this.require(id).decisions.answer(decisionId, answer);
+	}
+
+	/** Explains an open approval's tool call with the fast model, in the interface language. */
+	explainDecision(id: string, decisionId: string): Promise<string> {
+		return this.require(id).decisions.explain(decisionId, this.options.t("decision.explainLanguage"));
+	}
+
+	/** The plan file of an open plan approval. */
+	planFile(id: string, decisionId: string): string {
+		const decision = this.require(id).decisions.get(decisionId);
+		if (decision.kind !== "plan" || !decision.planFile) throw new Error("This decision has no plan file.");
+		return decision.planFile;
+	}
+
+	/** Switches a session to a tier or to plan mode; Full access only in a trusted project. */
+	setApprovalMode(id: string, mode: ApprovalTier | "plan"): void {
+		const hosted = this.require(id);
+		if (mode === "yolo" && !hosted.trusted()) throw new Error("Full access is for trusted projects only.");
+		hosted.session.setApprovalMode(mode);
+		hosted.publishApproval();
+	}
+
+	/** Ends plan mode, back to the mode before it, as `/plan exit` does. */
+	leavePlanMode(id: string): void {
+		const hosted = this.require(id);
+		if (hosted.session.approvalMode !== "plan") return;
+		hosted.session.setApprovalMode(hosted.session.prePlanApprovalMode ?? "default");
+		hosted.publishApproval();
 	}
 
 	/** Applies the cache-warming setting to every open session's warmer. */
@@ -276,18 +320,20 @@ export class SessionHost {
 	};
 }
 
-/** One open session: its runtime, its transcript snapshot and stream, and its sidebar title and state. */
+/** One open session: its runtime, its transcript snapshot and stream, its decisions, and its sidebar title and state. */
 class HostedSession {
 	id: string;
 	stream: Stream<"session">;
 	readonly runtime: AgentSessionRuntime;
+	readonly decisions: DecisionQueue;
 	private readonly workspaceId: string;
 	private readonly options: SessionHostOptions;
 	private readonly onMoved: (from: string, to: string) => void;
 	private mapper: TranscriptMapper;
 	private snapshot: SessionSnapshot;
 	private title: string | null;
-	private state: SessionState = "idle";
+	// The state of the last run; open decisions show over it.
+	private runState: "idle" | "running" | "failed" = "idle";
 	private active = Date.now();
 	private unsubscribe: (() => void) | undefined;
 
@@ -303,6 +349,11 @@ class HostedSession {
 		this.onMoved = onMoved;
 		this.id = runtime.session.sessionId;
 		this.mapper = new TranscriptMapper(options.t("notice.stopped"));
+		this.decisions = new DecisionQueue((change) => {
+			this.publish(change);
+			this.options.onChange();
+			if (change.kind === "decision_open") this.options.onDecision(this.id, change.decision);
+		});
 		this.snapshot = this.read();
 		this.title = this.titleFromSession();
 		this.stream = new Stream("session", this.id, () => this.snapshot);
@@ -320,9 +371,14 @@ class HostedSession {
 			cwd: this.session.sessionManager.getCwd(),
 			file: this.session.sessionFile,
 			title: this.title,
-			state: this.state,
+			state: this.state(),
 			active: this.active,
 		};
+	}
+
+	/** Whether the session's folder is trusted: it loads the project's resources, and Full access is allowed. */
+	trusted(): boolean {
+		return this.options.trusted(this.session.sessionManager.getCwd());
 	}
 
 	/** Subscribes to the current SDK session and binds the desktop's extension UI to it. */
@@ -332,8 +388,9 @@ class HostedSession {
 		this.unsubscribe = this.session.subscribe((event) => this.onEvent(event));
 		await this.session.bindExtensions({
 			uiContext: createDesktopUIContext({
-				cancelled: (title) => this.notice("warning", this.options.t("notice.uiRequestCancelled", { title })),
+				ask: (spec, options) => this.decisions.ask(spec, options),
 				notify: (message, level) => this.notice(level, message),
+				trusted: () => this.trusted(),
 			}),
 			mode: "desktop",
 			commandContextActions: {
@@ -366,6 +423,17 @@ class HostedSession {
 		this.publish({ kind: "model", model, thinking });
 	}
 
+	/** Tells windows the session's approval mode when it, or whether Full access is allowed, changed. */
+	publishApproval(): void {
+		const approval = this.approvalState();
+		const shown = this.snapshot.approval;
+		const same =
+			shown.mode === approval.mode &&
+			shown.prePlanMode === approval.prePlanMode &&
+			shown.trusted === approval.trusted;
+		if (!same) this.publish({ kind: "approval", approval });
+	}
+
 	/** Writes the runtime's new diagnostics (settings warnings, extensions that failed to load) into the transcript. */
 	reportDiagnostics(): void {
 		for (const diagnostic of this.runtime.takeUnreportedDiagnostics())
@@ -382,11 +450,14 @@ class HostedSession {
 
 	async dispose(): Promise<void> {
 		this.unsubscribe?.();
+		this.decisions.dismissAll();
 		await this.runtime.dispose();
 	}
 
-	// The SDK replaced the session: the same one reloaded (tree navigation keeps the id) or another one.
+	// The SDK replaced the session: the same one reloaded (tree navigation keeps the id) or another one. What
+	// the replaced session's extensions asked no longer matters.
 	private async rebind(): Promise<void> {
+		this.decisions.dismissAll();
 		await this.bind();
 		const id = this.session.sessionId;
 		if (id === this.id) {
@@ -416,9 +487,11 @@ class HostedSession {
 		if (event.type === "thinking_level_changed" || event.type === "agent_start" || event.type === "agent_settled") {
 			this.publishModel();
 		}
-		if (event.type === "agent_start") this.setState("running");
+		// A mode change is an entry on the branch (approval-mode.ts in the SDK).
+		if (event.type === "entry_appended") this.publishApproval();
+		if (event.type === "agent_start") this.setRunState("running");
 		if (event.type === "agent_settled") {
-			this.setState(this.lastRunFailed() ? "failed" : "idle");
+			this.setRunState(this.lastRunFailed() ? "failed" : "idle");
 			if (!this.stream.hasSubscribers) this.options.onUnseenRun(this.id);
 		}
 		if (event.type === "session_info_changed" && event.name) this.setTitle(event.name);
@@ -439,8 +512,15 @@ class HostedSession {
 			running: session.isStreaming,
 			queue: { steering: [...session.getSteeringMessages()], followUp: [...session.getFollowUpMessages()] },
 			...this.modelState(),
+			decisions: this.decisions.list(),
+			approval: this.approvalState(),
 			movedTo: null,
 		};
+	}
+
+	private approvalState(): ApprovalState {
+		const { approvalMode, prePlanApprovalMode } = this.session;
+		return { mode: approvalMode, prePlanMode: prePlanApprovalMode ?? null, trusted: this.trusted() };
 	}
 
 	private modelState(): { model: ModelSummary | null; thinking: ThinkingLevel } {
@@ -463,8 +543,15 @@ class HostedSession {
 		this.options.onChange();
 	}
 
-	private setState(state: SessionState): void {
-		this.state = state;
+	// The sidebar shows a session waiting for the user over the state of its run.
+	private state(): SessionState {
+		const first = this.decisions.list()[0];
+		if (!first) return this.runState;
+		return first.kind === "questions" ? "question" : "waiting";
+	}
+
+	private setRunState(state: "idle" | "running" | "failed"): void {
+		this.runState = state;
 		this.active = Date.now();
 		this.options.onChange();
 	}

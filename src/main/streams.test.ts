@@ -95,6 +95,8 @@ describe("Stream", () => {
 			queue: { steering: [], followUp: [] },
 			model: null,
 			thinking: "off" as const,
+			decisions: [],
+			approval: { mode: "yolo" as const, prePlanMode: null, trusted: true },
 			movedTo: null,
 		};
 		const stream = new Stream("session", "s-1", () => snapshot);

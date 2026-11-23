@@ -1,9 +1,11 @@
 // Launches the end-to-end build (out/main/test-entry.js) on the faux model in a temporary folder, and the
 // steps several specs share. The test entry answers "read <file>" with a read tool call, "slow" with a long
-// streamed answer, "fail" with an error, and anything else with "Echo: <message>". Its dialogs answer from
-// the environment: the folder picker with the project folder, exports save to `exports`, imports read
+// streamed answer, "fail" with an error, and anything else with "Echo: <message>"; test-entry.ts lists the
+// prompts that call other tools and the commands of its test extension. Its dialogs answer from the
+// environment: the folder picker with the project folder, exports save to `exports`, imports read
 // DIFFRA_E2E_IMPORT, and deletions remove files instead of using the system trash. Fake providers (Browser
-// Cloud, Device Hub, Key Works) sign in without a network; links the app opens are recorded, not opened.
+// Cloud, Device Hub, Key Works) sign in without a network; links the app opens and the notifications it
+// shows are recorded, not opened or shown.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -30,8 +32,14 @@ export interface Launched {
 	close(): Promise<void>;
 }
 
-/** Starts the app in a new temporary folder, or again in `dir` to see what the last run left. */
-export async function launch(options: { dir?: string; env?: Record<string, string> } = {}): Promise<Launched> {
+/**
+ * Starts the app in a new temporary folder, or again in `dir` to see what the last run left. `settings` are
+ * the CLI's user settings to start with (such as `approvalMode` or `sandbox`), next to the faux model as the
+ * default.
+ */
+export async function launch(
+	options: { dir?: string; env?: Record<string, string>; settings?: Record<string, unknown> } = {},
+): Promise<Launched> {
 	const dir = options.dir ?? mkdtempSync(join(tmpdir(), "diffra-e2e-"));
 	const project = join(dir, "project");
 	if (!options.dir) {
@@ -39,6 +47,15 @@ export async function launch(options: { dir?: string; env?: Record<string, strin
 		mkdirSync(join(dir, "exports"));
 		writeFileSync(join(project, "hello.txt"), "hello from the file");
 		writeFileSync(join(dir, "desktop-state.json"), JSON.stringify({ version: 1, settings: { language: "en" } }));
+	}
+	if (options.settings) {
+		// As the test entry sets up a new agent folder (test-support.ts), with these settings added.
+		mkdirSync(join(dir, "agent"), { recursive: true });
+		writeFileSync(
+			join(dir, "agent", "settings.json"),
+			JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1", ...options.settings }),
+		);
+		writeFileSync(join(dir, "agent", "auth.json"), JSON.stringify({ faux: { type: "api_key", key: "faux" } }));
 	}
 	const app = await electron.launch({
 		args: [testEntry, `--user-data-dir=${dir}`],
@@ -99,4 +116,13 @@ export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Wor
 /** The links the app asked the system browser to open. */
 export function openedLinks(app: ElectronApplication): Promise<string[] | undefined> {
 	return app.evaluate(() => (globalThis as { diffraE2eOpened?: string[] }).diffraE2eOpened);
+}
+
+/** The titles and texts of the system notifications the app showed. */
+export function notices(app: ElectronApplication): Promise<Array<{ title: string; body: string }>> {
+	return app.evaluate(() =>
+		((globalThis as { diffraE2eNotices?: Array<{ title: string; body: string }> }).diffraE2eNotices ?? []).map(
+			({ title, body }) => ({ title, body }),
+		),
+	);
 }

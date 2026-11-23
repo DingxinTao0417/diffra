@@ -2,7 +2,7 @@
 // Pages that are not built yet stay listed, dimmed and disabled, so the frame reads as the canvas shows it.
 import { useState } from "react";
 import type { StringKey } from "../../shared/strings.ts";
-import type { SettingsPage } from "../actions.tsx";
+import { type SettingsPage, useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 
 const GROUPS: ReadonlyArray<{
@@ -21,7 +21,7 @@ const GROUPS: ReadonlyArray<{
 		label: "settings.groupAgent",
 		pages: [
 			{ page: "models", label: "settings.models" },
-			{ page: null, label: "settings.permissions" },
+			{ page: "permissions", label: "settings.permissions" },
 			{ page: null, label: "settings.trust" },
 			{ page: null, label: "settings.subagents" },
 			{ page: null, label: "settings.memory" },
@@ -47,6 +47,7 @@ const GROUPS: ReadonlyArray<{
 
 export function SettingsNav({ page, onBack }: { page: SettingsPage; onBack: () => void }) {
 	const t = useT();
+	const actions = useActions();
 	const [filter, setFilter] = useState("");
 	const needle = filter.trim().toLowerCase();
 	return (
@@ -75,6 +76,9 @@ export function SettingsNav({ page, onBack }: { page: SettingsPage; onBack: () =
 								aria-current={entry.page === page ? "page" : undefined}
 								disabled={entry.page === null}
 								title={entry.page === null ? t("settings.notBuilt") : undefined}
+								onClick={() => {
+									if (entry.page) actions.navigate({ kind: "settings", page: entry.page });
+								}}
 							>
 								{t(entry.label)}
 							</button>

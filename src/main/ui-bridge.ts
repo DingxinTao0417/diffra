@@ -1,35 +1,73 @@
-// The extension UI context desktop sessions bind (mode "desktop"). The decision area comes in S4: until
-// then a request that waits for an answer is cancelled at once and says so in the transcript. Terminal-only
-// UI (custom components, widgets, footer, editor components) is ignored, as in RPC mode.
-import { type ExtensionUIContext, theme } from "@diffra-ai/cli";
+// The extension UI context desktop sessions bind (mode "desktop"). Requests that wait for the user (approvals,
+// the agent's questions, plan approvals, selects, confirms, inputs and editors) become decisions in the
+// session's decision area; this file maps each SDK request to what windows show, and each window's answer
+// back to what the SDK expects, refusing answers that do not fit the request. Terminal-only UI (custom
+// components, widgets, footer, editor components) is ignored, as in RPC mode.
+import {
+	type ApprovalRequest,
+	type ExtensionUIContext,
+	type PlanApprovalAnswer,
+	type PlanApprovalRequest,
+	type QuestionsRequest,
+	type ApprovalAnswer as SdkApprovalAnswer,
+	type QuestionAnswer as SdkQuestionAnswer,
+	type ToolCallApproval,
+	theme,
+} from "@diffra-ai/cli";
+import type { Approval, ApprovalCause, ApprovalRemember, ApprovalSubject, Question } from "../shared/decisions.ts";
+import { parseUnifiedDiff } from "../shared/diff.ts";
 import type { NoticeLevel } from "../shared/session.ts";
+import type { DecisionSpec, GivenAnswer } from "./decisions.ts";
 
-/** Where the bridge reports what extensions asked for. */
+/** Where the bridge sends what extensions ask for. */
 export interface UIBridgeTarget {
-	/** An extension asked a question the desktop cannot answer yet; `title` is what it asked. */
-	cancelled(title: string): void;
+	/** Opens a decision and waits for its answer. */
+	ask<T>(spec: DecisionSpec<T>, options: { signal?: AbortSignal; timeout?: number } | undefined): Promise<T>;
 	notify(message: string, level: NoticeLevel): void;
+	/** Whether the session's project is trusted: approving a plan into Full access needs it. */
+	trusted(): boolean;
 }
 
 /** Returns the UI context for one hosted session. */
 export function createDesktopUIContext(target: UIBridgeTarget): ExtensionUIContext {
 	return {
-		select: async (title) => {
-			target.cancelled(title);
-			return undefined;
-		},
-		confirm: async (title) => {
-			target.cancelled(title);
-			return false;
-		},
-		input: async (title) => {
-			target.cancelled(title);
-			return undefined;
-		},
-		editor: async (title) => {
-			target.cancelled(title);
-			return undefined;
-		},
+		select: (title, options, opts) =>
+			target.ask(
+				{
+					request: { kind: "select", title, options },
+					dismissed: undefined,
+					settle: (answer) => {
+						if (answer.kind !== "select" || !options.includes(answer.value)) throw misfit(answer);
+						return answer.value;
+					},
+				},
+				opts,
+			),
+		confirm: (title, message, opts) =>
+			target.ask(
+				{
+					request: { kind: "confirm", title, message },
+					dismissed: false,
+					settle: (answer) => {
+						if (answer.kind !== "confirm") throw misfit(answer);
+						return answer.confirmed;
+					},
+				},
+				opts,
+			),
+		input: (title, placeholder, opts) =>
+			target.ask(
+				{ request: { kind: "input", title, placeholder: placeholder ?? null }, dismissed: undefined, settle: text },
+				opts,
+			),
+		editor: (title, prefill) =>
+			target.ask(
+				{ request: { kind: "editor", title, text: prefill ?? "" }, dismissed: undefined, settle: text },
+				undefined,
+			),
+		approve: (request, opts) => target.ask(approvalSpec(request), opts),
+		askQuestions: (request, opts) => target.ask(questionsSpec(request), opts),
+		approvePlan: (request, opts) => target.ask(planSpec(request, target.trusted()), opts),
 		notify: (message, type) => target.notify(message, type ?? "info"),
 		onTerminalInput: () => () => {},
 		setStatus: () => {},
@@ -49,7 +87,7 @@ export function createDesktopUIContext(target: UIBridgeTarget): ExtensionUIConte
 		addAutocompleteProvider: () => {},
 		setEditorComponent: () => {},
 		getEditorComponent: () => undefined,
-		// Extensions format status text with the terminal theme; the desktop ignores that text in S1.
+		// Extensions format status text with the terminal theme; the desktop ignores that text until S6.
 		get theme() {
 			return theme;
 		},
@@ -58,5 +96,138 @@ export function createDesktopUIContext(target: UIBridgeTarget): ExtensionUIConte
 		setTheme: () => ({ success: false, error: "Diffra Desktop does not use terminal themes." }),
 		getToolsExpanded: () => false,
 		setToolsExpanded: () => {},
+	};
+}
+
+function text(answer: GivenAnswer): string {
+	if (answer.kind !== "text") throw misfit(answer);
+	return answer.value;
+}
+
+function misfit(answer: GivenAnswer): Error {
+	return new Error(`This answer (${answer.kind}) does not fit the decision.`);
+}
+
+function approvalSpec(request: ApprovalRequest): DecisionSpec<SdkApprovalAnswer | undefined> {
+	const approval = toApproval(request);
+	const always = approval.kind === "tool-call" && approval.remember !== null;
+	return {
+		request: { kind: "approval", approval },
+		dismissed: undefined,
+		settle: (answer) => {
+			if (answer.kind !== "approval" || (answer.answer.kind === "always" && !always)) throw misfit(answer);
+			if (answer.answer.kind !== "deny") return answer.answer;
+			const feedback = answer.answer.feedback?.trim();
+			return feedback ? { kind: "deny", feedback } : { kind: "deny" };
+		},
+		explain: request.kind === "tool-call" ? (options) => request.explain(options) : undefined,
+	};
+}
+
+function toApproval(request: ApprovalRequest): Approval {
+	if (request.kind === "sandbox") return { kind: "sandbox", action: request.action };
+	return {
+		kind: "tool-call",
+		toolName: request.toolName,
+		subject: toSubject(request),
+		cause: toCause(request.cause),
+		remember: toRemember(request.remember),
+	};
+}
+
+// A tool's arguments as an approval shows them; the start says what the call does.
+const INPUT_LIMIT = 2000;
+
+function toSubject(request: ToolCallApproval): ApprovalSubject {
+	const subject = request.subject;
+	switch (subject.kind) {
+		case "command":
+			return subject;
+		case "edit":
+			return { kind: "edit", path: subject.path, diff: subject.diff ? parseUnifiedDiff(subject.diff) : null };
+		case "tool": {
+			const input = JSON.stringify(request.input, null, 2) ?? "";
+			return { kind: "tool", input: input.length > INPUT_LIMIT ? `${input.slice(0, INPUT_LIMIT)}…` : input };
+		}
+	}
+}
+
+function toCause(cause: ToolCallApproval["cause"]): ApprovalCause {
+	switch (cause.kind) {
+		case "mode":
+			return { kind: "mode" };
+		case "hook":
+			return { kind: "hook", reason: cause.reason ?? null };
+		default:
+			return cause;
+	}
+}
+
+// "Always" for a command whose programs could not be named would remember nothing, so it is not offered.
+function toRemember(remember: ToolCallApproval["remember"]): ApprovalRemember | null {
+	if (!remember || (remember.kind === "shell" && remember.roots.length === 0)) return null;
+	return remember;
+}
+
+function questionsSpec(request: QuestionsRequest): DecisionSpec<SdkQuestionAnswer[] | undefined> {
+	const questions = request.questions.map(
+		(question): Question => ({
+			question: question.question,
+			header: question.header,
+			options: question.options.map((option) => ({ label: option.label, description: option.description ?? null })),
+			multiSelect: question.multiSelect,
+			recommended: question.recommended ?? null,
+		}),
+	);
+	return {
+		request: { kind: "questions", questions },
+		dismissed: undefined,
+		settle: (answer) => {
+			if (answer.kind !== "questions" || answer.answers.length !== questions.length) throw misfit(answer);
+			return answer.answers.map((given, index): SdkQuestionAnswer => {
+				if (given.kind === "no-preference") return given;
+				if (given.kind === "text") {
+					const own = given.text.trim();
+					if (own === "") throw misfit(answer);
+					return { kind: "text", text: own };
+				}
+				const question = questions[index];
+				const offered = new Set(question?.options.map((option) => option.label));
+				const once = new Set(given.labels).size === given.labels.length;
+				const count = question?.multiSelect || given.labels.length === 1;
+				if (!once || !count || given.labels.some((label) => !offered.has(label))) throw misfit(answer);
+				return given;
+			});
+		},
+	};
+}
+
+function planSpec(request: PlanApprovalRequest, trusted: boolean): DecisionSpec<PlanApprovalAnswer | undefined> {
+	return {
+		request: {
+			kind: "plan",
+			toolCallId: request.toolCallId,
+			plan: request.plan,
+			planFile: request.planFile ?? null,
+			previousMode: request.previousMode,
+			canRunAsGoal: request.canRunAsGoal,
+		},
+		dismissed: undefined,
+		settle: (answer) => {
+			if (answer.kind !== "plan") throw misfit(answer);
+			const choice = answer.answer;
+			if (choice.kind === "keep-planning") {
+				return { kind: "keep-planning", feedback: choice.feedback?.trim() || undefined };
+			}
+			// The plan runs in the mode before plan mode, in Ask or Auto-approve, or in Full access when trusted.
+			const allowed =
+				choice.mode === request.previousMode ||
+				choice.mode === "default" ||
+				choice.mode === "auto" ||
+				(choice.mode === "yolo" && trusted);
+			if (!allowed || choice.mode === "plan" || (choice.goal && !request.canRunAsGoal)) throw misfit(answer);
+			// The model and thinking level stay the session's: the panel switches the session's model itself.
+			return { kind: "approve", mode: choice.mode, goal: choice.goal, model: undefined, thinkingLevel: undefined };
+		},
 	};
 }

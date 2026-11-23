@@ -1,9 +1,12 @@
 // The transcript: user messages, the assistant's text, and its tool calls grouped into timeline groups.
-// A group is open while it is the live end of a run and collapses to a one-line summary when done.
+// A group is open while it is the live end of a run and collapses to a one-line summary when done. The
+// agent's questions and plans are cards between them.
 import { memo, useState } from "react";
 import type { SessionSnapshot, TranscriptItem } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { PlanCard } from "./PlanCard.tsx";
+import { QuestionsCard } from "./QuestionsCard.tsx";
 
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
 type Block = { kind: "item"; item: Exclude<TranscriptItem, ToolItem> } | { kind: "group"; tools: ToolItem[] };
@@ -21,7 +24,16 @@ export function Transcript({ snapshot }: { snapshot: SessionSnapshot }) {
 					// A group is named after its first tool call, which never changes.
 					return <StepGroup key={block.tools[0]?.id} tools={block.tools} live={live} />;
 				}
-				return <Item key={block.item.id} item={block.item} />;
+				const item = block.item;
+				if (item.kind === "plan") {
+					const approval = snapshot.decisions.find(
+						(decision) => decision.kind === "plan" && decision.toolCallId === item.id,
+					);
+					const file = approval?.kind === "plan" ? approval.planFile : null;
+					return <PlanCard key={item.id} item={item} file={file} />;
+				}
+				if (item.kind === "questions") return <QuestionsCard key={item.id} item={item} />;
+				return <Item key={item.id} item={item} />;
 			})}
 		</div>
 	);
@@ -40,7 +52,7 @@ function toBlocks(items: TranscriptItem[]): Block[] {
 }
 
 // Unchanged items keep their identity across events, so only the item that changed renders again.
-const Item = memo(function Item({ item }: { item: Exclude<TranscriptItem, ToolItem> }) {
+const Item = memo(function Item({ item }: { item: Extract<TranscriptItem, { kind: "user" | "text" | "notice" }> }) {
 	const t = useT();
 	switch (item.kind) {
 		case "user":

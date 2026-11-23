@@ -1,9 +1,11 @@
 // Main process entry for the end-to-end tests: the app with the faux models from @diffra-ai/ai, fake
 // providers whose sign-ins run every step the sign-in dialog shows, system dialogs answered from the
 // environment (DIFFRA_E2E_FOLDER for the folder picker, DIFFRA_E2E_SAVE_DIR for exports, DIFFRA_E2E_IMPORT for
-// the file to import), deletions that remove the files instead of filling the user's system trash, and
-// browser links recorded instead of opened. DIFFRA_E2E_NO_MODELS leaves the faux models out, for the "no
-// models yet" state. electron-vite builds it only in e2e mode; it is never packaged.
+// the file to import), deletions that remove the files instead of filling the user's system trash, browser
+// links and system notifications recorded instead of shown, and a test extension whose commands ask what
+// extensions can ask (/e2e-pick, /e2e-confirm, /e2e-input, /e2e-editor, /e2e-approval <case>, /e2e-two,
+// /e2e-later). DIFFRA_E2E_NO_MODELS leaves the faux models out, for the "no models yet" state.
+// electron-vite builds it only in e2e mode; it is never packaged.
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,12 +15,15 @@ import {
 	type FauxModelDefinition,
 	fauxAssistantMessage,
 	fauxToolCall,
+	type JsonObject,
 	type OAuthCredential,
 	type Provider,
 	type ProviderAuth,
 	type TranscriptContext,
 } from "@diffra-ai/ai";
+import type { ApprovalRequest, InlineExtension, ToolCallApproval } from "@diffra-ai/cli";
 import { startApp } from "./app.ts";
+import type { Notice } from "./notifications.ts";
 import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
 
 // Sessions write to the agent folder; the tests must never touch the user's real ~/.diffra.
@@ -32,25 +37,83 @@ if (!existsSync(join(agentDir, "settings.json"))) makeFauxTheDefault(agentDir);
 
 const SLOW_ANSWER = Array.from({ length: 60 }, (_, line) => `Line ${line + 1} of a slow answer.`).join("\n");
 
-/** Answers by the last message: "read <file>" calls the read tool, "slow" streams for a while, "fail" fails. */
+const PLAN_STEPS = [
+	"Main process owns one runtime per open session",
+	"One typed event channel per session",
+	"Renderer commands: prompt, steer, queue, stop, set model",
+	"ctx.ui requests become approval and question panels",
+	"Reconnect a window to a running session",
+];
+
+const QUESTIONS: JsonObject[] = [
+	{
+		question: "Where does --priority go?",
+		header: "Flag",
+		options: [
+			{ label: "Text first, flag after", description: "todo add buy milk --priority high" },
+			{ label: "Flag first", description: "todo add --priority high buy milk" },
+		],
+		recommended: 0,
+	},
+	{
+		question: "Which outputs should the list command support?",
+		header: "Outputs",
+		options: [{ label: "Table" }, { label: "JSON" }, { label: "Markdown" }],
+		multiSelect: true,
+	},
+];
+
+/**
+ * Answers by the last message: "read <file>" calls the read tool, "run <command>" the bash tool, "edit <file>
+ * <old> <new>" the edit tool, "write <file>" the write tool, "ask questions" asks two questions, "plan <title>"
+ * presents a plan, "slow" streams for a while, "fail" fails. A tool's result is answered with what it said.
+ * Explain's side request gets an explanation, unless the call it explains is "run unexplainable". The
+ * reminders plan mode adds after the conversation are skipped.
+ */
 function respond(context: TranscriptContext): AssistantMessage {
-	const last = context.messages.at(-1);
-	if (last?.role === "toolResult") {
-		const text = last.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-		return fauxAssistantMessage(`The file says: ${text.trim()}`);
+	const system = context.messages.find((message) => message.role === "system");
+	const last = context.messages.findLast(
+		(message) => message.role !== "user" || !text(message.content).startsWith("<system-reminder>"),
+	);
+	if (system && text(system.content).startsWith("A coding agent wants to run one tool call")) {
+		if (last?.role === "user" && text(last.content).includes("unexplainable"))
+			return fauxAssistantMessage("", { stopReason: "error", errorMessage: "No explanation" });
+		return fauxAssistantMessage("Prints text in the project folder. Nothing on disk changes.");
 	}
-	const prompt =
-		last?.role !== "user"
-			? ""
-			: typeof last.content === "string"
-				? last.content
-				: last.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+	if (last?.role === "toolResult") {
+		const result = text(last.content).trim();
+		if (last.toolName === "read") return fauxAssistantMessage(`The file says: ${result}`);
+		return fauxAssistantMessage(last.isError ? `The tool failed: ${result}` : `Tool result: ${result}`);
+	}
+	const prompt = last?.role === "user" ? text(last.content) : "";
+	const call = (name: string, args: JsonObject) =>
+		fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
 	const read = /^read (\S+)/.exec(prompt);
-	if (read?.[1]) return fauxAssistantMessage([fauxToolCall("read", { path: read[1] })], { stopReason: "toolUse" });
+	if (read?.[1]) return call("read", { path: read[1] });
+	const run = /^run (.+)$/s.exec(prompt);
+	if (run?.[1]) return call("bash", { command: run[1] });
+	const edit = /^edit (\S+) (\S+) (\S+)/.exec(prompt);
+	if (edit) {
+		const [, path = "", oldText = "", newText = ""] = edit;
+		return call("edit", { path, edits: [{ oldText, newText }] });
+	}
+	const write = /^write (\S+)/.exec(prompt);
+	if (write?.[1]) return call("write", { path: write[1], content: "written by the agent\n" });
+	if (prompt.startsWith("ask questions")) return call("ask_user_question", { questions: QUESTIONS });
+	const plan = /^plan (.+)$/.exec(prompt);
+	if (plan?.[1]) {
+		const steps = PLAN_STEPS.map((step, index) => `${index + 1}. ${step}`).join("\n");
+		return call("exit_plan_mode", { plan: `# ${plan[1]}\n\n${steps}` });
+	}
 	if (prompt.startsWith("slow")) return fauxAssistantMessage(SLOW_ANSWER);
 	if (prompt.startsWith("fail"))
 		return fauxAssistantMessage("", { stopReason: "error", errorMessage: "Faux failure" });
 	return fauxAssistantMessage(`Echo: ${prompt}`);
+}
+
+// The text of a message, without its images.
+function text(content: string | ReadonlyArray<{ type: string; text?: string }>): string {
+	return typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
 }
 
 /** A provider that answers like the faux model, with its own name, models and sign-in. */
@@ -159,9 +222,118 @@ const keyWorks = fake(
 	},
 );
 
-// The links the app opened, for tests to read in the main process with app.evaluate().
+// The links the app opened and the notifications it showed, for tests to read (and click) in the main
+// process with app.evaluate().
 const opened: string[] = [];
 (globalThis as { diffraE2eOpened?: string[] }).diffraE2eOpened = opened;
+const notices: Notice[] = [];
+(globalThis as { diffraE2eNotices?: Notice[] }).diffraE2eNotices = notices;
+
+// Approvals the real flows reach only with a classifier model, a hook script or a sandbox helper.
+function approvalCase(name: string): ApprovalRequest {
+	const call = (fields: Partial<ToolCallApproval>): ToolCallApproval => ({
+		kind: "tool-call",
+		title: "Allow?",
+		toolName: "bash",
+		toolCallId: `e2e-${name}`,
+		input: {},
+		subject: { kind: "command", command: "git push origin main --force-with-lease" },
+		cause: { kind: "mode", mode: "default" },
+		remember: undefined,
+		explain: async () => "Pushes to main.",
+		...fields,
+	});
+	switch (name) {
+		case "auto-blocked":
+			return call({
+				cause: { kind: "auto-blocked", reason: "pushes to a protected branch the request did not mention" },
+			});
+		case "hook":
+			return call({
+				toolName: "write",
+				subject: { kind: "edit", path: ".env.local", diff: undefined },
+				cause: { kind: "hook", reason: "The file looks like it contains an API key." },
+			});
+		case "sandbox":
+			return {
+				kind: "sandbox",
+				title: "The sandbox blocked this command",
+				action: { kind: "command", command: "npm publish ./dist/diffra-ai-cli-0.2.1.tgz" },
+			};
+		case "long":
+			return call({
+				subject: {
+					kind: "command",
+					command: `TMPDIR=$(mktemp -d) && cd "$TMPDIR" && ${Array.from({ length: 6 }, (_, index) => `node "C:/Users/me/qoder-playground/src/cli.js" add "item ${index}" --priority high`).join(" && ")}`,
+				},
+				remember: { kind: "shell", roots: ["node"] },
+			});
+		case "tool":
+			return call({
+				toolName: "mcp__db__query",
+				input: { sql: "select count(*) from users" },
+				subject: { kind: "tool" },
+				remember: { kind: "tool", name: "mcp__db__query" },
+			});
+		default:
+			return call({ subject: { kind: "command", command: name } });
+	}
+}
+
+const e2eDialogs: InlineExtension = {
+	name: "e2e-dialogs",
+	factory: (diffra) => {
+		diffra.registerCommand("e2e-pick", {
+			handler: async (args, ctx) => {
+				const timeout = Number(args.trim()) || 30_000;
+				const answer = await ctx.ui.select("deploy-helper: which environment?", ["staging", "production"], {
+					timeout,
+				});
+				ctx.ui.notify(`Picked ${answer ?? "nothing"}`, "info");
+			},
+		});
+		diffra.registerCommand("e2e-later", {
+			handler: async (_args, ctx) => {
+				await sleep(1500);
+				const answer = await ctx.ui.select("deploy-helper: which environment?", ["staging", "production"]);
+				ctx.ui.notify(`Picked ${answer ?? "nothing"}`, "info");
+			},
+		});
+		diffra.registerCommand("e2e-confirm", {
+			handler: async (_args, ctx) => {
+				const confirmed = await ctx.ui.confirm("Deploy to staging?", "This restarts the staging server.");
+				ctx.ui.notify(`Confirmed ${confirmed ? "yes" : "no"}`, "info");
+			},
+		});
+		diffra.registerCommand("e2e-input", {
+			handler: async (_args, ctx) => {
+				const name = await ctx.ui.input("Release name?", "v1.2.3");
+				ctx.ui.notify(`Named ${name ?? "nothing"}`, "info");
+			},
+		});
+		diffra.registerCommand("e2e-editor", {
+			handler: async (_args, ctx) => {
+				const message = await ctx.ui.editor("Commit message", "feat: draft");
+				ctx.ui.notify(`Saved ${message ?? "nothing"}`, "info");
+			},
+		});
+		diffra.registerCommand("e2e-approval", {
+			handler: async (args, ctx) => {
+				const answer = await ctx.ui.approve?.(approvalCase(args.trim()));
+				ctx.ui.notify(`Answered ${answer?.kind ?? "nothing"}`, "info");
+			},
+		});
+		diffra.registerCommand("e2e-two", {
+			handler: async (_args, ctx) => {
+				const answers = await Promise.all([
+					ctx.ui.approve?.(approvalCase("npm install --save-exact electron@38.2.0 && git add package.json")),
+					ctx.ui.approve?.(approvalCase("git commit -m deps")),
+				]);
+				ctx.ui.notify(`Answered ${answers.map((answer) => answer?.kind ?? "nothing").join(", ")}`, "info");
+			},
+		});
+	},
+};
 
 startApp({
 	registerProviders: (runtime) => {
@@ -178,4 +350,6 @@ startApp({
 	},
 	trash: (path) => rm(path, { recursive: true, force: true }),
 	openExternal: (url) => opened.push(url),
+	extensions: [e2eDialogs],
+	notify: (notice) => notices.push(notice),
 });

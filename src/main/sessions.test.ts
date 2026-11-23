@@ -46,6 +46,7 @@ function setup() {
 		t: (key, values) => translate("en", key, values),
 		onChange: () => {},
 		onUnseenRun: (id) => directory.markUnread(id),
+		onDecision: () => {},
 		trusted: () => true,
 		extensionFactories: [],
 		registerProviders: (modelRuntime) => modelRuntime.registerNativeProvider(faux.provider),

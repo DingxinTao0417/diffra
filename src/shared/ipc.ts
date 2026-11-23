@@ -1,6 +1,7 @@
 // The contract between renderer and main: request names with parameter schemas and result types,
 // and the streams main pushes to windows (a snapshot first, then events numbered in order).
 import { type Static, Type } from "typebox";
+import { APPROVAL_MODES, APPROVAL_TIERS, type ApprovalMode } from "./decisions.ts";
 import {
 	type CatalogRefresh,
 	CUSTOM_APIS,
@@ -63,6 +64,51 @@ const CustomEndpoint = {
 };
 // Provider ids that models.json can hold and the settings page creates: no spaces or slashes.
 const CustomProviderId = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" });
+const ApprovalTierSchema = Type.Enum([...APPROVAL_TIERS]);
+// Feedback, own answers and editor text: long enough for a paragraph or a pasted file, bounded for IPC.
+const AnswerText = Type.String({ maxLength: 100_000 });
+
+/** A window's answer to an open decision; `dismiss` gives the default answer (Esc: deny, keep planning). */
+export const DecisionAnswerSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("dismiss") }),
+	Type.Object({
+		kind: Type.Literal("approval"),
+		answer: Type.Union([
+			Type.Object({ kind: Type.Literal("once") }),
+			Type.Object({ kind: Type.Literal("always") }),
+			Type.Object({ kind: Type.Literal("deny"), feedback: Type.Union([AnswerText, Type.Null()]) }),
+		]),
+	}),
+	Type.Object({
+		kind: Type.Literal("questions"),
+		answers: Type.Array(
+			Type.Union([
+				Type.Object({
+					kind: Type.Literal("options"),
+					labels: Type.Array(Type.String(), { minItems: 1, maxItems: 20 }),
+				}),
+				Type.Object({ kind: Type.Literal("text"), text: Type.String({ minLength: 1, maxLength: 100_000 }) }),
+				Type.Object({ kind: Type.Literal("no-preference") }),
+			]),
+			{ maxItems: 20 },
+		),
+	}),
+	Type.Object({
+		kind: Type.Literal("plan"),
+		answer: Type.Union([
+			Type.Object({
+				kind: Type.Literal("approve"),
+				mode: Type.Enum([...APPROVAL_MODES]),
+				goal: Type.Boolean(),
+			}),
+			Type.Object({ kind: Type.Literal("keep-planning"), feedback: Type.Union([AnswerText, Type.Null()]) }),
+		]),
+	}),
+	Type.Object({ kind: Type.Literal("select"), value: Type.String() }),
+	Type.Object({ kind: Type.Literal("confirm"), confirmed: Type.Boolean() }),
+	Type.Object({ kind: Type.Literal("text"), value: AnswerText }),
+]);
+export type DecisionAnswer = Static<typeof DecisionAnswerSchema>;
 
 /** Parameter schemas, checked in main before any handler runs. */
 export const requestSchemas = {
@@ -109,6 +155,18 @@ export const requestSchemas = {
 	"session.openFolder": SessionId,
 	"session.openWindow": SessionId,
 	"session.setModel": Type.Object({ sessionId: Id, model: ModelRefSchema }),
+	"session.answerDecision": Type.Object({ sessionId: Id, decisionId: Id, answer: DecisionAnswerSchema }),
+	/** Explains an open approval's tool call with the fast model, in the interface language. */
+	"session.explainDecision": Type.Object({ sessionId: Id, decisionId: Id }),
+	/** Opens an open plan approval's plan file in the system's editor for it. */
+	"session.openPlanFile": Type.Object({ sessionId: Id, decisionId: Id }),
+	/** Switches the session to a tier, which ends plan mode, or to plan mode. */
+	"session.setApprovalMode": Type.Object({
+		sessionId: Id,
+		mode: Type.Union([ApprovalTierSchema, Type.Literal("plan")]),
+	}),
+	/** Ends plan mode, back to the mode before it. */
+	"session.leavePlanMode": SessionId,
 	/** The models a session (or, with null, a new session) can use. */
 	"models.list": Type.Object({ sessionId: SessionOrApp }),
 	/** Refreshes the model catalogs over the network; the model menu does it each time it opens. */
@@ -124,6 +182,9 @@ export const requestSchemas = {
 		mode: Type.Union([Type.Literal("off"), Type.Literal("streaming"), Type.Literal("idle")]),
 	}),
 	"settings.hideExtraUsageWarning": Type.Object({}),
+	"settings.permissions": Type.Object({}),
+	/** Sets the approval mode new sessions start in, in the user's settings. */
+	"settings.setApprovalMode": Type.Object({ mode: ApprovalTierSchema }),
 	/** Starts a sign-in; the window follows it on the `signIn` stream. */
 	"auth.signIn": Type.Object({
 		providerId: Id,
@@ -252,6 +313,34 @@ export interface SearchResults {
 	files: Array<{ workspaceId: string; path: string }>;
 }
 
+/** Auto-approve's classifier hints and options, from the `permissions.autoMode` settings. */
+export interface AutoModeSettings {
+	allow: string[];
+	softDeny: string[];
+	hardDeny: string[];
+	environment: string[];
+	classifyAllShell: boolean;
+	timeoutMs: number;
+}
+
+/** The sandbox settings in effect; the CLI reads them from the user's settings only. */
+export interface SandboxSettings {
+	mode: "off" | "read-only" | "workspace-write";
+	network: boolean;
+	writableRoots: readonly string[];
+	windows: "unelevated" | "elevated";
+}
+
+/** What Settings › Permissions & sandbox shows. */
+export interface PermissionSettings {
+	/** The mode new sessions start in, from the user's settings or the CLI's default. */
+	approvalMode: ApprovalMode;
+	autoMode: AutoModeSettings;
+	sandbox: SandboxSettings;
+	/** The user settings file, which holds the settings Diffra cannot change yet. */
+	file: string;
+}
+
 /** What each request resolves to when it succeeds. */
 export interface RequestResults {
 	"app.info": AppInfo;
@@ -285,6 +374,11 @@ export interface RequestResults {
 	"session.openFolder": null;
 	"session.openWindow": null;
 	"session.setModel": null;
+	"session.answerDecision": null;
+	"session.explainDecision": string;
+	"session.openPlanFile": null;
+	"session.setApprovalMode": null;
+	"session.leavePlanMode": null;
 	"models.list": ModelSummary[];
 	"models.refresh": CatalogRefresh;
 	"models.reload": null;
@@ -294,6 +388,8 @@ export interface RequestResults {
 	"settings.setDefaultThinking": null;
 	"settings.setCacheWarming": null;
 	"settings.hideExtraUsageWarning": null;
+	"settings.permissions": PermissionSettings;
+	"settings.setApprovalMode": null;
 	"auth.signIn": { signInId: string };
 	"auth.answer": null;
 	"auth.end": null;
@@ -317,7 +413,13 @@ export interface WindowState {
 }
 
 /** Commands the menu and its shortcuts send to the focused window. */
-export type AppCommand = { kind: "new-session" } | { kind: "search" } | { kind: "import" } | { kind: "settings" };
+export type AppCommand =
+	| { kind: "new-session" }
+	| { kind: "search" }
+	| { kind: "import" }
+	| { kind: "settings" }
+	/** A system notification about the session was clicked. */
+	| { kind: "open-session"; sessionId: string };
 
 /** Key, snapshot and event types of each stream. A null key means one instance per window or per app. */
 export interface Streams {

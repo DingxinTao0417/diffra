@@ -48,6 +48,11 @@ export class Stream<S extends StreamName> {
 		return this.targets.size > 0;
 	}
 
+	/** Whether the window with this WebContents id follows this stream. */
+	follows(targetId: number): boolean {
+		return this.targets.has(targetId);
+	}
+
 	/** Ends one subscription of a target; the target stops receiving when it has none left. */
 	unsubscribe(targetId: number): void {
 		const entry = this.targets.get(targetId);

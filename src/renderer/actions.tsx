@@ -16,7 +16,7 @@ export type View =
 export type ListTab = "active" | "pinned" | "archived";
 
 /** The settings pages that are built; the navigation lists the others as not built yet. */
-export type SettingsPage = "models";
+export type SettingsPage = "models" | "permissions";
 
 /** A provider to sign in to right away, and how; a null method asks when the provider offers both. */
 export interface SignInStart {

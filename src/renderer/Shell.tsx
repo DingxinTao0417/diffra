@@ -19,6 +19,7 @@ import { Home } from "./session/Home.tsx";
 import { SessionView } from "./session/SessionView.tsx";
 import { ModelsPage } from "./settings/ModelsPage.tsx";
 import { ModelThinkingDialog } from "./settings/ModelThinkingDialog.tsx";
+import { PermissionsPage } from "./settings/PermissionsPage.tsx";
 import { SettingsNav } from "./settings/SettingsNav.tsx";
 import { SearchPalette } from "./sidebar/SearchPalette.tsx";
 import { SessionList } from "./sidebar/SessionList.tsx";
@@ -186,6 +187,9 @@ export function Shell({
 			case "settings":
 				if (!sessionOnly) openSettings();
 				return;
+			case "open-session":
+				actions.openSession(command.sessionId);
+				return;
 		}
 	});
 
@@ -220,7 +224,11 @@ export function Shell({
 						))}
 					<main className="card">
 						{view.kind === "settings" ? (
-							<ModelsPage />
+							view.page === "permissions" ? (
+								<PermissionsPage />
+							) : (
+								<ModelsPage />
+							)
 						) : session && workspaces ? (
 							<SessionView
 								key={session.id}

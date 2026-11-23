@@ -8,6 +8,8 @@ const empty: SessionSnapshot = {
 	queue: { steering: [], followUp: [] },
 	model: null,
 	thinking: "off",
+	decisions: [],
+	approval: { mode: "yolo", prePlanMode: null, trusted: true },
 	movedTo: null,
 };
 

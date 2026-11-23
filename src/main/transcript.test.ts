@@ -1,4 +1,4 @@
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@diffra-ai/ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, type JsonObject } from "@diffra-ai/ai";
 import type { AgentSessionEvent } from "@diffra-ai/cli";
 import { describe, expect, it } from "vitest";
 import { applySessionEvent, type SessionEvent, type SessionSnapshot } from "../shared/session.ts";
@@ -10,6 +10,8 @@ const empty: SessionSnapshot = {
 	queue: { steering: [], followUp: [] },
 	model: null,
 	thinking: "off",
+	decisions: [],
+	approval: { mode: "yolo", prePlanMode: null, trusted: true },
 	movedTo: null,
 };
 const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 0 });
@@ -155,6 +157,126 @@ describe("TranscriptMapper.itemsFor", () => {
 			// No result: the call was cut off.
 			{ kind: "tool", id: "c2", name: "read", summary: "b.txt", status: "failed", output: "" },
 			{ kind: "text", id: expect.any(String), text: "Done." },
+		]);
+	});
+});
+
+describe("TranscriptMapper cards", () => {
+	const questionArgs: JsonObject = {
+		questions: [
+			{
+				question: "Which flag?",
+				header: "Flag",
+				options: [{ label: "A", description: "first" }, { label: "B" }],
+				recommended: 5,
+			},
+		],
+	};
+	const question = {
+		question: "Which flag?",
+		header: "Flag",
+		options: [
+			{ label: "A", description: "first" },
+			{ label: "B", description: null },
+		],
+		multiSelect: false,
+		recommended: null,
+	};
+
+	it("turns the agent's questions into a card that records the answers", () => {
+		const { snapshot } = play(new TranscriptMapper("Stopped"), [
+			{ type: "tool_execution_start", toolCallId: "q1", toolName: "ask_user_question", args: questionArgs },
+		]);
+		expect(snapshot.items).toEqual([
+			{ kind: "questions", id: "q1", questions: [question], status: { kind: "waiting" } },
+		]);
+		const mapper = new TranscriptMapper("Stopped");
+		const answered = play(mapper, [
+			{ type: "tool_execution_start", toolCallId: "q1", toolName: "ask_user_question", args: questionArgs },
+			{
+				type: "tool_execution_end",
+				toolCallId: "q1",
+				toolName: "ask_user_question",
+				result: {
+					content: [{ type: "text", text: "The user answered" }],
+					details: { answered: true, questions: [], answers: [{ kind: "options", labels: ["B"] }] },
+				},
+				isError: false,
+			},
+		]);
+		expect(answered.snapshot.items).toEqual([
+			{
+				kind: "questions",
+				id: "q1",
+				questions: [question],
+				status: { kind: "answered", answers: [{ kind: "options", labels: ["B"] }] },
+			},
+		]);
+	});
+
+	it("turns a plan into a card that follows its approval, and a failed call into a tool row", () => {
+		const start = {
+			type: "tool_execution_start",
+			toolCallId: "p1",
+			toolName: "exit_plan_mode",
+			args: { plan: "# IPC" },
+		} as const;
+		const end = (details: unknown, isError = false): AgentSessionEvent => ({
+			type: "tool_execution_end",
+			toolCallId: "p1",
+			toolName: "exit_plan_mode",
+			result: { content: [{ type: "text", text: "Not in plan mode." }], details },
+			isError,
+		});
+		const approved = play(new TranscriptMapper("Stopped"), [
+			start,
+			end({ approved: true, mode: "auto", goal: true }),
+		]);
+		expect(approved.snapshot.items).toEqual([
+			{ kind: "plan", id: "p1", plan: "# IPC", status: { kind: "approved", mode: "auto", goal: true } },
+		]);
+		const kept = play(new TranscriptMapper("Stopped"), [start, end({ approved: false })]);
+		expect(kept.snapshot.items).toMatchObject([{ kind: "plan", status: { kind: "kept" } }]);
+		const failed = play(new TranscriptMapper("Stopped"), [start, end(undefined, true)]);
+		expect(failed.snapshot.items).toEqual([
+			{ kind: "tool", id: "p1", name: "exit_plan_mode", summary: "", status: "failed", output: "Not in plan mode." },
+		]);
+	});
+
+	it("rebuilds cards from a session's messages", () => {
+		const items = new TranscriptMapper("Stopped").itemsFor([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("ask_user_question", questionArgs, { id: "q1" }),
+					fauxToolCall("exit_plan_mode", { plan: "1. One" }, { id: "p1" }),
+					fauxToolCall("exit_plan_mode", { plan: "cut off" }, { id: "p2" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			{
+				role: "toolResult",
+				toolCallId: "q1",
+				toolName: "ask_user_question",
+				content: [{ type: "text", text: "dismissed" }],
+				details: { answered: false, questions: [] },
+				isError: false,
+				timestamp: 0,
+			},
+			{
+				role: "toolResult",
+				toolCallId: "p1",
+				toolName: "exit_plan_mode",
+				content: [{ type: "text", text: "User approved." }],
+				details: { approved: true, mode: "default", goal: false },
+				isError: false,
+				timestamp: 0,
+			},
+		]);
+		expect(items).toEqual([
+			{ kind: "questions", id: "q1", questions: [question], status: { kind: "dismissed" } },
+			{ kind: "plan", id: "p1", plan: "1. One", status: { kind: "approved", mode: "default", goal: false } },
+			// No result: the call was cut off.
+			{ kind: "tool", id: "p2", name: "exit_plan_mode", summary: "", status: "failed", output: "" },
 		]);
 	});
 });

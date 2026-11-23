@@ -120,6 +120,9 @@ export function Home({
 				disabled={starting || workspace.missing}
 				queue={null}
 				model={{ text: shown ? modelControlText(shown, thinking, t) : modelText, open: openModels }}
+				approval={null}
+				dock={null}
+				replaced={false}
 				run={null}
 				onSend={(text) => void start(text)}
 			/>

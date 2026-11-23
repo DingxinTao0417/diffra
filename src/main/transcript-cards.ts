@@ -1,0 +1,87 @@
+// The agent's questions and plans as transcript cards: an `ask_user_question` call becomes the record of the
+// questions and the answers, an `exit_plan_mode` call the plan card with its approval. Both are read from the
+// call's arguments and its result's details, whether the call streams in or the session file is opened.
+import { ASK_USER_QUESTION_TOOL_NAME } from "@diffra-ai/cli";
+import { type Static, Type } from "typebox";
+import { Compile } from "typebox/compile";
+import { APPROVAL_MODES, type Question } from "../shared/decisions.ts";
+import type { TranscriptItem } from "../shared/session.ts";
+
+export type CardItem = Extract<TranscriptItem, { kind: "questions" | "plan" }>;
+
+const EXIT_PLAN_MODE_TOOL_NAME = "exit_plan_mode";
+
+/** The tool whose call a card shows, for the tool row that replaces a card whose call failed. */
+export function cardTool(card: CardItem): string {
+	return card.kind === "questions" ? ASK_USER_QUESTION_TOOL_NAME : EXIT_PLAN_MODE_TOOL_NAME;
+}
+
+/** The card a tool call starts as, or undefined for a tool shown as a row. */
+export function startCard(id: string, toolName: string, args: unknown): CardItem | undefined {
+	if (toolName === ASK_USER_QUESTION_TOOL_NAME && questionsArgs.Check(args)) {
+		return { kind: "questions", id, questions: args.questions.map(toQuestion), status: { kind: "waiting" } };
+	}
+	if (toolName === EXIT_PLAN_MODE_TOOL_NAME && planArgs.Check(args)) {
+		return { kind: "plan", id, plan: args.plan, status: { kind: "waiting" } };
+	}
+	return undefined;
+}
+
+/** The card once its call returned `details`, or undefined when they do not say how it ended. */
+export function endCard(card: CardItem, details: unknown): CardItem | undefined {
+	if (card.kind === "questions") {
+		if (!questionsDetails.Check(details)) return undefined;
+		if (!details.answered) return { ...card, status: { kind: "dismissed" } };
+		return details.answers ? { ...card, status: { kind: "answered", answers: details.answers } } : undefined;
+	}
+	if (!planDetails.Check(details)) return undefined;
+	return {
+		...card,
+		status: details.approved ? { kind: "approved", mode: details.mode, goal: details.goal } : { kind: "kept" },
+	};
+}
+
+// Trust boundary: tool arguments come from the model, and details from the tool, typed `any` by the SDK.
+const QuestionShape = Type.Object({
+	question: Type.String(),
+	header: Type.String(),
+	options: Type.Array(Type.Object({ label: Type.String(), description: Type.Optional(Type.String()) })),
+	multiSelect: Type.Optional(Type.Boolean()),
+	recommended: Type.Optional(Type.Integer({ minimum: 0 })),
+});
+const questionsArgs = Compile(Type.Object({ questions: Type.Array(QuestionShape) }));
+const questionsDetails = Compile(
+	Type.Object({
+		answered: Type.Boolean(),
+		answers: Type.Optional(
+			Type.Array(
+				Type.Union([
+					Type.Object({ kind: Type.Literal("options"), labels: Type.Array(Type.String()) }),
+					Type.Object({ kind: Type.Literal("text"), text: Type.String() }),
+					Type.Object({ kind: Type.Literal("no-preference") }),
+				]),
+			),
+		),
+	}),
+);
+const planArgs = Compile(Type.Object({ plan: Type.String() }));
+const planDetails = Compile(
+	Type.Union([
+		Type.Object({ approved: Type.Literal(true), mode: Type.Enum([...APPROVAL_MODES]), goal: Type.Boolean() }),
+		Type.Object({ approved: Type.Literal(false) }),
+	]),
+);
+
+// As the tool reads its arguments: a recommendation past the last option is dropped.
+function toQuestion(question: Static<typeof QuestionShape>): Question {
+	return {
+		question: question.question,
+		header: question.header,
+		options: question.options.map((option) => ({ label: option.label, description: option.description ?? null })),
+		multiSelect: question.multiSelect === true,
+		recommended:
+			question.recommended !== undefined && question.recommended < question.options.length
+				? question.recommended
+				: null,
+	};
+}

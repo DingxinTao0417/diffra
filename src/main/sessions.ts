@@ -11,6 +11,7 @@ import type {
 	SearchResults,
 	SessionDetails,
 	SessionFlagChanges,
+	SessionState,
 	SessionSummary,
 	WorkspacesSnapshot,
 } from "../shared/ipc.ts";
@@ -36,6 +37,8 @@ export interface SessionDirectoryOptions {
 
 // The palette shows this many sessions and files.
 const SEARCH_LIMIT = 20;
+// States of a session in a run: a session waiting for an approval or answers is in one too.
+const BUSY = new Set<SessionState>(["running", "waiting", "question"]);
 
 /** Lists and changes the sessions of all workspaces. */
 export class SessionDirectory {
@@ -153,7 +156,7 @@ export class SessionDirectory {
 	/** Moves a session's file and its file snapshots to the system trash. A running session must stop first. */
 	async delete(id: string): Promise<void> {
 		const { host, catalog, store } = this.options;
-		const running = host.list().find((session) => session.id === id && session.state === "running");
+		const running = host.list().find((session) => session.id === id && BUSY.has(session.state));
 		if (running) throw new Error("Stop the run before deleting the session.");
 		const { path } = this.locate(id);
 		await host.close(id);
