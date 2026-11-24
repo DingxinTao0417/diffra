@@ -2,7 +2,7 @@
 // and the streams main pushes to windows (a snapshot first, then events numbered in order).
 import { type Static, Type } from "typebox";
 import type { TrayEntry } from "./app-shell.ts";
-import type { BrowserLog, BrowserLogEvent } from "./browser.ts";
+import { DEVTOOLS_MIN_SIZE, type DevtoolsDock } from "./browser.ts";
 import {
 	type ChangesRead,
 	type CommitMade,
@@ -531,7 +531,13 @@ export const requestSchemas = {
 	/** Opens the Terminal pane at a background command's read-only tab. */
 	"terminal.showCommand": Type.Object({ sessionId: Id, commandId: Id }),
 	/** Places the shown browser tab over the pane's page area in the window that asks, or takes it off with null. */
-	"browser.place": Type.Object({ sessionId: Id, bounds: Type.Union([PageBoundsSchema, Type.Null()]) }),
+	"browser.place": Type.Object({
+		sessionId: Id,
+		bounds: Type.Union([
+			Type.Object({ page: PageBoundsSchema, devtools: Type.Union([PageBoundsSchema, Type.Null()]) }),
+			Type.Null(),
+		]),
+	}),
 	/** Opens a new tab at its start page and shows it. */
 	"browser.newTab": SessionId,
 	"browser.select": BrowserTabRef,
@@ -548,6 +554,13 @@ export const requestSchemas = {
 	}),
 	/** Opens a tab's page in the system browser. */
 	"browser.openOutside": BrowserTabRef,
+	/** Opens or closes a tab's DevTools, docked beside its page in the pane. */
+	"browser.inspect": BrowserTabRef,
+	/** Where DevTools dock, and the size the user gave them there (null keeps the size that side had). */
+	"browser.setDock": Type.Object({
+		side: Type.Union([Type.Literal("right"), Type.Literal("bottom")]),
+		size: Type.Union([Type.Integer({ minimum: DEVTOOLS_MIN_SIZE, maximum: 20_000 }), Type.Null()]),
+	}),
 	/** The user takes a tab over from Diffra, whose browser tools wait until it is handed back. */
 	"browser.takeOver": BrowserTabRef,
 	"browser.handBack": BrowserTabRef,
@@ -979,6 +992,8 @@ export interface DesktopSettings extends DesktopLook {
 	transcriptDetail: TranscriptDetail;
 	/** The width the user gave the panel; null opens it at half of the session's area. */
 	panelWidth: number | null;
+	/** Where the Browser pane docks DevTools, and their sizes. */
+	devtoolsDock: DevtoolsDock;
 }
 
 /** What the browser's own profile keeps. */
@@ -1106,6 +1121,8 @@ export interface RequestResults {
 	"browser.navigate": null;
 	"browser.go": null;
 	"browser.openOutside": null;
+	"browser.inspect": null;
+	"browser.setDock": null;
 	"browser.takeOver": null;
 	"browser.handBack": null;
 	"browser.servers": null;
@@ -1238,8 +1255,6 @@ export interface Streams {
 	side: { key: string; snapshot: SideTaskSnapshot; event: SideTaskEvent };
 	/** A shell tab's output, keyed by `itemKey(sessionId, tabId)`: the end of what it wrote, then what it writes. */
 	terminal: { key: string; snapshot: string; event: TerminalOutput };
-	/** A browser tab's console messages and network requests, keyed by `itemKey(sessionId, tabId)`. */
-	browserLog: { key: string; snapshot: BrowserLog; event: BrowserLogEvent };
 	/** The changes on disk in a session's folder, keyed by the session id; main watches it while windows follow. */
 	files: { key: string; snapshot: FilesWatch; event: FilesChange };
 	/** The package install, update or removal that runs or ran last; each event is its new state. */

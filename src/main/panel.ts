@@ -1,7 +1,9 @@
 // How a session's panel changes: the user opens, picks, closes and looks at tabs and shows or hides the panel;
 // Diffra opens tabs (`show_pane`, its terminal and browser tools), which never takes the panel from a tab the user
 // has on screen; and the terminals and the browser, which own their tabs, add and remove them. Each function
-// returns the new state and never changes the one it is given. Also here: the panel's width in the desktop store.
+// returns the new state and never changes the one it is given. Also here: the panel's width in the desktop store, and
+// where the Browser pane docks DevTools.
+import type { DevtoolsDock, DockSide } from "../shared/browser.ts";
 import { type PanelState, type PanelTab, tabKey } from "../shared/panes.ts";
 
 /** The tabs a session's terminals or browser have now: their ids in order, the one that kind shows, and the dots. */
@@ -130,6 +132,16 @@ export function popPanel(panel: PanelState, poppedOut: boolean): PanelState {
  */
 export function panelWidth(layout: { widths: Record<string, number> } | undefined): number | null {
 	return layout?.widths.panel ?? null;
+}
+
+/** Where the Browser pane docks DevTools, from the stored layout: at the right until the user picks the bottom. */
+export function devtoolsDock(
+	layout:
+		| { widths: Record<string, number>; devtools?: { side: DockSide; width?: number; height?: number } }
+		| undefined,
+): DevtoolsDock {
+	const saved = layout?.devtools;
+	return { side: saved?.side ?? "right", width: saved?.width ?? null, height: saved?.height ?? null };
 }
 
 function has(panel: PanelState, key: string): boolean {

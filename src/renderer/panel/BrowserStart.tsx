@@ -1,5 +1,6 @@
 // A new browser tab's start page: the session folder's dev servers from `.diffra/launch.json` (start, stop, open,
-// their output and how they failed), and what the browser's own profile keeps, with Clear.
+// their output and how they failed) while it has some or cannot be read, and what the browser's own profile keeps,
+// with Clear.
 import { useCallback, useEffect, useState } from "react";
 import type { DevServer } from "../../shared/browser.ts";
 import type { BrowsingData } from "../../shared/ipc.ts";
@@ -8,12 +9,6 @@ import { request } from "../request.ts";
 import { byteSize } from "../sizes.ts";
 import { Dialog } from "../ui/Dialog.tsx";
 import type { PaneProps } from "./Panel.tsx";
-
-const LAUNCH_EXAMPLE = `{
-  "servers": [
-    { "name": "web", "command": "npm run dev", "port": 5173 }
-  ]
-}`;
 
 export function StartPage({ sessionId, snapshot, host }: PaneProps) {
 	const t = useT();
@@ -26,33 +21,27 @@ export function StartPage({ sessionId, snapshot, host }: PaneProps) {
 
 	return (
 		<div className="bstart">
-			<p className="muted sm">{t("browser.startNote")}</p>
-			<section className="bcard" aria-label={t("browser.devServers")}>
-				<div className="bcard-h">
-					<span className="h3">{t("browser.devServers")}</span>
-					<span className="sp" />
-					<span className="xs faint mono">.diffra/launch.json</span>
-				</div>
-				{servers.length > 0 && (
-					<div className="list sm">
-						{servers.map((server) => (
-							<ServerRow key={server.name} sessionId={sessionId} server={server} report={host.report} />
-						))}
+			{(servers.length > 0 || launch.kind === "invalid") && (
+				<section className="bcard" aria-label={t("browser.devServers")}>
+					<div className="bcard-h">
+						<span className="h3">{t("browser.devServers")}</span>
+						<span className="sp" />
+						<span className="xs faint mono">.diffra/launch.json</span>
 					</div>
-				)}
-				<div className="bcard-b">
-					{launch.kind === "missing" && (
-						<>
-							<p className="xs muted">{t("browser.noLaunch")}</p>
-							<pre className="pre">{LAUNCH_EXAMPLE}</pre>
-						</>
+					{servers.length > 0 && (
+						<div className="list sm">
+							{servers.map((server) => (
+								<ServerRow key={server.name} sessionId={sessionId} server={server} report={host.report} />
+							))}
+						</div>
 					)}
 					{launch.kind === "invalid" && (
-						<p className="xs err">{t("browser.badLaunch", { error: launch.error })}</p>
+						<div className="bcard-b">
+							<p className="xs err">{t("browser.badLaunch", { error: launch.error })}</p>
+						</div>
 					)}
-					<p className="xs faint">{t("browser.serversNote")}</p>
-				</div>
-			</section>
+				</section>
+			)}
 			<BrowsingDataCard report={host.report} />
 		</div>
 	);
@@ -159,7 +148,6 @@ function BrowsingDataCard({ report }: { report: (error: unknown) => void }) {
 						{t("browser.clear")}
 					</button>
 				</div>
-				<span>{t("browser.downloads")}</span>
 			</div>
 			{confirming && (
 				<Dialog

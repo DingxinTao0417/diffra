@@ -239,6 +239,15 @@ const TOOL_LABELS: Record<string, StringKey> = {
 	browser_screenshot: "step.browser",
 	browser_console: "step.browser",
 	browser_network: "step.browser",
+	browser_navigate: "step.browser",
+	browser_hover: "step.browser",
+	browser_press_key: "step.browser",
+	browser_select: "step.browser",
+	browser_wait: "step.browser",
+	browser_evaluate: "step.browser",
+	browser_upload: "step.browser",
+	browser_drag: "step.browser",
+	browser_resize: "step.browser",
 };
 
 // What a browser step says it did, by its action.
@@ -250,6 +259,18 @@ const BROWSER_ARGS: Record<BrowserAction, StringKey> = {
 	screenshot: "step.browserScreenshot",
 	console: "step.browserConsole",
 	network: "step.browserNetwork",
+	back: "step.browserBack",
+	forward: "step.browserForward",
+	reload: "step.browserReload",
+	hover: "step.browserHover",
+	press: "step.browserPress",
+	select: "step.browserSelect",
+	wait: "step.browserWait",
+	evaluate: "step.browserEvaluate",
+	upload: "step.browserUpload",
+	drag: "step.browserDrag",
+	resize: "step.browserResize",
+	"resize-back": "step.browserResizeBack",
 };
 
 // Tools of the CLI's built-in extensions that have no step of their own, by tool name.

@@ -300,30 +300,6 @@
 	flex-direction: column;
 	height: 100%;
 }
-.sub-tabs {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	flex: none;
-	min-width: 0;
-	padding: 4px 8px;
-	border-bottom: 1px solid var(--border);
-	background: var(--panel);
-	overflow: hidden;
-}
-.sub-tabs .ptab {
-	flex: 0 1 auto;
-	min-width: 0;
-}
-.sub-tabs .ptab button[role="tab"] {
-	min-width: 0;
-	max-width: 180px;
-}
-.sub-tabs .btn.icon {
-	width: 26px;
-	height: 26px;
-	flex: none;
-}
 .term {
 	flex: 1 1 auto;
 	min-height: 0;
@@ -406,26 +382,56 @@
 	gap: 10px;
 	margin: 8px 8px 0;
 }
-/* Main draws the page over this area; it shows only while the page loads or a menu is open over it. */
-.bpage {
+/* Main draws the page over .bpage and the tab's DevTools over .bdevtools; they show only while the page loads or a
+   menu is open over them. DevTools sit at the right, or under the page with .bottom; each keeps at least 160px. */
+.barea {
+	display: flex;
 	flex: 1 1 auto;
 	min-height: 120px;
+}
+.barea.bottom {
+	flex-direction: column;
+}
+.bpage {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 0;
 	background: var(--surface);
 }
-.btools {
-	border-top: 1px solid var(--border);
+.bdevtools {
+	flex-grow: 0;
+	flex-shrink: 1;
+	min-width: 160px;
+	max-width: calc(100% - 165px);
+	background: var(--surface);
 }
-.blog {
+.barea.bottom .bdevtools {
+	min-width: 0;
+	max-width: none;
+	min-height: 160px;
+	max-height: calc(100% - 165px);
+}
+.bsplit {
 	flex: none;
-	height: 128px;
-	padding: 8px 12px;
-	overflow-y: auto;
-	background: var(--code);
-	font-family: var(--mono);
-	font-size: 12px;
-	line-height: 1.6;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+	width: 5px;
+	border-left: 1px solid var(--border);
+	cursor: col-resize;
+}
+.barea.bottom .bsplit {
+	width: auto;
+	height: 5px;
+	border-left: 0;
+	border-top: 1px solid var(--border);
+	cursor: row-resize;
+}
+.bsplit:hover,
+.bsplit:focus-visible {
+	background: var(--accent-bg);
+	outline: none;
+}
+.bnav .bar-icon[aria-pressed="true"] {
+	background: var(--hover);
+	color: var(--text);
 }
 .bstart {
 	display: flex;

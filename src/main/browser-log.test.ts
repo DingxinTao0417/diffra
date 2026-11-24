@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyBrowserLogEvent, type BrowserLog } from "../shared/browser.ts";
+import type { BrowserLog } from "../shared/browser.ts";
 import { BrowserLogRecorder } from "./browser-log.ts";
 
-// Feeds debugger events to a recorder and to the log a window builds from what it sent, which must agree.
+// Feeds debugger events to a recorder; `shown` is the log the tools read.
 function record(events: Array<[string, unknown]>): { recorder: BrowserLogRecorder; shown: BrowserLog } {
 	const recorder = new BrowserLogRecorder();
-	let shown: BrowserLog = { console: [], network: [] };
-	for (const [method, params] of events) {
-		for (const event of recorder.handle(method, params)) shown = applyBrowserLogEvent(shown, event);
-	}
-	expect(shown).toEqual(recorder.current());
-	return { recorder, shown };
+	for (const [method, params] of events) recorder.handle(method, params);
+	return { recorder, shown: recorder.current() };
 }
 
 const frame = (url: string, line: number) => ({ callFrames: [{ url, lineNumber: line, columnNumber: 0 }] });
@@ -147,7 +143,7 @@ describe("network", () => {
 		]);
 		expect(recorder.current().console).toEqual([{ id: 1, level: "log", text: "", source: null }]);
 		expect(recorder.current().network).toEqual([]);
-		expect(recorder.clear()).toEqual({ kind: "clear" });
+		recorder.clear();
 		expect(recorder.current()).toEqual({ console: [], network: [] });
 	});
 });

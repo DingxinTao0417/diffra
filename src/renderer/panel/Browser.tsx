@@ -1,19 +1,34 @@
 // A browser tab of the panel: a page in the browser's own profile or a new tab's start page (dev servers and
-// browsing data), under a row with back, forward, reload, the address bar and Open outside. The panel's strip holds
-// the tabs themselves. A tab Diffra uses has a dot there and a banner here saying what it does, with Take over; a tab the user took over says Diffra waits, with Hand
-// back; a sign-in page Diffra stopped at says so. Main draws the page itself as a view over the pane's page area,
-// which the pane measures and reports while it shows; the Console and Network panels follow the page's debugger.
-import { ArrowUpRight, ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import type { BrowserTab, ConsoleEntry, NetworkEntry } from "../../shared/browser.ts";
+// browsing data), under a row with back, forward, reload, the address bar, Open outside and Inspect. The panel's
+// strip holds the tabs themselves. A tab Diffra uses has a dot there and a banner here saying what it does, with
+// Take over; a tab the user took over says Diffra waits, with Hand back; a sign-in page Diffra stopped at says so.
+// Main draws the page itself as a view over the pane's page area, which the pane measures and reports while it
+// shows. Inspect (pressed while they are open; F12 on the page too) docks the page's own DevTools beside it, at the
+// right or the bottom, with a divider between: main draws DevTools as a view of their own over the part the pane
+// gives them.
+import {
+	ArrowUpRight,
+	ChevronLeft,
+	ChevronRight,
+	PanelBottom,
+	PanelRight,
+	RotateCw,
+	SquareDashedMousePointer,
+} from "lucide-react";
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
+import { type BrowserTab, DEVTOOLS_MIN_SIZE, type DevtoolsDock, type PageBounds } from "../../shared/browser.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { useBrowserLog } from "../streams.ts";
+import { useDesktopSettings } from "../streams.ts";
 import { useOverlayOpen } from "../ui/overlay.ts";
 import { StartPage } from "./BrowserStart.tsx";
 import type { PaneProps } from "./Panel.tsx";
 
 const ICON = { size: 15, strokeWidth: 1.7, "aria-hidden": true } as const;
+// Until the settings arrive DevTools dock as the store's default does.
+const DEFAULT_DOCK: DevtoolsDock = { side: "right", width: null, height: null };
+// How far an arrow key moves the divider, in CSS pixels.
+const KEY_STEP = 16;
 
 /** A tab's address as its tab and the overview card name it: without the scheme, or "New tab" for a start page. */
 export function tabLabel(tab: BrowserTab, t: ReturnType<typeof useT>): string {
@@ -25,6 +40,8 @@ export function BrowserPane({ sessionId, snapshot, summary, workspace, host, tab
 	const ref = { sessionId, tabId: tab.id };
 	const go = (action: "back" | "forward" | "reload") => request("browser.go", { ...ref, action }).catch(host.report);
 	const page = tab.url !== null;
+	const dock = useDesktopSettings()?.devtoolsDock ?? DEFAULT_DOCK;
+	const otherSide = dock.side === "right" ? "bottom" : "right";
 	return (
 		<div className="browser-pane">
 			<div className="bnav">
@@ -69,6 +86,28 @@ export function BrowserPane({ sessionId, snapshot, summary, workspace, host, tab
 				>
 					<ArrowUpRight {...ICON} />
 				</button>
+				<button
+					type="button"
+					className="bar-icon"
+					aria-label={t("browser.inspect")}
+					title={t("browser.inspect")}
+					aria-pressed={tab.devtools}
+					disabled={!page}
+					onClick={() => request("browser.inspect", ref).catch(host.report)}
+				>
+					<SquareDashedMousePointer {...ICON} />
+				</button>
+				{page && tab.devtools && (
+					<button
+						type="button"
+						className="bar-icon"
+						aria-label={t(otherSide === "bottom" ? "browser.dockBottom" : "browser.dockRight")}
+						title={t(otherSide === "bottom" ? "browser.dockBottom" : "browser.dockRight")}
+						onClick={() => request("browser.setDock", { side: otherSide, size: null }).catch(host.report)}
+					>
+						{otherSide === "bottom" ? <PanelBottom {...ICON} /> : <PanelRight {...ICON} />}
+					</button>
+				)}
 			</div>
 			{tab.control.kind === "diffra" && (
 				<output className="bbanner">
@@ -108,10 +147,7 @@ export function BrowserPane({ sessionId, snapshot, summary, workspace, host, tab
 				</output>
 			)}
 			{page ? (
-				<>
-					<PageArea sessionId={sessionId} report={host.report} />
-					<DevTools sessionId={sessionId} tab={tab} />
-				</>
+				<PageArea sessionId={sessionId} devtools={tab.devtools} dock={dock} report={host.report} />
 			) : (
 				<StartPage sessionId={sessionId} snapshot={snapshot} summary={summary} workspace={workspace} host={host} />
 			)}
@@ -151,29 +187,48 @@ function Address({ sessionId, tab, report }: { sessionId: string; tab: BrowserTa
 	);
 }
 
-// Where main draws the tab's page. It reports its place in the window while it shows, and takes the page off the
-// window while a menu or dialog is open over it; the window that gains focus takes the page back.
-function PageArea({ sessionId, report }: { sessionId: string; report: (error: unknown) => void }) {
-	const box = useRef<HTMLDivElement>(null);
+// Where main draws the tab's page, and its DevTools while they are open, split by a divider that drags and takes
+// arrow keys; the size it leaves DevTools is kept per side. It reports both places in the window while it shows, and
+// takes them off the window while a menu or dialog is open over them; the window that gains focus takes them back.
+function PageArea({
+	sessionId,
+	devtools,
+	dock,
+	report,
+}: {
+	sessionId: string;
+	devtools: boolean;
+	dock: DevtoolsDock;
+	report: (error: unknown) => void;
+}) {
+	const t = useT();
+	const area = useRef<HTMLDivElement>(null);
+	const pageBox = useRef<HTMLDivElement>(null);
+	const toolsBox = useRef<HTMLDivElement>(null);
 	const covered = useOverlayOpen();
+	const [dragged, setDragged] = useState<number | null>(null);
+	const right = dock.side === "right";
+	const size = dragged ?? (right ? dock.width : dock.height);
 
 	useEffect(() => {
-		const element = box.current;
+		const element = pageBox.current;
 		if (!element) return;
 		let sent = "";
 		let frame = 0;
-		const place = (bounds: { x: number; y: number; width: number; height: number } | null) => {
+		const place = (bounds: { page: PageBounds; devtools: PageBounds | null } | null) => {
 			const key = JSON.stringify(bounds);
 			if (key === sent) return;
 			sent = key;
 			request("browser.place", { sessionId, bounds }).catch(report);
 		};
-		// The pane moves without changing size (the sidebar, a window resize): its place is read every frame.
+		const boundsOf = (box: HTMLElement | null): PageBounds | null => {
+			const rect = box?.getBoundingClientRect();
+			return rect && rect.width > 0 ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : null;
+		};
+		// The pane moves without changing size (the sidebar, a window resize): its places are read every frame.
 		const measure = () => {
-			const rect = element.getBoundingClientRect();
-			place(
-				covered || rect.width === 0 ? null : { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-			);
+			const page = boundsOf(element);
+			place(covered || !page ? null : { page, devtools: boundsOf(toolsBox.current) });
 			frame = requestAnimationFrame(measure);
 		};
 		measure();
@@ -188,113 +243,77 @@ function PageArea({ sessionId, report }: { sessionId: string; report: (error: un
 		};
 	}, [sessionId, report, covered]);
 
-	return <div ref={box} className="bpage" aria-hidden="true" />;
-}
-
-// The page's console and network since it loaded, in a panel under it that hides to its tabs.
-function DevTools({ sessionId, tab }: { sessionId: string; tab: BrowserTab }) {
-	const t = useT();
-	const log = useBrowserLog(sessionId, tab.id);
-	const [shown, setShown] = useState<"console" | "network">("console");
-	const [open, setOpen] = useState(true);
-	const list = useRef<HTMLDivElement>(null);
-	const entries = shown === "console" ? (log?.console.length ?? 0) : (log?.network.length ?? 0);
-	const errors = log?.console.filter((entry) => entry.level === "error").length ?? 0;
-
-	// The latest entries show, as in DevTools.
-	useEffect(() => {
-		const element = list.current;
-		if (element && entries > 0) element.scrollTop = element.scrollHeight;
-	}, [entries]);
-
-	const pick = (panel: "console" | "network") => {
-		setShown(panel);
-		setOpen(true);
+	const measured = () => {
+		const rect = toolsBox.current?.getBoundingClientRect();
+		return Math.round((right ? rect?.width : rect?.height) ?? DEVTOOLS_MIN_SIZE);
 	};
+	// DevTools and the page each keep at least the smallest size.
+	const clamp = (value: number) => {
+		const rect = area.current?.getBoundingClientRect();
+		const total = (right ? rect?.width : rect?.height) ?? 0;
+		return Math.round(Math.max(DEVTOOLS_MIN_SIZE, Math.min(value, total - DEVTOOLS_MIN_SIZE)));
+	};
+	const keep = (value: number) => {
+		request("browser.setDock", { side: dock.side, size: value })
+			.catch(report)
+			.finally(() => setDragged(null));
+	};
+	const drag = (event: PointerEvent<HTMLDivElement>) => {
+		const edge = event.currentTarget;
+		const start = right ? event.clientX : event.clientY;
+		const from = measured();
+		edge.setPointerCapture(event.pointerId);
+		let last = from;
+		const move = (moved: globalThis.PointerEvent) => {
+			last = clamp(from + start - (right ? moved.clientX : moved.clientY));
+			setDragged(last);
+		};
+		const up = () => {
+			edge.removeEventListener("pointermove", move);
+			edge.removeEventListener("pointerup", move);
+			edge.removeEventListener("lostpointercapture", up);
+			keep(last);
+		};
+		edge.addEventListener("pointermove", move);
+		// Where the button is released counts too: the last move before it may not have been delivered.
+		edge.addEventListener("pointerup", move);
+		edge.addEventListener("lostpointercapture", up);
+	};
+	const nudge = (event: KeyboardEvent<HTMLDivElement>) => {
+		const grow = right ? "ArrowLeft" : "ArrowUp";
+		const shrink = right ? "ArrowRight" : "ArrowDown";
+		if (event.key !== grow && event.key !== shrink) return;
+		event.preventDefault();
+		const next = clamp(measured() + (event.key === grow ? KEY_STEP : -KEY_STEP));
+		setDragged(next);
+		keep(next);
+	};
+
 	return (
-		<>
-			<div className="sub-tabs btools" role="tablist" aria-label={t("browser.devtools")}>
-				<div className={open && shown === "console" ? "ptab on" : "ptab"}>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={open && shown === "console"}
-						onClick={() => pick("console")}
-					>
-						{t("browser.console")}
-						{errors > 0 && (
-							<span
-								className="badge b-err"
-								role="img"
-								aria-label={t("browser.errors", { count: String(errors) })}
-							>
-								{errors}
-							</span>
-						)}
-					</button>
-				</div>
-				<div className={open && shown === "network" ? "ptab on" : "ptab"}>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={open && shown === "network"}
-						onClick={() => pick("network")}
-					>
-						{t("browser.network")} {log && log.network.length > 0 ? log.network.length : ""}
-					</button>
-				</div>
-				<span className="sp" />
-				<button type="button" className="btn ghost sm" onClick={() => setOpen((value) => !value)}>
-					{t(open ? "browser.hide" : "browser.show")}
-				</button>
-			</div>
-			{open && (
-				<div
-					ref={list}
-					className="blog"
-					role="log"
-					aria-label={t(shown === "console" ? "browser.console" : "browser.network")}
-				>
-					{entries === 0 && (
-						<span className="faint">{t(shown === "console" ? "browser.noConsole" : "browser.noNetwork")}</span>
-					)}
-					{shown === "console"
-						? log?.console.map((entry) => <ConsoleLine key={entry.id} entry={entry} />)
-						: log?.network.map((entry) => <NetworkLine key={entry.id} entry={entry} page={tab.url} />)}
-				</div>
+		<div ref={area} className={right ? "barea" : "barea bottom"}>
+			<div ref={pageBox} className="bpage" aria-hidden="true" />
+			{devtools && (
+				<>
+					{/* biome-ignore lint/a11y/useSemanticElements: an <hr> cannot be dragged or take arrow keys */}
+					<div
+						className="bsplit"
+						role="separator"
+						aria-orientation={right ? "vertical" : "horizontal"}
+						aria-label={t("browser.resizeDevtools")}
+						aria-valuenow={size ?? undefined}
+						aria-valuemin={DEVTOOLS_MIN_SIZE}
+						tabIndex={0}
+						onPointerDown={drag}
+						onKeyDown={nudge}
+					/>
+					<div
+						ref={toolsBox}
+						className="bdevtools"
+						aria-hidden="true"
+						style={{ flexBasis: size === null ? "40%" : `${size}px` }}
+					/>
+				</>
 			)}
-		</>
-	);
-}
-
-function ConsoleLine({ entry }: { entry: ConsoleEntry }) {
-	const tone =
-		entry.level === "error" ? "err" : entry.level === "warning" ? "warn" : entry.level === "debug" ? "faint" : "";
-	const mark = entry.level === "error" ? "✕ " : entry.level === "warning" ? "⚠ " : "";
-	return (
-		<div className={tone || undefined}>
-			{mark}
-			{entry.text}
-			{entry.source && <span className="faint"> · {entry.source}</span>}
-		</div>
-	);
-}
-
-// A request of the page's own origin names its path, as DevTools' list does; others their whole address.
-function NetworkLine({ entry, page }: { entry: NetworkEntry; page: string | null }) {
-	const t = useT();
-	const origin = page ? new URL(page).origin : null;
-	const address = origin && entry.url.startsWith(`${origin}/`) ? entry.url.slice(origin.length) : entry.url;
-	const failed = entry.failed !== null || (entry.status !== null && entry.status >= 400);
-	const end =
-		entry.failed !== null
-			? entry.failed
-			: entry.status === null
-				? t("browser.pending")
-				: `${entry.status}${entry.ms === null ? "" : ` · ${entry.ms}ms`}`;
-	return (
-		<div className={failed ? "err" : entry.status === null ? "faint" : undefined}>
-			{entry.method} {address} <span className={failed ? undefined : "faint"}>{end}</span>
 		</div>
 	);
 }

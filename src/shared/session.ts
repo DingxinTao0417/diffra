@@ -83,8 +83,9 @@ export type ToolStep =
 	/** Diffra Desktop's `terminal_run`: a command typed into a tab; null until the tab is known (a new one). */
 	| { kind: "terminal-run"; tab: string | null; command: string }
 	/**
-	 * One of Diffra Desktop's browser tools: what it acts on (a URL, the element as the page names it, a field) and,
-	 * for `type`, the text; `target` is what the call's arguments name until its result names the element.
+	 * One of Diffra Desktop's browser tools: what it acts on (a URL, the element as the page names it, a field) and
+	 * what it gives (the text typed, the keys, the options, what a wait waits for, the code, the files, the size);
+	 * `target` is what the call's arguments name until its result names the element.
 	 */
 	| { kind: "browser"; action: BrowserAction; target: string | null; text: string | null }
 	/** `browser_open` with a dev server of launch.json: its name, then its command and port once it answered. */
@@ -110,7 +111,26 @@ export interface Task {
 }
 
 /** What a browser tool does with a tab. */
-export type BrowserAction = "open" | "read" | "click" | "type" | "screenshot" | "console" | "network";
+export type BrowserAction =
+	| "open"
+	| "read"
+	| "click"
+	| "type"
+	| "screenshot"
+	| "console"
+	| "network"
+	| "back"
+	| "forward"
+	| "reload"
+	| "hover"
+	| "press"
+	| "select"
+	| "wait"
+	| "evaluate"
+	| "upload"
+	| "drag"
+	| "resize"
+	| "resize-back";
 
 /** Where a subagent stands; `background` runs on after its call returned. */
 export type AgentStatus = "running" | "background" | "done" | "failed" | "cancelled";

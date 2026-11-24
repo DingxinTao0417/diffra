@@ -1,9 +1,12 @@
 /// <reference lib="dom" />
 // What Diffra's browser tools run inside a tab's page, in an isolated world of its own: the page's scripts share
 // the DOM with it but never see its functions or the elements it keeps (worldId below). It reads the page as text
-// with numbered references to the elements Diffra can act on, clicks one and types into one. It never types into a
-// password or one-time-code field: `isSecretField` decides that inside the page, in the same step that types, so a
-// page cannot switch the field between the check and the typing.
+// with numbered references to the elements Diffra can act on, clicks one, types into one, chooses a select's
+// options, finds where an element is for the pointer, marks a file input for an upload, and checks what a wait
+// waits for. It never types into a password or one-time-code field: `isSecretField` decides that inside the page,
+// in the same step that types, so a page cannot switch the field between the check and the typing. Key presses come
+// from main through the debugger, so for them the agent guards the page while they arrive: a key whose target is
+// such a field is stopped there, wherever the page moved the focus meanwhile.
 // The agent is a self-contained function sent to the page as its source text, which is why it repeats small
 // helpers instead of importing them; the DOM types it needs are why this file references the DOM library (main's
 // own code uses none of it).
@@ -80,6 +83,64 @@ export type TypeOutcome =
 	| { kind: "not-editable"; target: ElementName }
 	| { kind: "missing" };
 
+/**
+ * Where the pointer goes for an element: its middle, in the viewport's CSS pixels, once it scrolled into view; or
+ * why it cannot: it has no box, or another element covers its middle.
+ */
+export type PointOutcome =
+	| { kind: "point"; target: ElementName; x: number; y: number }
+	| { kind: "hidden"; target: ElementName }
+	| { kind: "covered"; target: ElementName; by: ElementName }
+	| { kind: "missing" };
+
+/**
+ * Whether key presses may go: to the element named (focused first) or to what has the focus (`target` null: the
+ * page itself). Nothing is pressed into a password or code field, an element that takes no focus, or a frame.
+ */
+export type KeysOutcome =
+	| { kind: "ready"; target: ElementName | null }
+	| { kind: "secret"; target: ElementName }
+	| { kind: "frame"; target: ElementName }
+	| { kind: "not-focusable"; target: ElementName }
+	| { kind: "missing" };
+
+/** How choosing a select's options went, with the options it offers when one named is not among them. */
+export type SelectOutcome =
+	| { kind: "selected"; target: ElementName; chosen: string[] }
+	| { kind: "no-option"; target: ElementName; value: string; options: string[] }
+	| { kind: "not-select"; target: ElementName }
+	| { kind: "one-option"; target: ElementName }
+	| { kind: "disabled"; target: ElementName }
+	| { kind: "missing" };
+
+/** Whether an element takes the files of an upload; a `marked` one carries `UPLOAD_MARKER` until main found it. */
+export type FileInputOutcome =
+	| { kind: "marked"; target: ElementName }
+	| { kind: "not-file"; target: ElementName }
+	| { kind: "one-file"; target: ElementName }
+	| { kind: "disabled"; target: ElementName }
+	| { kind: "missing" };
+
+/** What a wait waits for on the page: text to show, text to go, or an element (a CSS selector) to show. */
+export type WaitCondition =
+	| { kind: "text"; text: string }
+	| { kind: "text-gone"; text: string }
+	| { kind: "selector"; selector: string };
+
+/** Whether the page meets a wait's condition; a selector the page cannot parse is refused. */
+export type WaitCheck = { kind: "met" } | { kind: "unmet" } | { kind: "bad-selector"; error: string };
+
+/** Why the agent did not act on an element. */
+export type Refusal = Exclude<
+	ClickOutcome | TypeOutcome | PointOutcome | KeysOutcome | SelectOutcome | FileInputOutcome,
+	{
+		kind: "clicked" | "typed" | "point" | "ready" | "selected" | "marked";
+	}
+>;
+
+/** The attribute that marks a file input for main to find, for one upload. */
+export const UPLOAD_MARKER = "data-diffra-upload";
+
 /** The agent's calls, as `globalThis.__diffraAgent` in the isolated world. */
 export interface PageAgent {
 	read(limit: number): PageRead;
@@ -87,20 +148,42 @@ export interface PageAgent {
 	fields(): FieldFacts[];
 	click(ref: string, mark: string): ClickOutcome;
 	type(ref: string, text: string, submit: boolean, mark: string): TypeOutcome;
+	point(ref: string, mark: string): PointOutcome;
+	/** Readies key presses and guards the page until `keysDone`. */
+	keys(ref: string | null, mark: string): KeysOutcome;
+	/** Ends the guard; `blocked` says it stopped a key that reached a password or code field. */
+	keysDone(): { blocked: boolean };
+	select(ref: string, values: string[], mark: string): SelectOutcome;
+	fileInput(ref: string, files: number, marker: string, mark: string): FileInputOutcome;
+	check(condition: WaitCondition): WaitCheck;
+}
+
+/**
+ * What Diffra reads when a tab's page does not answer its agent in time. With DevTools open on the tab their
+ * debugger may hold the page at a breakpoint, and then no script of the page's runs until the user resumes it.
+ */
+export function silentPage(tab: string, seconds: number, devtools: boolean): string {
+	if (devtools) {
+		return `The page in tab ${tab} does not answer: DevTools are open on this tab, and their debugger may have paused it (a breakpoint or a debugger statement). Ask the user to resume the page in DevTools or close them, then try again.`;
+	}
+	return `The page in tab ${tab} did not answer within ${seconds}s: its scripts may be busy. Try again in a moment.`;
 }
 
 /** The script that calls the agent in a page, installing it first when the page has none yet. */
 export function agentScript<M extends keyof PageAgent>(method: M, args: Parameters<PageAgent[M]>): string {
-	return `(${installPageAgent.toString()})(${isSecretField.toString()});
+	return `(${installPageAgent.toString()})(${isSecretField.toString()}, ${JSON.stringify(UPLOAD_MARKER)});
 globalThis.__diffraAgent.${method}(...${JSON.stringify(args)});`;
 }
 
 // Installs the agent in the isolated world of the page it runs in. Everything it uses is inside it.
-function installPageAgent(isSecret: (field: FieldFacts) => boolean): void {
+function installPageAgent(isSecret: (field: FieldFacts) => boolean, marker: string): void {
 	const holder = globalThis as typeof globalThis & { __diffraAgent?: PageAgent };
 	if (holder.__diffraAgent) return;
 	// The elements the last read numbered; a new read numbers them again.
 	let refs = new Map<string, Element>();
+	// While key presses arrive from main: the listener that stops those aimed at a secret field, and whether it did.
+	let guard: { stop: (event: Event) => void; blocked: boolean } | null = null;
+	const GUARDED = ["keydown", "keypress", "keyup", "beforeinput"];
 	const ACTIONABLE =
 		"a[href], button, input:not([type=hidden]), select, textarea, summary, [contenteditable=''], [contenteditable=true], [role=button], [role=link], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], [role=option], [role=textbox], [role=combobox]";
 	const SKIPPED = new Set(["script", "style", "noscript", "template", "head", "iframe", "svg", "canvas"]);
@@ -147,6 +230,7 @@ function installPageAgent(isSecret: (field: FieldFacts) => boolean): void {
 		if (tag === "button" || tag === "summary") return "button";
 		if (tag === "select") return "combobox";
 		if (tag === "textarea") return "textbox";
+		if (tag === "iframe") return "frame";
 		if (element instanceof HTMLInputElement) {
 			if (["submit", "button", "reset", "image"].includes(element.type)) return "button";
 			if (["checkbox", "radio", "range", "file", "color", "password"].includes(element.type)) return element.type;
@@ -213,6 +297,29 @@ function installPageAgent(isSecret: (field: FieldFacts) => boolean): void {
 			element.style.outline = outline;
 			element.style.outlineOffset = outlineOffset;
 		}, 1500);
+	};
+	// The element that has the focus, inside open shadow roots too.
+	const focused = (): Element | null => {
+		let element = document.activeElement;
+		while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+		return element;
+	};
+	// Whether keys typed at an element would write into it: the rule for secret fields is about those only (the
+	// page's own text, such as "Forgot your password?", says nothing about where keys go).
+	const writable = (element: Element) =>
+		(element instanceof HTMLInputElement && element.type !== "hidden") ||
+		element instanceof HTMLTextAreaElement ||
+		(element instanceof HTMLElement && element.isContentEditable);
+	const secretTarget = (element: Element) => writable(element) && isSecret(factsOf(element));
+	// The element under a point, inside open shadow roots too.
+	const hitAt = (x: number, y: number): Element | null => {
+		let hit = document.elementFromPoint(x, y);
+		while (hit?.shadowRoot) {
+			const inner = hit.shadowRoot.elementFromPoint(x, y);
+			if (!inner || inner === hit) break;
+			hit = inner;
+		}
+		return hit;
 	};
 
 	holder.__diffraAgent = {
@@ -348,6 +455,108 @@ function installPageAgent(isSecret: (field: FieldFacts) => boolean): void {
 				}
 			}
 			return { kind: "typed", target };
+		},
+		point(ref, mark) {
+			const element = refs.get(ref);
+			if (!element?.isConnected) return { kind: "missing" };
+			const target = describe(element);
+			element.scrollIntoView({ block: "center", inline: "center" });
+			const rect = element.getBoundingClientRect();
+			if (rect.width === 0 || rect.height === 0) return { kind: "hidden", target };
+			const x = rect.left + rect.width / 2;
+			const y = rect.top + rect.height / 2;
+			const hit = hitAt(x, y);
+			if (hit && hit !== element && !element.contains(hit)) return { kind: "covered", target, by: describe(hit) };
+			markElement(element, mark);
+			return { kind: "point", target, x, y };
+		},
+		keys(ref, mark) {
+			let target: ElementName | null = null;
+			if (ref !== null) {
+				const element = refs.get(ref);
+				if (!element?.isConnected) return { kind: "missing" };
+				target = describe(element);
+				if (secretTarget(element)) return { kind: "secret", target };
+				element.scrollIntoView({ block: "center", inline: "nearest" });
+				if (element instanceof HTMLElement) element.focus({ preventScroll: true });
+				if (focused() !== element) return { kind: "not-focusable", target };
+				markElement(element, mark);
+			}
+			const at = focused();
+			if (at && secretTarget(at)) return { kind: "secret", target: describe(at) };
+			// Keys for a frame go to its own document, which Diffra does not read and its guard does not reach.
+			if (at instanceof HTMLIFrameElement) return { kind: "frame", target: describe(at) };
+			if (ref === null && at && at !== document.body && at !== document.documentElement) target = describe(at);
+			const stop = (event: Event) => {
+				const reached = event.composedPath()[0];
+				if (!(reached instanceof Element) || !secretTarget(reached) || !guard) return;
+				event.preventDefault();
+				event.stopImmediatePropagation();
+				guard.blocked = true;
+			};
+			guard = { stop, blocked: false };
+			for (const type of GUARDED) window.addEventListener(type, stop, true);
+			return { kind: "ready", target };
+		},
+		keysDone() {
+			if (!guard) return { blocked: false };
+			for (const type of GUARDED) window.removeEventListener(type, guard.stop, true);
+			const { blocked } = guard;
+			guard = null;
+			return { blocked };
+		},
+		select(ref, values, mark) {
+			const element = refs.get(ref);
+			if (!element?.isConnected) return { kind: "missing" };
+			const target = describe(element);
+			if (!(element instanceof HTMLSelectElement)) return { kind: "not-select", target };
+			if (element.disabled) return { kind: "disabled", target };
+			if (values.length > 1 && !element.multiple) return { kind: "one-option", target };
+			const options = [...element.options];
+			const label = (option: HTMLOptionElement) => clean(option.label || option.textContent || "");
+			const chosen: HTMLOptionElement[] = [];
+			for (const value of values) {
+				// An option by its value, else by the label the user sees.
+				const option =
+					options.find((each) => each.value === value) ?? options.find((each) => label(each) === clean(value));
+				if (!option || option.disabled) {
+					const offered = options.filter((each) => !each.disabled).map((each) => short(label(each)));
+					return { kind: "no-option", target, value, options: offered.slice(0, 30) };
+				}
+				chosen.push(option);
+			}
+			for (const option of options) option.selected = chosen.includes(option);
+			element.dispatchEvent(new Event("input", { bubbles: true }));
+			element.dispatchEvent(new Event("change", { bubbles: true }));
+			markElement(element, mark);
+			return { kind: "selected", target, chosen: chosen.map((option) => short(label(option))) };
+		},
+		fileInput(ref, files, nonce, mark) {
+			const element = refs.get(ref);
+			if (!element?.isConnected) return { kind: "missing" };
+			const target = describe(element);
+			if (!(element instanceof HTMLInputElement) || element.type !== "file") return { kind: "not-file", target };
+			if (element.disabled) return { kind: "disabled", target };
+			if (files > 1 && !element.multiple) return { kind: "one-file", target };
+			element.setAttribute(marker, nonce);
+			markElement(element, mark);
+			return { kind: "marked", target };
+		},
+		check(condition) {
+			if (condition.kind === "selector") {
+				let element: Element | null;
+				try {
+					element = document.querySelector(condition.selector);
+				} catch (error) {
+					return { kind: "bad-selector", error: error instanceof Error ? error.message : String(error) };
+				}
+				const visible =
+					element?.checkVisibility({ checkVisibilityCSS: true }) && element.getClientRects().length > 0;
+				return visible ? { kind: "met" } : { kind: "unmet" };
+			}
+			// innerText is the text the page shows: hidden elements leave theirs out.
+			const shows = (document.body?.innerText ?? "").includes(condition.text);
+			return shows === (condition.kind === "text") ? { kind: "met" } : { kind: "unmet" };
 		},
 	};
 }

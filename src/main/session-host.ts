@@ -680,11 +680,6 @@ export class SessionHost {
 		return browser;
 	}
 
-	/** The stream of a browser tab's console and network. */
-	browserLogStream(id: string, tabId: string): Stream<"browserLog"> | undefined {
-		return this.sessions.get(id)?.browserLogStream(tabId);
-	}
-
 	/** A session's files, for the Files pane: its folder's tree, reading a file, search, the folder's watcher. */
 	files(id: string): FileService {
 		return this.require(id).files;
@@ -944,8 +939,6 @@ class HostedSession {
 	private outputs = new Map<string, Stream<"output">>();
 	// The output streams of terminal tabs windows follow, by tab id.
 	private terminalOutputs = new Map<string, Stream<"terminal">>();
-	// The console and network streams of browser tabs windows follow, by tab id.
-	private browserLogs = new Map<string, Stream<"browserLog">>();
 	// The Files pane's folder and its watcher stay with the runtime and follow its folder.
 	readonly files: FileService;
 	// The folder's changes while windows follow them, and the files open in tabs, which belong to the session.
@@ -1048,7 +1041,6 @@ class HostedSession {
 					}),
 				);
 			},
-			onLog: (tabId, event) => this.browserLogs.get(tabId)?.publish(event),
 		});
 		const sources = options.files ?? unitTestFiles();
 		this.files = new FileService({
@@ -1377,20 +1369,6 @@ class HostedSession {
 		return stream;
 	}
 
-	/** The stream of a browser tab's console and network. */
-	browserLogStream(tabId: string): Stream<"browserLog"> | undefined {
-		const known = this.browserLogs.get(tabId);
-		if (known) return known;
-		if (this.browser?.log(tabId) === undefined) return undefined;
-		const stream = new Stream(
-			"browserLog",
-			itemKey(this.id, tabId),
-			() => this.browser?.log(tabId) ?? { console: [], network: [] },
-		);
-		this.browserLogs.set(tabId, stream);
-		return stream;
-	}
-
 	/** The stream of the folder's changes on disk; the folder is watched while a window follows it. */
 	filesStream(): Stream<"files"> {
 		this.filesChanges ??= new Stream(
@@ -1579,7 +1557,6 @@ class HostedSession {
 			this.subagents = new SubagentLogs(id, this.session.sessionManager.getCwd());
 			this.comments = [];
 			this.terminalOutputs = new Map();
-			this.browserLogs = new Map();
 			this.filesChanges = undefined;
 			// The open files belonged to the session the runtime left; their tabs go with them.
 			for (const file of this.filesState.open) this.panel = closeTab(this.panel, { kind: "file", path: file.path });

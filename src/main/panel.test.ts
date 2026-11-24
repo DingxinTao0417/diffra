@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { PanelState, PanelTab } from "../shared/panes.ts";
-import { closeTab, newPanel, openTab, panelWidth, popPanel, seeTab, showTab, syncTabs, togglePanel } from "./panel.ts";
+import {
+	closeTab,
+	devtoolsDock,
+	newPanel,
+	openTab,
+	panelWidth,
+	popPanel,
+	seeTab,
+	showTab,
+	syncTabs,
+	togglePanel,
+} from "./panel.ts";
 
 const hidden: PanelState = { shown: false, tabs: [], active: null, unseen: [], poppedOut: false };
 const changes: PanelTab = { kind: "changes" };
@@ -144,5 +155,16 @@ describe("panel", () => {
 		expect(panelWidth(undefined)).toBeNull();
 		expect(panelWidth({ widths: { monitor: 360, changes: 640, terminal: 600, plan: 380 } })).toBeNull();
 		expect(panelWidth({ widths: { changes: 640, panel: 820 } })).toBe(820);
+	});
+
+	it("docks DevTools at the right until the store says otherwise, with the sizes it keeps per side", () => {
+		expect(devtoolsDock(undefined)).toEqual({ side: "right", width: null, height: null });
+		// A layout from before DevTools docked in the pane.
+		expect(devtoolsDock({ widths: { panel: 820 } })).toEqual({ side: "right", width: null, height: null });
+		expect(devtoolsDock({ widths: {}, devtools: { side: "bottom", width: 480 } })).toEqual({
+			side: "bottom",
+			width: 480,
+			height: null,
+		});
 	});
 });

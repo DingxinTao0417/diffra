@@ -272,7 +272,10 @@ let flakyCalls = 0;
  * command in a new terminal tab, "term-read <tab>" reads a tab and "term-list" lists them, "show-file <path> [line]"
  * shows a file in the Files pane, "browse <address>" opens a
  * page in the Browser pane ("browse-new" in a new tab, "browse-server <name>" a dev server), "page" reads it,
- * "click <ref>" and "type <ref> <text>" act on it, "shot", "console" and "network" read it, "think <topic>" thinks
+ * "click <ref>" and "type <ref> <text>" act on it, "shot", "console" and "network" read it, "back", "forward" and
+ * "reload" go through its history, "hover <ref>", "press <keys> [ref]", "choose <ref> <a,b>", "upload <ref> <paths>",
+ * "drag <from> <to>", "eval <expression>" and "resize [<w>x<h>]" call the other browser tools, "wait-text",
+ * "wait-gone" and "wait-for" (a selector) wait three seconds at most and "wait-seconds <n>" waits, "think <topic>" thinks
  * before answering ("ponder <topic>" for about three seconds), "code" answers with code blocks ("long-code" with one
  * long enough to fold, "table" with a wide table, "essay" with several screens of paragraphs), "write-long <file>"
  * writes a file whose content takes about three seconds to arrive, "big-output" runs a command that prints 3,000
@@ -415,6 +418,31 @@ function respond(context: TranscriptContext): AssistantMessage | Promise<Assista
 	if (prompt.startsWith("shot")) return call("browser_screenshot", {});
 	if (prompt.startsWith("console")) return call("browser_console", {});
 	if (prompt.startsWith("network")) return call("browser_network", {});
+	const history = /^(back|forward|reload)$/.exec(prompt);
+	if (history?.[1]) return call("browser_navigate", { action: history[1] });
+	const hover = /^hover (\S+)$/.exec(prompt);
+	if (hover?.[1]) return call("browser_hover", { ref: hover[1] });
+	const press = /^press (\S+)(?: (\S+))?$/.exec(prompt);
+	if (press?.[1]) return call("browser_press_key", press[2] ? { key: press[1], ref: press[2] } : { key: press[1] });
+	const choose = /^choose (\S+) (.+)$/.exec(prompt);
+	if (choose?.[1] && choose[2]) return call("browser_select", { ref: choose[1], values: choose[2].split(",") });
+	const waitFor = /^wait-(text|gone|for|seconds) (.+)$/.exec(prompt);
+	if (waitFor?.[1] && waitFor[2]) {
+		const [, kind, what] = waitFor;
+		if (kind === "seconds") return call("browser_wait", { seconds: Number(what) });
+		return call("browser_wait", {
+			[kind === "text" ? "text" : kind === "gone" ? "text_gone" : "selector"]: what,
+			timeout: 3,
+		});
+	}
+	const evaluate = /^eval (.+)$/s.exec(prompt);
+	if (evaluate?.[1]) return call("browser_evaluate", { expression: evaluate[1] });
+	const upload = /^upload (\S+) (.+)$/.exec(prompt);
+	if (upload?.[1] && upload[2]) return call("browser_upload", { ref: upload[1], paths: upload[2].split(" ") });
+	const drag = /^drag (\S+) (\S+)$/.exec(prompt);
+	if (drag?.[1] && drag[2]) return call("browser_drag", { from: drag[1], to: drag[2] });
+	const resize = /^resize(?: (\d+)x(\d+))?(?: slowly)?$/.exec(prompt);
+	if (resize) return call("browser_resize", resize[1] ? { width: Number(resize[1]), height: Number(resize[2]) } : {});
 	const think = /^think (.+)$/.exec(prompt);
 	if (think?.[1]) {
 		return fauxAssistantMessage([

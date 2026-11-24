@@ -11,11 +11,20 @@ import type { BrowserAction, CommandOutcome, EditDiff, OutputCut, Task, ToolStep
 import {
 	BROWSER_CLICK_TOOL_NAME,
 	BROWSER_CONSOLE_TOOL_NAME,
+	BROWSER_DRAG_TOOL_NAME,
+	BROWSER_EVALUATE_TOOL_NAME,
+	BROWSER_HOVER_TOOL_NAME,
+	BROWSER_NAVIGATE_TOOL_NAME,
 	BROWSER_NETWORK_TOOL_NAME,
 	BROWSER_OPEN_TOOL_NAME,
+	BROWSER_PRESS_KEY_TOOL_NAME,
 	BROWSER_READ_TOOL_NAME,
+	BROWSER_RESIZE_TOOL_NAME,
 	BROWSER_SCREENSHOT_TOOL_NAME,
+	BROWSER_SELECT_TOOL_NAME,
 	BROWSER_TYPE_TOOL_NAME,
+	BROWSER_UPLOAD_TOOL_NAME,
+	BROWSER_WAIT_TOOL_NAME,
 } from "./browser-tools.ts";
 import { TERMINAL_READ_LINES, TERMINAL_READ_TOOL_NAME, TERMINAL_RUN_TOOL_NAME } from "./desktop-tools.ts";
 import { samePath } from "./paths.ts";
@@ -77,6 +86,40 @@ export function startStep(name: string, args: unknown, cwd: string): ToolStep {
 			return { kind: "browser", action: "click", target: value("ref"), text: null };
 		case BROWSER_TYPE_TOOL_NAME:
 			return { kind: "browser", action: "type", target: value("ref"), text: value("text") };
+		case BROWSER_NAVIGATE_TOOL_NAME: {
+			const action = value("action");
+			const known = action === "back" || action === "forward" || action === "reload";
+			return { kind: "browser", action: known ? action : "reload", target: null, text: null };
+		}
+		case BROWSER_HOVER_TOOL_NAME:
+			return { kind: "browser", action: "hover", target: value("ref"), text: null };
+		case BROWSER_PRESS_KEY_TOOL_NAME:
+			return { kind: "browser", action: "press", target: stringField(args, "ref") ?? null, text: value("key") };
+		case BROWSER_SELECT_TOOL_NAME:
+			return { kind: "browser", action: "select", target: value("ref"), text: stringList(field(args, "values")) };
+		case BROWSER_WAIT_TOOL_NAME: {
+			const seconds = field(args, "seconds");
+			const what =
+				stringField(args, "text") ??
+				stringField(args, "text_gone") ??
+				stringField(args, "selector") ??
+				(typeof seconds === "number" ? `${seconds}s` : "");
+			return { kind: "browser", action: "wait", target: null, text: what };
+		}
+		case BROWSER_EVALUATE_TOOL_NAME:
+			return { kind: "browser", action: "evaluate", target: null, text: value("expression") };
+		case BROWSER_UPLOAD_TOOL_NAME:
+			return { kind: "browser", action: "upload", target: value("ref"), text: stringList(field(args, "paths")) };
+		case BROWSER_DRAG_TOOL_NAME:
+			return { kind: "browser", action: "drag", target: `${value("from")} → ${value("to")}`, text: null };
+		case BROWSER_RESIZE_TOOL_NAME: {
+			const width = field(args, "width");
+			const height = field(args, "height");
+			if (typeof width !== "number" || typeof height !== "number") {
+				return { kind: "browser", action: "resize-back", target: null, text: null };
+			}
+			return { kind: "browser", action: "resize", target: null, text: `${width}×${height}` };
+		}
 	}
 	const action = BROWSER_ACTIONS[name];
 	if (action) return { kind: "browser", action, target: null, text: null };
@@ -110,6 +153,11 @@ const BROWSER_ACTIONS: Record<string, BrowserAction> = {
 	[BROWSER_CONSOLE_TOOL_NAME]: "console",
 	[BROWSER_NETWORK_TOOL_NAME]: "network",
 };
+
+// A list of strings in a call's arguments as one line.
+function stringList(value: unknown): string {
+	return Array.isArray(value) ? value.filter((each) => typeof each === "string").join(", ") : "";
+}
 
 // A page's address as a step names it: without the scheme.
 function pageAddress(url: string): string {

@@ -76,7 +76,19 @@ const SessionFlags = Type.Object({
 });
 
 // The right panel's width, under `panel`; the widths earlier versions kept by pane kind stay in the file, unused.
-const PanelLayout = Type.Optional(Type.Object({ widths: Type.Record(Type.String(), Type.Number()) }));
+// `devtools` is where the Browser pane docks DevTools and their size on each side; files from before it load as they are.
+const PanelLayout = Type.Optional(
+	Type.Object({
+		widths: Type.Record(Type.String(), Type.Number()),
+		devtools: Type.Optional(
+			Type.Object({
+				side: Type.Union([Type.Literal("right"), Type.Literal("bottom")]),
+				width: Type.Optional(Type.Number()),
+				height: Type.Optional(Type.Number()),
+			}),
+		),
+	}),
+);
 
 const StateSchema = Type.Object({
 	version: Type.Literal(STATE_VERSION),

@@ -101,24 +101,26 @@ export function Sidebar({
 					<Search size={15} strokeWidth={1.7} aria-hidden="true" />
 					{t("sidebar.search")}
 				</button>
-				<button
-					type="button"
-					className={view.kind === "home" ? "sess side-new on" : "sess side-new"}
-					aria-current={view.kind === "home" ? "page" : undefined}
-					onClick={() => actions.navigate({ kind: "home", workspaceId: null })}
-				>
-					<SquarePen size={16} strokeWidth={1.7} aria-hidden="true" />
-					{t("sidebar.newSession")}
-				</button>
-				<button
-					type="button"
-					className={view.kind === "extensions" ? "sess side-new on" : "sess side-new"}
-					aria-current={view.kind === "extensions" ? "page" : undefined}
-					onClick={() => actions.navigate({ kind: "extensions", tab: "packages" })}
-				>
-					<Blocks size={16} strokeWidth={1.7} aria-hidden="true" />
-					{t("sidebar.extensions")}
-				</button>
+				<div className="grp">
+					<button
+						type="button"
+						className={view.kind === "home" ? "sess side-new on" : "sess side-new"}
+						aria-current={view.kind === "home" ? "page" : undefined}
+						onClick={() => actions.navigate({ kind: "home", workspaceId: null })}
+					>
+						<SquarePen size={16} strokeWidth={1.7} aria-hidden="true" />
+						{t("sidebar.newSession")}
+					</button>
+					<button
+						type="button"
+						className={view.kind === "extensions" ? "sess side-new on" : "sess side-new"}
+						aria-current={view.kind === "extensions" ? "page" : undefined}
+						onClick={() => actions.navigate({ kind: "extensions", tab: "packages" })}
+					>
+						<Blocks size={16} strokeWidth={1.7} aria-hidden="true" />
+						{t("sidebar.extensions")}
+					</button>
+				</div>
 			</div>
 			<div className="side-scroll">
 				{pinned.length > 0 && (

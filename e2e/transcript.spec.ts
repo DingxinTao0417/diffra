@@ -256,7 +256,8 @@ test("shows consecutive edits of one file as one row with the sums, opening to e
 	const rows = group.locator(".tlg-b > .tli-wrap");
 	await expect(rows).toHaveCount(2);
 	await expect(rows.first()).toHaveAttribute("data-status", "done");
-	await expect(rows.first().locator(".tli")).toHaveText(/^✓\s*Edit\s*list\.txt\s*×3\s*\+4\s*−3/);
+	await expect(rows.first().locator(".tli .ic.ok svg")).toBeVisible();
+	await expect(rows.first().locator(".tli")).toHaveText(/^Edit\s*list\.txt\s*×3\s*\+4\s*−3/);
 	await expect(rows.nth(1)).toHaveAttribute("data-status", "failed");
 	await rows
 		.first()

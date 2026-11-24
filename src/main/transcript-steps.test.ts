@@ -155,6 +155,38 @@ describe("startStep", () => {
 		}
 	});
 
+	it("names what the other browser tools act on and give: history, keys, options, waits, code, files, sizes", () => {
+		const step = (name: string, args: unknown) => {
+			const started = startStep(name, args, CWD);
+			return started.kind === "browser" ? [started.action, started.target, started.text] : started;
+		};
+		expect(step("browser_navigate", { action: "back" })).toEqual(["back", null, null]);
+		expect(step("browser_navigate", { action: "sideways" })).toEqual(["reload", null, null]);
+		expect(step("browser_hover", { ref: "e3" })).toEqual(["hover", "e3", null]);
+		expect(step("browser_press_key", { key: "Control+A", ref: "e2" })).toEqual(["press", "e2", "Control+A"]);
+		expect(step("browser_press_key", { key: "Escape" })).toEqual(["press", null, "Escape"]);
+		expect(step("browser_select", { ref: "e5", values: ["Large", 3, "Red"] })).toEqual([
+			"select",
+			"e5",
+			"Large, Red",
+		]);
+		expect(step("browser_wait", { text_gone: "Loading" })).toEqual(["wait", null, "Loading"]);
+		expect(step("browser_wait", { seconds: 2 })).toEqual(["wait", null, "2s"]);
+		expect(step("browser_evaluate", { expression: "window.app.state" })).toEqual([
+			"evaluate",
+			null,
+			"window.app.state",
+		]);
+		expect(step("browser_upload", { ref: "e7", paths: ["a.png", "b.txt"] })).toEqual([
+			"upload",
+			"e7",
+			"a.png, b.txt",
+		]);
+		expect(step("browser_drag", { from: "e1", to: "e9" })).toEqual(["drag", "e1 → e9", null]);
+		expect(step("browser_resize", { width: 375, height: 812 })).toEqual(["resize", null, "375×812"]);
+		expect(step("browser_resize", {})).toEqual(["resize-back", null, null]);
+	});
+
 	it("reads arguments the model got wrong as empty", () => {
 		expect(startStep("read", "nonsense", CWD)).toEqual({ kind: "read", path: "", lines: null });
 		expect(startStep("todo_write", { todos: "x" }, CWD)).toEqual({

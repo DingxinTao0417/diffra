@@ -71,7 +71,7 @@ import { ModelCatalog, refreshCatalogs } from "./model-catalog.ts";
 import { ModelSettings } from "./model-settings.ts";
 import { type Notice, type SessionWindows, sessionNotifier, showNotice, showSession } from "./notifications.ts";
 import { folderName, needsOnboarding, recentFolders } from "./onboarding.ts";
-import { panelWidth } from "./panel.ts";
+import { devtoolsDock, panelWidth } from "./panel.ts";
 import { samePath } from "./paths.ts";
 import { Permissions } from "./permission-settings.ts";
 import { ProblemReports, type ReportUploader } from "./problem-reports.ts";
@@ -496,6 +496,7 @@ function start(options: AppOptions): void {
 					startAtLogin: loginItem?.get() ?? null,
 					transcriptDetail: saved.transcriptDetail ?? "normal",
 					panelWidth: panelWidth(store.state.panel),
+					devtoolsDock: devtoolsDock(store.state.panel),
 					language,
 					languageSetting: saved.language,
 					notifications: saved.notifications ?? true,
@@ -993,7 +994,10 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"panel.setWidth": ({ width }) => {
-					store.update((state) => ({ ...state, panel: { widths: { ...state.panel?.widths, panel: width } } }));
+					store.update((state) => ({
+						...state,
+						panel: { ...state.panel, widths: { ...state.panel?.widths, panel: width } },
+					}));
 					settingsStream.publish(desktopSettings());
 					return null;
 				},
@@ -1048,6 +1052,20 @@ function start(options: AppOptions): void {
 				},
 				"browser.openOutside": ({ sessionId, tabId }) => {
 					host.browser(sessionId).openOutside(tabId);
+					return null;
+				},
+				"browser.inspect": ({ sessionId, tabId }) => {
+					host.browser(sessionId).inspect(tabId);
+					return null;
+				},
+				"browser.setDock": ({ side, size }) => {
+					store.update((state) => {
+						const saved = state.panel?.devtools;
+						const sizes = { width: saved?.width, height: saved?.height };
+						if (size !== null) sizes[side === "right" ? "width" : "height"] = size;
+						return { ...state, panel: { widths: {}, ...state.panel, devtools: { side, ...sizes } } };
+					});
+					settingsStream.publish(desktopSettings());
 					return null;
 				},
 				"browser.takeOver": ({ sessionId, tabId }) => {
@@ -1447,7 +1465,6 @@ function start(options: AppOptions): void {
 				if (stream === "subagent" && item) return host.subagentStream(item.sessionId, item.id);
 				if (stream === "output" && item) return host.outputStream(item.sessionId, item.id);
 				if (stream === "terminal" && item) return host.terminalStream(item.sessionId, item.id);
-				if (stream === "browserLog" && item) return host.browserLogStream(item.sessionId, item.id);
 				if (stream === "files" && typeof key === "string") return host.filesStream(key);
 				return undefined;
 			};

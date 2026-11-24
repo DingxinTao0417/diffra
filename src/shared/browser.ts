@@ -1,7 +1,7 @@
 // The Browser pane of one session: its tabs (pages in the browser's own profile, or a new tab's start page), who
 // drives each tab (the user, or Diffra with what it does, or the user who took it over), and the dev servers of
-// the session folder's `.diffra/launch.json`. Main keeps them per session and sends them in the session stream;
-// each tab's console messages and network requests have a stream of their own.
+// the session folder's `.diffra/launch.json`. Main keeps them per session and sends them in the session stream. Each
+// tab's console messages and network requests stay in main, for Diffra's tools; the user reads them in DevTools.
 
 /** Who drives a tab: the user, Diffra (saying what it does now), or the user who took the tab over from Diffra. */
 export type TabControl = { kind: "user" } | { kind: "diffra"; activity: string } | { kind: "taken-over" };
@@ -17,6 +17,8 @@ export interface BrowserTab {
 	control: TabControl;
 	/** Diffra stopped at this page because it asks for a password or a code; cleared when the tab navigates. */
 	signIn: boolean;
+	/** Whether the tab's DevTools are open, docked beside its page in the pane while the tab shows. */
+	devtools: boolean;
 }
 
 /** Where a dev server stands; `line` is the last line it printed before it exited. */
@@ -55,6 +57,27 @@ export interface PageBounds {
 	height: number;
 }
 
+/** Where the pane shows the page and, while the tab's DevTools are open, DevTools beside it. */
+export interface PaneBounds {
+	page: PageBounds;
+	devtools: PageBounds | null;
+}
+
+/** Which side of the page docked DevTools take. */
+export type DockSide = "right" | "bottom";
+
+/** Where DevTools dock, and the size the user gave them on each side (null: the pane's default). */
+export interface DevtoolsDock {
+	side: DockSide;
+	/** DevTools' width at the right, in CSS pixels. */
+	width: number | null;
+	/** DevTools' height at the bottom, in CSS pixels. */
+	height: number | null;
+}
+
+/** The smallest DevTools and page the pane's divider leaves, in CSS pixels. */
+export const DEVTOOLS_MIN_SIZE = 160;
+
 /** A console message of a tab's page. */
 export interface ConsoleEntry {
 	id: number;
@@ -81,28 +104,5 @@ export interface BrowserLog {
 	network: NetworkEntry[];
 }
 
-/** A change to a tab's log: a message, a request added or changed (by id), or a new page that starts empty. */
-export type BrowserLogEvent =
-	| { kind: "console"; entry: ConsoleEntry }
-	| { kind: "network"; entry: NetworkEntry }
-	| { kind: "clear" };
-
 /** How many console messages and requests a tab's log keeps, each. */
 export const BROWSER_LOG_LIMIT = 500;
-
-/** Returns the log after `event`; never changes the log it is given. */
-export function applyBrowserLogEvent(log: BrowserLog, event: BrowserLogEvent): BrowserLog {
-	switch (event.kind) {
-		case "console":
-			return { ...log, console: [...log.console, event.entry].slice(-BROWSER_LOG_LIMIT) };
-		case "network": {
-			const known = log.network.some((entry) => entry.id === event.entry.id);
-			const network = known
-				? log.network.map((entry) => (entry.id === event.entry.id ? event.entry : entry))
-				: [...log.network, event.entry].slice(-BROWSER_LOG_LIMIT);
-			return { ...log, network };
-		}
-		case "clear":
-			return { console: [], network: [] };
-	}
-}

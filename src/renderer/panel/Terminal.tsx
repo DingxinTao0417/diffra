@@ -44,7 +44,6 @@ export function TerminalPane({ sessionId, host, tab }: PaneProps & { tab: Termin
 		if (tab.kind === "shell") request("terminal.clear", { sessionId, tabId: tab.id }).catch(host.report);
 		else screen.current?.clear();
 	};
-	const note = t(tab.kind === "command" ? "terminal.readOnly" : "terminal.note");
 
 	return (
 		<div className="term-pane">
@@ -57,9 +56,7 @@ export function TerminalPane({ sessionId, host, tab }: PaneProps & { tab: Termin
 				report={host.report}
 			/>
 			<div className="tool-f">
-				<span className="grow" title={note}>
-					{note}
-				</span>
+				<span className="grow">{tab.kind === "command" && t("terminal.readOnly")}</span>
 				<button type="button" className="btn ghost sm" disabled={selection.trim() === ""} onClick={send}>
 					{t("terminal.sendSelection")}
 				</button>
@@ -101,7 +98,7 @@ function Screen({
 		const term = new Terminal({
 			fontFamily: token("--mono"),
 			fontSize: 12,
-			lineHeight: 1.5,
+			lineHeight: 1.2,
 			theme: theme(),
 			cursorBlink: false,
 			scrollback: 5000,
