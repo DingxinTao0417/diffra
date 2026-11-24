@@ -4,7 +4,6 @@ import { createContext, useContext } from "react";
 import type { StartApproval } from "../shared/decisions.ts";
 import type { RunLocation, SessionSummary, Workspace } from "../shared/ipc.ts";
 import type { ModelRef, SignInMethod } from "../shared/models.ts";
-import type { ListTab } from "../shared/session-list.ts";
 import type { SettingsPage } from "../shared/settings.ts";
 import type { ModelMenuTarget } from "./models/ModelMenu.tsx";
 import type { Outgoing } from "./session/attachments.ts";
@@ -18,7 +17,6 @@ export type View =
 	| { kind: "subagent"; sessionId: string; agentId: string }
 	/** A session's tree, in its transcript's place. */
 	| { kind: "tree"; sessionId: string }
-	| { kind: "list"; tab: ListTab }
 	/** A settings page, scrolled to a field when a search result named one. */
 	| { kind: "settings"; page: SettingsPage; field?: string };
 
@@ -37,6 +35,11 @@ export interface Actions {
 	 * workspace's latest session; a workspace without sessions shows it in the system's file manager.
 	 */
 	openFile(workspaceId: string, path: string): void;
+	/**
+	 * Opens a workspace's latest session with its Files pane shown; a workspace without sessions shows its folder in
+	 * the system's file manager.
+	 */
+	openFiles(workspaceId: string): void;
 	/** Starts a session with its first message, asking for trust first when the folder needs it; returns its id. */
 	startSession(
 		workspace: Workspace,

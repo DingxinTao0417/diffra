@@ -1,18 +1,26 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { needsApproval } from "./site-approval.ts";
 import { DesktopStore } from "./store.ts";
 import {
 	addWorktree,
 	allowedSites,
 	allowSite,
+	ensureDefaultWorkspace,
 	isWorkspaceLocation,
 	removeSite,
+	removeWorkspace,
 	saveWorkspace,
+	setDefaultFolder,
+	setWorkspaceFlags,
+	toWorkspace,
+	updateWorkspace,
 	workspaceSites,
 } from "./workspaces.ts";
+
+const look = { name: "Project", icon: "P", color: "#7C3AED" };
 
 let dir: string;
 let store: DesktopStore;
@@ -33,7 +41,7 @@ describe("always-allowed sites", () => {
 		saveWorkspace(store, join(dir, "other"), { name: "Other", icon: "O", color: "#0E7490" });
 		allowSite(store, workspace.id, "github.com");
 		allowSite(store, workspace.id, "docs.test");
-		expect(workspaceSites(store)).toEqual([
+		expect(workspaceSites(store, "Default")).toEqual([
 			{ workspaceId: workspace.id, name: "Project", sites: ["github.com", "docs.test"] },
 		]);
 		expect(needsApproval(new URL("https://api.github.com/"), allowedSites(store, workspace.id))).toBe(false);
@@ -45,6 +53,86 @@ describe("always-allowed sites", () => {
 			"docs.test",
 		]);
 		expect(() => removeSite(store, workspace.id, "github.com")).toThrow("not allowed");
+	});
+});
+
+describe("the default workspace", () => {
+	it("is added once, after the projects, without making its folder", () => {
+		saveWorkspace(store, join(dir, "project"), look);
+		const folder = vi.fn(() => join(dir, "documents", "Diffra"));
+		const added = ensureDefaultWorkspace(store, folder);
+		expect(added).toMatchObject({ folder: join(dir, "documents", "Diffra"), default: true });
+		expect(store.state.workspaces.at(-1)).toEqual(added);
+		expect(existsSync(join(dir, "documents"))).toBe(false);
+		// The next start finds it in the file and does not ask where the documents are.
+		expect(ensureDefaultWorkspace(DesktopStore.open(store.file), folder).id).toBe(added.id);
+		expect(folder).toHaveBeenCalledTimes(1);
+	});
+
+	it("has the name the caller gives it and is never missing, though its folder does not exist yet", () => {
+		const added = ensureDefaultWorkspace(store, () => join(dir, "nowhere"));
+		expect(toWorkspace(added, "默认")).toMatchObject({
+			name: "默认",
+			icon: "默",
+			isDefault: true,
+			missing: false,
+			pinned: false,
+			archivedAt: null,
+		});
+		const project = saveWorkspace(store, join(dir, "gone"), look);
+		expect(toWorkspace(project, "默认")).toMatchObject({ name: "Project", isDefault: false, missing: true });
+	});
+
+	it("cannot be removed, edited, pinned or archived, and its folder cannot be added as a project", () => {
+		const added = ensureDefaultWorkspace(store, () => join(dir, "default"));
+		expect(() => removeWorkspace(store, added.id)).toThrow("cannot be removed");
+		expect(() => updateWorkspace(store, added.id, look)).toThrow("cannot be removed, edited");
+		expect(() => setWorkspaceFlags(store, added.id, { pinned: true })).toThrow("pinned or archived");
+		expect(() => setWorkspaceFlags(store, added.id, { archived: true })).toThrow("pinned or archived");
+		expect(() => saveWorkspace(store, join(dir, "default"), look)).toThrow("is a default folder");
+		expect(DesktopStore.open(store.file).state.workspaces).toEqual([added]);
+	});
+
+	it("moves to another folder and keeps the earlier one as a location, each folder once", () => {
+		const [first, second] = [join(dir, "first"), join(dir, "second")];
+		const added = ensureDefaultWorkspace(store, () => first);
+		setDefaultFolder(store, second);
+		setDefaultFolder(store, second);
+		expect(store.state.workspaces).toEqual([{ ...added, folder: second, worktrees: [first] }]);
+		expect(isWorkspaceLocation(store, first)).toBe(true);
+		// A folder it had before cannot become a project either: its sessions are the default workspace's.
+		expect(() => saveWorkspace(store, first, look)).toThrow("is a default folder");
+		setDefaultFolder(store, first);
+		expect(DesktopStore.open(store.file).state.workspaces).toEqual([
+			{ ...added, folder: first, worktrees: [second] },
+		]);
+		saveWorkspace(store, join(dir, "project"), look);
+		expect(() => setDefaultFolder(store, join(dir, "project"))).toThrow("is a project's folder");
+	});
+});
+
+describe("project flags", () => {
+	it("pins a project, archives it with the time and restores it; adding its folder again restores it too", () => {
+		const workspace = saveWorkspace(store, join(dir, "project"), look);
+		const stored = () => DesktopStore.open(store.file).state.workspaces.find(({ id }) => id === workspace.id);
+		setWorkspaceFlags(store, workspace.id, { pinned: true });
+		expect(stored()).toMatchObject({ pinned: true });
+		const before = Date.now();
+		setWorkspaceFlags(store, workspace.id, { archived: true });
+		expect(stored()?.archivedAt).toBeGreaterThanOrEqual(before);
+		expect(toWorkspace(stored() ?? workspace, "Default")).toMatchObject({
+			pinned: true,
+			archivedAt: expect.any(Number),
+		});
+		setWorkspaceFlags(store, workspace.id, { archived: false });
+		expect(stored()?.archivedAt).toBeUndefined();
+		expect(stored()?.pinned).toBe(true);
+
+		setWorkspaceFlags(store, workspace.id, { archived: true, pinned: false });
+		expect(saveWorkspace(store, join(dir, "project"), look).id).toBe(workspace.id);
+		expect(stored()).toMatchObject({ pinned: false });
+		expect(stored()?.archivedAt).toBeUndefined();
+		expect(() => setWorkspaceFlags(store, "nope", { pinned: true })).toThrow("No workspace nope.");
 	});
 });
 

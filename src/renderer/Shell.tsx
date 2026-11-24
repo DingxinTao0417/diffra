@@ -1,6 +1,16 @@
 // The window frame: window bar on top, sidebar (or the settings navigation) and the inset main card below
 // it, or the first-run setup in their place until it is finished. It keeps the navigation history and the one menu
 // or dialog that is open, and provides the actions the pages call.
+import {
+	Archive,
+	FolderMinus,
+	ListTree,
+	MessageCirclePlus,
+	PencilLine,
+	Pin,
+	PinOff,
+	SquareArrowUpRight,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { paletteSession } from "../shared/files.ts";
 import type {
@@ -10,6 +20,7 @@ import type {
 	TrustPrompt,
 	WindowState,
 	Workspace,
+	WorkspaceFlagChanges,
 	WorkspacesSnapshot,
 } from "../shared/ipc.ts";
 import type { SettingsPage } from "../shared/settings.ts";
@@ -47,7 +58,6 @@ import { SubagentsPage } from "./settings/SubagentsPage.tsx";
 import { TrustPage } from "./settings/TrustPage.tsx";
 import { WorktreesPage } from "./settings/WorktreesPage.tsx";
 import { SearchPalette } from "./sidebar/SearchPalette.tsx";
-import { SessionList } from "./sidebar/SessionList.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { sessionMenuEntries } from "./sidebar/session-menu.ts";
 import { SignInDialog } from "./sign-in/SignInDialog.tsx";
@@ -125,6 +135,11 @@ export function Shell({
 	const [overlay, setOverlay] = useState<Overlay>({ kind: "none" });
 	const [error, setError] = useState<string | null>(null);
 	const workspaces = useWorkspaces();
+	// What the new-session page and the pickers offer: an archived project is put away until it is restored.
+	const listed = useMemo(
+		() => workspaces?.workspaces.filter((workspace) => workspace.archivedAt === null) ?? [],
+		[workspaces],
+	);
 	const view = history.entries[history.index] ?? { kind: "home", workspaceId: null };
 	const close = useCallback(() => setOverlay({ kind: "none" }), []);
 	// The view the actions see when they run, without making new actions for every page.
@@ -164,6 +179,16 @@ export function Shell({
 				}
 				open(sessionId)
 					.then((opened) => (opened ? request("files.open", { sessionId, path, lines: null }) : null))
+					.catch(report);
+			},
+			openFiles: (workspaceId) => {
+				const sessionId = paletteSession(workspaces?.sessions ?? [], workspaceId, null);
+				if (sessionId === null) {
+					request("workspace.reveal", { workspaceId }).catch(report);
+					return;
+				}
+				open(sessionId)
+					.then((opened) => (opened ? request("panel.open", { sessionId, pane: "files" }) : null))
 					.catch(report);
 			},
 			startSession: async (workspace, location, model, approval, message) => {
@@ -312,12 +337,7 @@ export function Shell({
 								(view.kind === "settings" ? (
 									<SettingsNav page={view.page} onBack={leaveSettings} />
 								) : (
-									<Sidebar
-										workspaces={workspaces}
-										view={view}
-										platform={info.platform}
-										onSettings={() => openSettings()}
-									/>
+									<Sidebar workspaces={workspaces} view={view} onSettings={() => openSettings()} />
 								))}
 							<main className="card">
 								{view.kind === "settings" ? (
@@ -336,12 +356,10 @@ export function Shell({
 										agentId={view.kind === "subagent" ? view.agentId : null}
 										tree={view.kind === "tree"}
 									/>
-								) : view.kind === "list" && workspaces ? (
-									<SessionList snapshot={workspaces} tab={view.tab} />
 								) : (
 									<Home
 										key={view.kind === "home" ? (view.workspaceId ?? "") : ""}
-										workspaces={workspaces?.workspaces ?? []}
+										workspaces={listed}
 										workspaceId={view.kind === "home" ? view.workspaceId : null}
 									/>
 								)}
@@ -357,12 +375,7 @@ export function Shell({
 						</button>
 					</div>
 				)}
-				<OverlayView
-					overlay={overlay}
-					workspaces={workspaces?.workspaces ?? []}
-					close={close}
-					setOverlay={setOverlay}
-				/>
+				<OverlayView overlay={overlay} workspaces={listed} close={close} setOverlay={setOverlay} />
 			</div>
 		</ActionsContext.Provider>
 	);
@@ -525,6 +538,9 @@ function WorkspaceMenu({
 }) {
 	const t = useT();
 	const actions = useActions();
+	const flags = (changes: WorkspaceFlagChanges) => () => {
+		request("workspace.flags", { workspaceId: workspace.id, flags: changes }).catch(actions.report);
+	};
 	return (
 		<Menu
 			anchor={overlay.anchor}
@@ -533,14 +549,40 @@ function WorkspaceMenu({
 			entries={[
 				{
 					kind: "item",
+					icon: workspace.pinned ? PinOff : Pin,
+					label: t(workspace.pinned ? "menu.workspace.unpin" : "menu.workspace.pin"),
+					onSelect: flags({ pinned: !workspace.pinned }),
+				},
+				{
+					kind: "item",
+					icon: MessageCirclePlus,
 					label: t("menu.workspace.newSession"),
 					onSelect: () => actions.navigate({ kind: "home", workspaceId: workspace.id }),
 				},
-				{ kind: "item", label: t("menu.workspace.edit"), onSelect: edit },
-				{ kind: "separator" },
 				{
 					kind: "item",
+					icon: ListTree,
+					label: t("menu.workspace.files"),
+					onSelect: () => actions.openFiles(workspace.id),
+				},
+				{
+					kind: "item",
+					icon: SquareArrowUpRight,
+					label: t(
+						window.diffra.platform === "darwin" ? "menu.workspace.revealFinder" : "menu.workspace.revealExplorer",
+					),
+					disabled: workspace.missing,
+					onSelect: () => request("workspace.reveal", { workspaceId: workspace.id }).catch(actions.report),
+				},
+				{ kind: "item", icon: PencilLine, label: t("menu.workspace.edit"), onSelect: edit },
+				{ kind: "separator" },
+				{ kind: "item", icon: Archive, label: t("menu.workspace.archive"), onSelect: flags({ archived: true }) },
+				{
+					kind: "item",
+					icon: FolderMinus,
 					label: t("menu.workspace.remove"),
+					danger: true,
+					// The folder and the session files stay: the project only leaves the list.
 					onSelect: () => request("workspace.remove", { workspaceId: workspace.id }).catch(actions.report),
 				},
 			]}

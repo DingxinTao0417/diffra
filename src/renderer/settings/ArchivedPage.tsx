@@ -1,9 +1,11 @@
-// Settings › Archived sessions: the sessions the user archived, newest first, with Restore and Delete… as the board
-// shows them; the same list as the sidebar's Archived tab.
+// Settings › Archived sessions: the projects the user archived, each with Restore, above the sessions the user
+// archived, newest first, with Restore and Delete… as the board shows them.
 import { listSessions } from "../../shared/session-list.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+import { request } from "../request.ts";
 import { RestoreButton, SessionRows } from "../sidebar/SessionList.tsx";
+import { WorkspaceIcon } from "../sidebar/WorkspaceIcon.tsx";
 import { useWorkspaces } from "../streams.ts";
 import { Page } from "./controls.tsx";
 
@@ -11,16 +13,52 @@ export function ArchivedPage() {
 	const t = useT();
 	const actions = useActions();
 	const workspaces = useWorkspaces();
+	const projects = (workspaces?.workspaces ?? [])
+		.filter((workspace) => workspace.archivedAt !== null)
+		.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
 	return (
 		<Page>
 			<div className="col g4">
 				<h1 className="h1">{t("settings.archived")}</h1>
 				<p className="muted sm">{t("archived.intro")}</p>
 			</div>
+			{projects.length > 0 && (
+				<>
+					<h2 className="h2">{t("archived.projects")}</h2>
+					<div className="box">
+						<ul className="list" aria-label={t("archived.projects")}>
+							{projects.map((workspace) => (
+								<li key={workspace.id} className="li">
+									<WorkspaceIcon workspace={workspace} />
+									<span className="grow">
+										<span className="b ell">{workspace.name}</span>
+										{workspace.missing && <span className="badge b-warn">{t("sidebar.folderMissing")}</span>}
+										<br />
+										<span className="xs faint mono">{workspace.folder}</span>
+									</span>
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() =>
+											request("workspace.flags", {
+												workspaceId: workspace.id,
+												flags: { archived: false },
+											}).catch(actions.report)
+										}
+									>
+										{t("menu.session.restore")}
+									</button>
+								</li>
+							))}
+						</ul>
+					</div>
+					<h2 className="h2">{t("archived.sessions")}</h2>
+				</>
+			)}
 			{workspaces && (
 				<div className="box">
 					<SessionRows
-						sessions={listSessions(workspaces, "archived")}
+						sessions={listSessions(workspaces)}
 						workspaces={workspaces.workspaces}
 						trailing={(session) => (
 							<>

@@ -4,7 +4,8 @@ import { launch, send, sidebar, startSession, transcript } from "./helpers.ts";
 
 test("starts a session in a folder, runs a tool call, and collapses the steps when done", async () => {
 	const { page, errors, close } = await launch();
-	await expect(page.getByText("Open a folder to start")).toBeVisible();
+	// Without a project the new-session page starts in the default workspace; the session starts in a project.
+	await expect(page.getByRole("button", { name: "Workspace: Default" })).toBeVisible();
 	await startSession(page, "read hello.txt");
 
 	await expect(transcript(page).getByText("The file says: hello from the file")).toBeVisible();

@@ -101,6 +101,30 @@ describe("createDispatcher", () => {
 		expect(create).toHaveBeenCalledTimes(4);
 	});
 
+	it("accepts a project's flags as booleans, and a default folder as a path", async () => {
+		const flags = vi.fn(() => null);
+		const folder = vi.fn(() => null);
+		const dispatch = dispatcher({ "workspace.flags": flags, "workspace.setDefaultFolder": folder });
+		const flag = (params: unknown) => dispatch({ name: "workspace.flags", params }, "w");
+		expect(await flag({ workspaceId: "w1", flags: { pinned: true } })).toMatchObject({ kind: "ok" });
+		expect(await flag({ workspaceId: "w1", flags: { archived: false } })).toMatchObject({ kind: "ok" });
+		for (const bad of [
+			{ workspaceId: "w1", flags: { pinned: "yes" } },
+			{ workspaceId: "w1", flags: { archived: 1 } },
+			{ workspaceId: "", flags: {} },
+			{ workspaceId: "w1" },
+		]) {
+			expect(await flag(bad)).toMatchObject({ code: "bad_request" });
+		}
+		expect(flags).toHaveBeenCalledTimes(2);
+		const move = (params: unknown) => dispatch({ name: "workspace.setDefaultFolder", params }, "w");
+		expect(await move({ folder: "D:/work/default" })).toMatchObject({ kind: "ok" });
+		for (const bad of [{ folder: "" }, { folder: null }, {}]) {
+			expect(await move(bad)).toMatchObject({ code: "bad_request" });
+		}
+		expect(folder).toHaveBeenCalledTimes(1);
+	});
+
 	it("checks models, thinking levels and custom providers against the schema", async () => {
 		const dispatch = dispatcher({
 			"models.setThinking": () => null,

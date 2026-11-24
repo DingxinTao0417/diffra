@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspacesSnapshot } from "./ipc.ts";
+import type { Workspace, WorkspacesSnapshot } from "./ipc.ts";
 import { settingsProject } from "./settings-project.ts";
 
-const workspace = (id: string, folder: string, missing = false) => ({
+const workspace = (id: string, folder: string, missing = false): Workspace => ({
 	id,
 	folder,
 	name: `ws-${id}`,
 	icon: "W",
 	color: "#7C3AED",
 	missing,
+	isDefault: false,
+	pinned: false,
+	archivedAt: null,
 });
 
 const snapshot: WorkspacesSnapshot = {
@@ -49,6 +52,17 @@ describe("settingsProject", () => {
 		});
 		expect(settingsProject({ kind: "workspace", workspaceId: null }, snapshot)?.folder).toBe("/recent");
 		expect(settingsProject({ kind: "session", sessionId: "unknown" }, snapshot)?.folder).toBe("/recent");
+	});
+
+	it("is none for the default workspace, which the most recent project never is, nor an archived one", () => {
+		const fallback = { ...workspace("default", "/documents/Diffra"), isDefault: true };
+		const archived = { ...workspace("archived", "/archived"), archivedAt: 1 };
+		const only = { workspaces: [fallback], sessions: [] };
+		expect(settingsProject({ kind: "workspace", workspaceId: "default" }, only)).toBeNull();
+		expect(settingsProject({ kind: "workspace", workspaceId: null }, only)).toBeNull();
+		const more = { workspaces: [archived, fallback, ...snapshot.workspaces], sessions: [] };
+		expect(settingsProject({ kind: "workspace", workspaceId: "default" }, more)).toBeNull();
+		expect(settingsProject({ kind: "workspace", workspaceId: null }, more)?.folder).toBe("/recent");
 	});
 
 	it("is none for a workspace whose folder is missing, or without workspaces", () => {

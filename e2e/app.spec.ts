@@ -19,9 +19,9 @@ function frameEnvironment(dir: string): Record<string, string> {
 	return { ...appEnvironment(dir), DIFFRA_CODING_AGENT_DIR: join(dir, "agent"), DIFFRA_OFFLINE: "1" };
 }
 
-async function launch(state?: string) {
+async function launch(state: (dir: string) => string) {
 	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
-	if (state !== undefined) writeFileSync(join(dir, "desktop-state.json"), state);
+	writeFileSync(join(dir, "desktop-state.json"), state(dir));
 	const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`], env: frameEnvironment(dir) });
 	const page = await app.firstWindow();
 	const errors: string[] = [];
@@ -38,7 +38,16 @@ async function launch(state?: string) {
 }
 
 // The first-run setup counts as done: these tests are about the frame (onboarding.spec.ts goes through the setup).
-const english = JSON.stringify({ version: 1, settings: { language: "en", onboarded: true } });
+// The real entry keeps sessions without a folder in the user's documents; the state names a default folder in the
+// test's own folder instead, so the app never asks where the documents are. No test here starts a session.
+const state = (language: string) => (dir: string) =>
+	JSON.stringify({
+		version: 3,
+		settings: { language, onboarded: true },
+		workspaces: [{ id: "default", folder: join(dir, "default-folder"), default: true }],
+		sessions: {},
+	});
+const english = state("en");
 
 async function background(page: Page) {
 	return page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -48,8 +57,10 @@ test("opens the frame: window bar, sidebar and the inset card", async () => {
 	const { page, errors, close } = await launch(english);
 	await expect(page.getByRole("button", { name: "Toggle sidebar" })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
-	await expect(page.getByText("No workspaces yet")).toBeVisible();
-	await expect(page.getByRole("button", { name: "Open folder" })).toBeVisible();
+	await expect(page.getByText("No projects yet")).toBeVisible();
+	await expect(page.getByRole("button", { name: "Add project" })).toBeVisible();
+	// Without a project the new-session page starts in the default workspace.
+	await expect(page.getByRole("button", { name: "Workspace: Default" })).toBeVisible();
 	// Launched from the project folder, the app reads its version from package.json.
 	expect(await page.evaluate(() => window.diffra.request("app.info", {}))).toMatchObject({
 		value: { version: packageVersion },
@@ -64,10 +75,8 @@ test("opens the frame: window bar, sidebar and the inset card", async () => {
 });
 
 test("shows the interface in the language from the settings", async () => {
-	const { page, close } = await launch(
-		JSON.stringify({ version: 1, settings: { language: "zh-CN", onboarded: true } }),
-	);
-	await expect(page.getByText("还没有工作区")).toBeVisible();
+	const { page, close } = await launch(state("zh-CN"));
+	await expect(page.getByText("还没有项目")).toBeVisible();
 	await expect(page.getByRole("button", { name: "显示或隐藏侧栏" })).toBeVisible();
 	if (windows) await expect(page.getByRole("button", { name: "文件", exact: true })).toBeVisible();
 	await close();
@@ -92,9 +101,9 @@ test("gives the renderer the bridge and nothing from Node", async () => {
 test("toggles the sidebar", async () => {
 	const { page, close } = await launch(english);
 	await page.getByRole("button", { name: "Toggle sidebar" }).click();
-	await expect(page.getByText("No workspaces yet")).toBeHidden();
+	await expect(page.getByText("No projects yet")).toBeHidden();
 	await page.getByRole("button", { name: "Toggle sidebar" }).click();
-	await expect(page.getByText("No workspaces yet")).toBeVisible();
+	await expect(page.getByText("No projects yet")).toBeVisible();
 	await close();
 });
 
@@ -119,7 +128,7 @@ test("tells the renderer when the window enters and leaves full screen", async (
 
 test("saves the window size when the window closes", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "diffra-e2e-"));
-	writeFileSync(join(dir, "desktop-state.json"), english);
+	writeFileSync(join(dir, "desktop-state.json"), english(dir));
 	const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`], env: frameEnvironment(dir) });
 	await app.firstWindow();
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setBounds({ width: 1200, height: 800 }));
@@ -130,7 +139,7 @@ test("saves the window size when the window closes", async () => {
 });
 
 test("starts from defaults and keeps an unreadable state file aside", async () => {
-	const { page, dir, close } = await launch("{ not json");
+	const { page, dir, close } = await launch(() => "{ not json");
 	await expect(page.locator(".card")).toBeVisible();
 	const files = readdirSync(dir).filter((name) => name.startsWith("desktop-state.json.invalid-"));
 	expect(files).toHaveLength(1);

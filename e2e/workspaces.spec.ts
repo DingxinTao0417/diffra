@@ -1,5 +1,6 @@
 // Workspaces and sessions end to end: the new-workspace dialog, the session menu, archive and delete,
-// sessions from an earlier run, search, project trust, export and import, session windows and history.
+// sessions from an earlier run, search, project trust, export and import (File › Import Session…), session windows
+// and history.
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ async function sessionMenu(page: Page, title: string) {
 
 test("creates a workspace with a name, icon and color, and starts a session in it", async () => {
 	const { page, errors, close } = await launch();
-	await page.getByRole("button", { name: "Open folder" }).click();
+	await sidebar(page).getByRole("button", { name: "Add project" }).click();
 	const dialog = page.getByRole("dialog", { name: "New workspace" });
 	await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("project");
 	await dialog.getByRole("textbox", { name: "Name" }).fill("Diffra CLI");
@@ -52,12 +53,14 @@ test("renames, pins, archives, restores and deletes a session from its menu", as
 
 	await (await sessionMenu(page, "Renamed task")).getByRole("menuitem", { name: "Archive" }).click();
 	await expect(sidebar(page).getByRole("button", { name: "Renamed task" })).toBeHidden();
-	await sidebar(page)
-		.getByRole("button", { name: /Archived\s*1/ })
-		.click();
+	// Archived sessions are listed on Settings › Archived sessions; the sidebar has no Archived row.
+	await expect(sidebar(page).getByRole("button", { name: /Archived/ })).toHaveCount(0);
+	await sidebar(page).getByRole("button", { name: "Settings" }).click();
+	await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Archived sessions" }).click();
 	const list = page.getByRole("list");
 	await expect(list.getByText("Renamed task")).toBeVisible();
 	await list.getByRole("button", { name: "Restore" }).click();
+	await page.getByRole("button", { name: "← Back to sessions" }).click();
 	await expect(sidebar(page).getByRole("button", { name: "Renamed task" })).toBeVisible();
 
 	await (await sessionMenu(page, "Renamed task")).getByRole("menuitem", { name: "Delete…" }).click();
@@ -89,9 +92,7 @@ test("finds sessions by their messages and files by name with Ctrl K", async () 
 	const { page, errors, close } = await launch();
 	await startSession(page, "alpha task");
 	await expect(transcript(page).getByText("Echo: alpha task")).toBeVisible();
-	await sidebar(page)
-		.getByRole("button", { name: /^＋ New session/ })
-		.click();
+	await sidebar(page).getByRole("button", { name: "New session", exact: true }).click();
 
 	await page.keyboard.press("Control+K");
 	const palette = page.getByRole("dialog", { name: "Search sessions and files" });
@@ -124,7 +125,7 @@ test("asks for trust before the first message in a folder with project settings"
 
 test("exports a session as JSONL and imports it into a workspace", async () => {
 	const importFile = join(tmpdir(), `diffra-e2e-import-${Date.now()}.jsonl`);
-	const { page, dir, errors, close } = await launch({ env: { DIFFRA_E2E_IMPORT: importFile } });
+	const { app, page, dir, errors, close } = await launch({ env: { DIFFRA_E2E_IMPORT: importFile } });
 	await startSession(page, "export me");
 	await expect(transcript(page).getByText("Echo: export me")).toBeVisible();
 
@@ -143,10 +144,12 @@ test("exports a session as JSONL and imports it into a workspace", async () => {
 		.click();
 	await expect(sidebar(page).getByRole("button", { name: "export me" })).toBeHidden();
 
-	await sidebar(page)
-		.getByRole("button", { name: /Archived/ })
-		.click();
-	await page.getByRole("button", { name: "Import JSONL…" }).click();
+	await app.evaluate(({ Menu }) => {
+		const file = Menu.getApplicationMenu()?.items.find((item) => item.label === "File");
+		const item = file?.submenu?.items.find((entry) => entry.label === "Import Session…");
+		if (!item) throw new Error("No File › Import Session….");
+		item.click();
+	});
 	const importDialog = page.getByRole("dialog", { name: "Import session" });
 	await expect(importDialog.getByText("2 messages")).toBeVisible();
 	await importDialog.getByRole("button", { name: "Import" }).click();
@@ -173,9 +176,7 @@ test("goes back and forward between a session and the new-session page", async (
 	const { page, errors, close } = await launch();
 	await startSession(page, "history one");
 	await expect(transcript(page).getByText("Echo: history one")).toBeVisible();
-	await sidebar(page)
-		.getByRole("button", { name: /^＋ New session/ })
-		.click();
+	await sidebar(page).getByRole("button", { name: "New session", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await page.getByRole("button", { name: "Back" }).click();
 	await expect(transcript(page).getByText("Echo: history one")).toBeVisible();

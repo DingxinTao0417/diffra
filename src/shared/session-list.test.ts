@@ -30,16 +30,7 @@ const snapshot: WorkspacesSnapshot = {
 
 describe("listSessions", () => {
 	it("lists archived sessions by when they were archived, newest first", () => {
-		expect(listSessions(snapshot, "archived").map(({ id }) => id)).toEqual([
-			"new-archive",
-			"pinned-archive",
-			"old-archive",
-		]);
-	});
-
-	it("leaves archived sessions out of Active and Pinned", () => {
-		expect(listSessions(snapshot, "active").map(({ id }) => id)).toEqual(["active", "pinned"]);
-		expect(listSessions(snapshot, "pinned").map(({ id }) => id)).toEqual(["pinned"]);
+		expect(listSessions(snapshot).map(({ id }) => id)).toEqual(["new-archive", "pinned-archive", "old-archive"]);
 	});
 });
 

@@ -95,9 +95,7 @@ test("picks the model on the new-session page and sets the default model", async
 	await page.keyboard.press("Escape");
 	expect(agentFile(dir, "settings.json")).toMatchObject({ defaultProvider: "faux", defaultModel: "faux-think" });
 
-	await sidebar(page)
-		.getByRole("button", { name: /^＋ New session/ })
-		.click();
+	await sidebar(page).getByRole("button", { name: "New session", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Model: faux-think" })).toBeVisible();
 	await send(page, "with the default");
 	await expect(transcript(page).getByText("Echo: with the default")).toBeVisible();

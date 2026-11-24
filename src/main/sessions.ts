@@ -2,7 +2,7 @@
 // session files from the catalog, with the desktop's flags (pinned, unread, archived). It carries out what
 // the session menu, the palette and the new-session page ask for.
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import type { ImageContent, TextContent } from "@diffra-ai/ai";
 import { SessionManager } from "@diffra-ai/cli";
 import type { StartApproval } from "../shared/decisions.ts";
@@ -34,6 +34,8 @@ export interface SessionDirectoryOptions {
 	files: FileIndex;
 	/** Moves a file or folder to the system trash. */
 	trash: (path: string) => Promise<void>;
+	/** What the default workspace is called, in the interface language. */
+	defaultName: () => string;
 	/** Called when what the sidebar lists changed. */
 	onChange: () => void;
 }
@@ -54,7 +56,8 @@ export class SessionDirectory {
 	/** The workspaces and every session in them, archived ones included. */
 	snapshot(): WorkspacesSnapshot {
 		const { store, host, catalog } = this.options;
-		const workspaces = store.state.workspaces.map(toWorkspace);
+		const defaultName = this.options.defaultName();
+		const workspaces = store.state.workspaces.map((workspace) => toWorkspace(workspace, defaultName));
 		const known = new Set(workspaces.map(({ id }) => id));
 		const open = host.list();
 		const openIds = new Set(open.map(({ id }) => id));
@@ -102,7 +105,7 @@ export class SessionDirectory {
 		model: ModelRef | null,
 		approval: StartApproval,
 	): Promise<string> {
-		const workspace = requireWorkspace(this.options.store, workspaceId);
+		const workspace = await this.workspace(workspaceId);
 		const cwd = await locationFolder(workspace, location);
 		if (cwd !== workspace.folder) addWorktree(this.options.store, workspaceId, cwd);
 		return this.options.host.create(workspaceId, cwd, model, approval);
@@ -124,7 +127,7 @@ export class SessionDirectory {
 	 */
 	async relocate(id: string, workspaceId: string, how: "continue" | "fork"): Promise<string> {
 		const entry = this.requireEntry(id);
-		const folder = requireWorkspace(this.options.store, workspaceId).folder;
+		const { folder } = await this.workspace(workspaceId);
 		if (how === "continue") return this.options.host.open(entry.path, workspaceId, folder);
 		return this.options.host.adopt(workspaceId, SessionManager.forkFrom(entry.path, folder));
 	}
@@ -235,15 +238,15 @@ export class SessionDirectory {
 		const { host } = this.options;
 		if (!host.isOpen(id)) {
 			const entry = this.requireEntry(id);
-			const workspace = requireWorkspace(this.options.store, entry.workspaceId);
-			await host.open(entry.path, entry.workspaceId, existsSync(entry.cwd) ? undefined : workspace.folder);
+			const cwd = existsSync(entry.cwd) ? undefined : (await this.workspace(entry.workspaceId)).folder;
+			await host.open(entry.path, entry.workspaceId, cwd);
 		}
 		await host.export(id, format, file);
 	}
 
 	/** Copies an exported session file into a workspace and opens it. */
 	async importFile(file: string, workspaceId: string): Promise<string> {
-		const workspace = requireWorkspace(this.options.store, workspaceId);
+		const workspace = await this.workspace(workspaceId);
 		const id = await this.options.host.importFile(file, workspaceId, workspace.folder);
 		await this.refresh();
 		return id;
@@ -270,10 +273,15 @@ export class SessionDirectory {
 		return this.locate(id).cwd;
 	}
 
-	/** Sessions whose title or messages match, and files whose path matches, in one workspace or all. */
+	/**
+	 * Sessions whose title or messages match, and files whose path matches, in one workspace or all; archived
+	 * projects are left out.
+	 */
 	async search(text: string, workspaceId: string | null): Promise<SearchResults> {
 		const { catalog, files, store } = this.options;
-		const workspaces = store.state.workspaces.filter((workspace) => !workspaceId || workspace.id === workspaceId);
+		const workspaces = store.state.workspaces.filter(
+			(workspace) => workspace.archivedAt === undefined && (!workspaceId || workspace.id === workspaceId),
+		);
 		const locations = this.locations().filter((location) => workspaces.some(({ id }) => id === location.workspaceId));
 		const flags = store.state.sessions;
 		const sessions = (await catalog.search(text, locations, SEARCH_LIMIT)).map(({ entry, excerpt }) => ({
@@ -315,6 +323,14 @@ export class SessionDirectory {
 				.filter((cwd) => existsSync(cwd))
 				.map((cwd) => ({ workspaceId: workspace.id, cwd })),
 		);
+	}
+
+	// A workspace sessions are about to run in. The default folder is made here, before anything runs in it: it
+	// exists from its first session on, not from the app's first start.
+	private async workspace(workspaceId: string): Promise<StoredWorkspace> {
+		const workspace = requireWorkspace(this.options.store, workspaceId);
+		if (workspace.default) await mkdir(workspace.folder, { recursive: true });
+		return workspace;
 	}
 
 	private locate(id: string): { workspaceId: string; cwd: string; path: string | undefined } {

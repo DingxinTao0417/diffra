@@ -229,7 +229,7 @@ test("the language switch changes the interface at once, and it stays after a re
 	await launched.quit();
 
 	const again = await launch({ dir: launched.dir });
-	await again.page.getByRole("navigation", { name: "工作区和会话" }).getByRole("button", { name: /^设置/ }).click();
+	await again.page.getByRole("navigation", { name: "项目和会话" }).getByRole("button", { name: /^设置/ }).click();
 	await expect(again.page.getByRole("heading", { name: "通用", level: 1 })).toBeVisible();
 	await again.page.getByRole("group", { name: "语言" }).getByRole("button", { name: "English" }).click();
 	await expect(again.page.getByRole("heading", { name: "General", level: 1 })).toBeVisible();

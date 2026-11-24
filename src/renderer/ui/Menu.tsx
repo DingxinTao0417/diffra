@@ -1,15 +1,18 @@
 // A menu of actions in a popover: arrow keys move between items, Enter picks one, and picking closes it.
+import type { LucideIcon } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef } from "react";
 import { Popover, type PopoverAnchor } from "./Popover.tsx";
 
 /**
- * `hint` is a shortcut, shown as a key; `detail` is faint text, such as how many entries a submenu has.
+ * `icon` goes before the label; `hint` is a shortcut, shown as a key; `detail` is faint text, such as how many
+ * entries a submenu has.
  * `checked` makes the item a check item (marked when true), such as a pane that is open; `selected` makes it one
  * of a set of choices, the chosen one highlighted and marked on its right, such as the Changes pane's scope.
  */
 export type MenuEntry =
 	| {
 			kind: "item";
+			icon?: LucideIcon;
 			label: string;
 			hint?: string;
 			detail?: string;
@@ -83,6 +86,7 @@ export function Menu({
 									{entry.checked ? "✓" : ""}
 								</span>
 							)}
+							{entry.icon && <entry.icon size={15} strokeWidth={1.7} aria-hidden="true" />}
 							<span className="grow">{entry.label}</span>
 							{entry.selected ? (
 								<span className="accent" aria-hidden="true">

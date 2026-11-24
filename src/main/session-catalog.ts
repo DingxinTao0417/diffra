@@ -35,7 +35,9 @@ export class SessionCatalog {
 	private entries = new Map<string, CatalogEntry>();
 	private refreshing: Promise<void> | undefined;
 	private refreshedAt = 0;
-	private searchCache: { at: number; sessions: Array<{ entry: CatalogEntry; text: string }> } | undefined;
+	private searchCache:
+		| { at: number; locations: string; sessions: Array<{ entry: CatalogEntry; text: string }> }
+		| undefined;
 
 	/** Every listed session file. */
 	list(): CatalogEntry[] {
@@ -93,11 +95,15 @@ export class SessionCatalog {
 	}
 
 	private async searchable(locations: SessionLocation[]): Promise<Array<{ entry: CatalogEntry; text: string }>> {
-		if (this.searchCache && Date.now() - this.searchCache.at < SEARCH_CACHE_MS) return this.searchCache.sessions;
+		// Kept for the locations it read: the palette's workspace choice or an archived project asks for others.
+		const key = JSON.stringify(locations);
+		if (this.searchCache?.locations === key && Date.now() - this.searchCache.at < SEARCH_CACHE_MS) {
+			return this.searchCache.sessions;
+		}
 		const sessions = (await listAll(locations))
 			.map(({ info, workspaceId }) => ({ entry: toEntry(info, workspaceId), text: info.allMessagesText }))
 			.sort((a, b) => b.entry.modified - a.entry.modified);
-		this.searchCache = { at: Date.now(), sessions };
+		this.searchCache = { at: Date.now(), locations: key, sessions };
 		return sessions;
 	}
 }

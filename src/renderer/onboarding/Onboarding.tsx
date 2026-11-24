@@ -47,10 +47,12 @@ export function Onboarding({ onFinish }: { onFinish: (workspaceId: string | null
 	const [chosen, setChosen] = useState<string | null>(null);
 	const [trust, setTrust] = useState<{ folder: string; prompt: TrustPrompt | null } | null>(null);
 	const [busy, setBusy] = useState(false);
-	// The workspace the setup works in: the one it created or picked, else the latest one.
+	// The workspace the setup works in: the one it created or picked, else the latest project.
 	const workspace =
 		workspaces?.workspaces.find(({ id }) => id === chosen) ??
-		(chosen === null ? (workspaces?.workspaces[0] ?? null) : null);
+		(chosen === null
+			? (workspaces?.workspaces.find(({ isDefault, archivedAt }) => !isDefault && archivedAt === null) ?? null)
+			: null);
 	const folder = workspace?.folder ?? null;
 
 	useEffect(() => {

@@ -107,8 +107,39 @@ button {
 .side-top {
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
-	padding: 12px 12px 10px;
+	gap: 8px;
+	padding: 8px 8px 10px;
+}
+/* The logo's gradient as the fill of the word. */
+.wordmark {
+	align-self: flex-start;
+	padding: 0 8px 2px;
+	background: var(--logo);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	font-size: 20px;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	line-height: 1.3;
+	user-select: none;
+}
+/* Looks like an input; a click opens the search palette. */
+.side-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 32px;
+	padding: 0 10px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--surface);
+	color: var(--faint);
+	text-align: left;
+	cursor: text;
+}
+.side-search:hover {
+	border-color: var(--border2);
 }
 .side-scroll {
 	flex: 1 1 auto;
@@ -130,23 +161,86 @@ button {
 	flex-direction: column;
 	gap: 1px;
 }
-.grp-h {
+.sec-h {
 	display: flex;
 	align-items: center;
-	gap: 6px;
-	padding: 4px 4px 4px 8px;
+	gap: 2px;
+	min-height: 28px;
+	padding: 0 2px 0 8px;
+	color: var(--faint);
 	font-size: 12px;
 }
-.grp-name {
-	flex: 1 1 auto;
-	min-width: 0;
+.sec-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
 	padding: 0;
 	border: 0;
 	background: none;
+	color: inherit;
+	cursor: pointer;
+}
+.sec-title:hover {
 	color: var(--text);
-	font-weight: 600;
+}
+.side-ibtn {
+	width: 24px;
+	height: 24px;
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--faint);
+	cursor: pointer;
+}
+.side-ibtn:not(:disabled):hover {
+	background: var(--border);
+	color: var(--text);
+}
+.side-ibtn:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.proj {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding-right: 4px;
+	border-radius: 7px;
+}
+.proj:hover,
+.proj:focus-within {
+	background: var(--hover);
+}
+.proj-main {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	padding: 6px 4px 6px 8px;
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	color: var(--text);
 	text-align: left;
 	cursor: pointer;
+}
+.proj-pin {
+	flex: none;
+	color: var(--faint);
+}
+/* A project's buttons show while the pointer or the focus is on its row, and take no room otherwise. */
+.proj .side-ibtn {
+	display: none;
+}
+.proj:hover .side-ibtn,
+.proj:focus-within .side-ibtn {
+	display: inline-flex;
 }
 .ws {
 	width: 18px;
@@ -180,6 +274,24 @@ button {
 .sess.on {
 	background: var(--accent-bg);
 }
+.sess > svg {
+	flex: none;
+	color: var(--muted);
+}
+/* The time or state at a row's end stays on one line; the title gives way. */
+.sess > .xs {
+	flex: none;
+}
+.side-new {
+	font-weight: 520;
+}
+.side-new.on {
+	background: var(--hover);
+}
+/* A project's sessions start under its name. */
+.proj-grp > .sess {
+	padding-left: 34px;
+}
 .logo {
 	width: 22px;
 	height: 22px;
@@ -194,8 +306,9 @@ button {
 }
 .side-empty {
 	margin: 0;
-	padding: 8px 4px;
+	padding: 4px 8px;
 	color: var(--faint);
+	font-size: 12px;
 }
 .card {
 	flex: 1 1 auto;

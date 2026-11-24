@@ -108,14 +108,14 @@ test("goes through all seven steps on a fresh agent folder and lands on the new-
 
 	// Finished once, it never shows again.
 	const again = await launch({ dir, env: fresh });
-	await expect(again.page.getByRole("navigation", { name: "Workspaces and sessions" })).toBeVisible();
+	await expect(again.page.getByRole("navigation", { name: "Projects and sessions" })).toBeVisible();
 	await expect(again.page.getByRole("navigation", { name: "Setup steps" })).toBeHidden();
 	await again.close();
 });
 
 test("a CLI user with settings and a signed-in provider goes straight to the app", async () => {
 	const { page, errors, close } = await launch({ onboarding: true });
-	await expect(page.getByRole("navigation", { name: "Workspaces and sessions" })).toBeVisible();
+	await expect(page.getByRole("navigation", { name: "Projects and sessions" })).toBeVisible();
 	await expect(page.getByRole("navigation", { name: "Setup steps" })).toBeHidden();
 	expect(errors).toEqual([]);
 	await close();

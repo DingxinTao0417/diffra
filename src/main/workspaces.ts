@@ -1,35 +1,85 @@
 // Workspaces in the desktop store: folders sessions run in, with the name, icon and color the sidebar
-// shows, the worktrees their sessions ran in, and the sites Diffra's browser tools may open without asking.
+// shows, the worktrees their sessions ran in, and the sites Diffra's browser tools may open without asking. The
+// projects are the user's; one more, the default workspace, holds the sessions started without a folder.
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import type { Workspace } from "../shared/ipc.ts";
+import type { Workspace, WorkspaceFlagChanges } from "../shared/ipc.ts";
 import type { WorkspaceSites } from "../shared/settings.ts";
 import { WORKSPACE_COLORS } from "../shared/workspace-look.ts";
 import type { DesktopStore, StoredWorkspace } from "./store.ts";
 
-/** The workspace as the renderer sees it, with the defaults for what the user has not set. */
-export function toWorkspace(stored: StoredWorkspace): Workspace {
-	const name = stored.name ?? (basename(stored.folder) || stored.folder);
+/**
+ * The workspace as the renderer sees it, with the defaults for what the user has not set; the default workspace
+ * is called `defaultName`, in the interface language.
+ */
+export function toWorkspace(stored: StoredWorkspace, defaultName: string): Workspace {
+	const name = stored.default ? defaultName : (stored.name ?? (basename(stored.folder) || stored.folder));
 	return {
 		id: stored.id,
 		folder: stored.folder,
 		name,
 		icon: stored.icon ?? name.slice(0, 1).toUpperCase(),
 		color: stored.color ?? defaultColor(stored.id),
-		missing: !existsSync(stored.folder),
+		// The default folder is made with its first session; until then nothing is missing.
+		missing: !stored.default && !existsSync(stored.folder),
+		isDefault: stored.default === true,
+		pinned: stored.pinned === true,
+		archivedAt: stored.archivedAt ?? null,
 	};
 }
 
-/** Adds a workspace for the folder at the front, or moves the existing one there with the new look. */
+/**
+ * The default workspace, added after the projects when the store has none, with `folder()` as its folder. Nothing
+ * is made on disk: the folder comes with the first session started there.
+ */
+export function ensureDefaultWorkspace(store: DesktopStore, folder: () => string): StoredWorkspace {
+	const existing = store.state.workspaces.find((workspace) => workspace.default);
+	if (existing) return existing;
+	const workspace: StoredWorkspace = { id: randomUUID(), folder: resolve(folder()), default: true };
+	store.update((state) => ({ ...state, workspaces: [...state.workspaces, workspace] }));
+	return workspace;
+}
+
+/**
+ * Makes `folder` the one sessions without a folder start in. The earlier folder stays one of the default
+ * workspace's locations, as a worktree stays its project's, so the sessions that ran there stay listed.
+ */
+export function setDefaultFolder(store: DesktopStore, folder: string): void {
+	const path = resolve(folder);
+	const current = store.state.workspaces.find((workspace) => workspace.default);
+	if (!current) throw new Error("No default workspace.");
+	if (current.folder === path) return;
+	if (isProjectLocation(store, path)) throw new Error(`${path} is a project's folder.`);
+	const earlier = workspaceLocations(current).filter((location) => location !== path);
+	store.update((state) => ({
+		...state,
+		workspaces: state.workspaces.map((workspace) =>
+			workspace.default ? { ...workspace, folder: path, worktrees: earlier } : workspace,
+		),
+	}));
+}
+
+/**
+ * Adds a workspace for the folder at the front, or moves the existing one there with the new look; an archived
+ * project added again is no longer archived.
+ */
 export function saveWorkspace(
 	store: DesktopStore,
 	folder: string,
 	look: Pick<Workspace, "name" | "icon" | "color">,
 ): StoredWorkspace {
 	const path = resolve(folder);
+	const fallback = store.state.workspaces.find((workspace) => workspace.default);
+	if (fallback && workspaceLocations(fallback).some((location) => resolve(location) === path)) {
+		throw new Error(`${path} is a default folder; its sessions are listed under Default.`);
+	}
 	const existing = store.state.workspaces.find((workspace) => workspace.folder === path);
-	const workspace: StoredWorkspace = { ...(existing ?? { id: randomUUID(), folder: path }), ...look };
+	const workspace: StoredWorkspace = {
+		...(existing ?? { id: randomUUID(), folder: path }),
+		...look,
+		archivedAt: undefined,
+	};
 	store.update((state) => ({
 		...state,
 		workspaces: [workspace, ...state.workspaces.filter(({ id }) => id !== workspace.id)],
@@ -43,7 +93,7 @@ export function updateWorkspace(
 	workspaceId: string,
 	look: Pick<Workspace, "name" | "icon" | "color">,
 ): void {
-	requireWorkspace(store, workspaceId);
+	requireProject(store, workspaceId);
 	store.update((state) => ({
 		...state,
 		workspaces: state.workspaces.map((workspace) =>
@@ -54,7 +104,28 @@ export function updateWorkspace(
 
 /** Takes a workspace off the list; its folder and session files stay. */
 export function removeWorkspace(store: DesktopStore, workspaceId: string): void {
+	if (store.state.workspaces.some((workspace) => workspace.id === workspaceId && workspace.default)) {
+		throw new Error(DEFAULT_REFUSED);
+	}
 	store.update((state) => ({ ...state, workspaces: state.workspaces.filter(({ id }) => id !== workspaceId) }));
+}
+
+/** Pins or archives a project, or undoes it; nothing on disk changes. */
+export function setWorkspaceFlags(store: DesktopStore, workspaceId: string, changes: WorkspaceFlagChanges): void {
+	requireProject(store, workspaceId);
+	const { archived, ...rest } = changes;
+	store.update((state) => ({
+		...state,
+		workspaces: state.workspaces.map((workspace) =>
+			workspace.id === workspaceId
+				? {
+						...workspace,
+						...rest,
+						...(archived === undefined ? {} : { archivedAt: archived ? Date.now() : undefined }),
+					}
+				: workspace,
+		),
+	}));
 }
 
 /** Remembers a worktree a session of the workspace runs in, so its sessions are listed with the workspace. */
@@ -99,12 +170,12 @@ export function removeSite(store: DesktopStore, workspaceId: string, site: strin
 }
 
 /** The workspaces that allow sites always, with their names, for Settings › Permissions & sandbox. */
-export function workspaceSites(store: DesktopStore): WorkspaceSites[] {
+export function workspaceSites(store: DesktopStore, defaultName: string): WorkspaceSites[] {
 	return store.state.workspaces
 		.filter((workspace) => (workspace.sites?.length ?? 0) > 0)
 		.map((workspace) => ({
 			workspaceId: workspace.id,
-			name: toWorkspace(workspace).name,
+			name: toWorkspace(workspace, defaultName).name,
 			sites: workspace.sites ?? [],
 		}));
 }
@@ -127,6 +198,22 @@ export function requireWorkspace(store: DesktopStore, workspaceId: string): Stor
 /** The folders a workspace's sessions run in: its own folder and its worktrees. */
 export function workspaceLocations(workspace: StoredWorkspace): string[] {
 	return [workspace.folder, ...(workspace.worktrees ?? [])];
+}
+
+const DEFAULT_REFUSED = "The default workspace cannot be removed, edited, pinned or archived.";
+
+// The project with this id; the default workspace is none.
+function requireProject(store: DesktopStore, workspaceId: string): StoredWorkspace {
+	const workspace = requireWorkspace(store, workspaceId);
+	if (workspace.default) throw new Error(DEFAULT_REFUSED);
+	return workspace;
+}
+
+// Whether a path is a project's folder or worktree, so it cannot become the default folder as well.
+function isProjectLocation(store: DesktopStore, path: string): boolean {
+	return store.state.workspaces.some(
+		(workspace) => !workspace.default && workspaceLocations(workspace).some((location) => resolve(location) === path),
+	);
 }
 
 function defaultColor(id: string): string {

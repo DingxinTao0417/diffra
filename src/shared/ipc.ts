@@ -143,6 +143,12 @@ const SessionFlagsSchema = Type.Object({
 });
 export type SessionFlagChanges = Static<typeof SessionFlagsSchema>;
 
+const WorkspaceFlagsSchema = Type.Object({
+	pinned: Type.Optional(Type.Boolean()),
+	archived: Type.Optional(Type.Boolean()),
+});
+export type WorkspaceFlagChanges = Static<typeof WorkspaceFlagsSchema>;
+
 const ModelRefSchema = Type.Object({ provider: Id, id: Id });
 const ThinkingLevelSchema = Type.Enum([...THINKING_LEVELS]);
 // The session whose runtime a model request is about, or null for the app's own (no session yet, settings).
@@ -301,6 +307,12 @@ export const requestSchemas = {
 	"workspace.create": Type.Object({ folder: Id, ...WorkspaceLook }),
 	"workspace.update": Type.Object({ workspaceId: Id, ...WorkspaceLook }),
 	"workspace.remove": Type.Object({ workspaceId: Id }),
+	/** Pins or archives a project, or undoes it; the default workspace takes neither. */
+	"workspace.flags": Type.Object({ workspaceId: Id, flags: WorkspaceFlagsSchema }),
+	/** Shows a workspace's folder in Explorer or the Finder. */
+	"workspace.reveal": Type.Object({ workspaceId: Id }),
+	/** Makes a folder the one sessions without a folder start in; the earlier one keeps its sessions listed. */
+	"workspace.setDefaultFolder": Type.Object({ folder: Id }),
 	"workspace.git": Type.Object({ workspaceId: Id }),
 	/** The workspaces whose folders sessions would open untrusted, for the workspace picker's badge. */
 	"workspace.untrusted": Type.Object({}),
@@ -738,8 +750,14 @@ export interface Workspace {
 	icon: string;
 	/** `#RRGGBB`. */
 	color: string;
-	/** The folder no longer exists. */
+	/** The folder no longer exists. Never set for the default workspace: its folder is made with its first session. */
 	missing: boolean;
+	/** The built-in workspace of sessions started without a folder; it cannot be removed, edited, pinned or archived. */
+	isDefault: boolean;
+	/** Pinned projects come first in the sidebar. */
+	pinned: boolean;
+	/** When the project was archived, in milliseconds since the epoch; null when it is not archived. */
+	archivedAt: number | null;
 }
 
 /** `waiting` and `question` mean the session waits for an approval or for answers. */
@@ -939,6 +957,9 @@ export interface RequestResults {
 	"workspace.create": Workspace;
 	"workspace.update": null;
 	"workspace.remove": null;
+	"workspace.flags": null;
+	"workspace.reveal": null;
+	"workspace.setDefaultFolder": null;
 	"workspace.git": WorkspaceGit;
 	"workspace.untrusted": string[];
 	/** Null when the folder needs no question: trusted, decided, or without project resources. */

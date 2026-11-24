@@ -1,20 +1,11 @@
-// The full session list's tabs: active sessions, pinned ones and archived ones, as the list page and
-// Settings › Archived sessions show them, and the time each row names.
+// The sessions Settings › Archived sessions lists, and the time each row names.
 import type { SessionSummary, WorkspacesSnapshot } from "./ipc.ts";
 
-export const LIST_TABS = ["active", "pinned", "archived"] as const;
-export type ListTab = (typeof LIST_TABS)[number];
-
-/** A tab's sessions: archived ones by when they were archived, the others by their last change, newest first. */
-export function listSessions(snapshot: WorkspacesSnapshot, tab: ListTab): SessionSummary[] {
-	const archived = tab === "archived";
+/** The archived sessions, by when they were archived, newest first. */
+export function listSessions(snapshot: WorkspacesSnapshot): SessionSummary[] {
 	return snapshot.sessions
-		.filter(
-			(session) =>
-				(session.archivedAt !== null) === archived &&
-				(tab !== "pinned" || session.pinned || session.pinnedInWorkspace),
-		)
-		.sort((a, b) => (archived ? (b.archivedAt ?? 0) - (a.archivedAt ?? 0) : b.modified - a.modified));
+		.filter((session) => session.archivedAt !== null)
+		.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
 }
 
 /** The time a row names: the session's last change, or when it was archived ("just now" under a minute ago). */

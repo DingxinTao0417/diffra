@@ -335,9 +335,7 @@ test("notifies when a session nobody looks at asks, and the notification opens i
 	await startSession(page, "background");
 	await expect(transcript(page).getByText("Echo: background")).toBeVisible();
 	await send(page, "/e2e-later");
-	await sidebar(page)
-		.getByRole("button", { name: /^＋ New session/ })
-		.click();
+	await sidebar(page).getByRole("button", { name: "New session", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await expect.poll(() => notices(app)).toEqual([{ title: "Diffra needs your approval", body: "background" }]);
 	await app.evaluate(() =>

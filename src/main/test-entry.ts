@@ -18,7 +18,8 @@
 // made), the login item (no real one is set), the question before quitting (answered "quit" unless a test says
 // otherwise), the release feed (a fake update the test offers; installing is recorded, nothing is downloaded or run)
 // and problem reports (recorded, never uploaded). DIFFRA_E2E_FRESH starts with an empty agent folder, for the
-// first-run setup.
+// first-run setup. Sessions started without a folder run in `default-folder` next to the agent folder, in the test's
+// own folder: nothing is ever made in the user's documents.
 // electron-vite builds it only in e2e mode; it is never packaged.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -700,6 +701,7 @@ startApp({
 		return "";
 	},
 	reveal: (path) => revealed.push(path),
+	defaultFolder: join(dirname(agentDir), "default-folder"),
 	copy: (text) => copied.push(text),
 	openEditor: async ({ program, args, target }, cwd) => {
 		editors.push({ program, args, target, cwd });

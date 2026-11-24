@@ -70,9 +70,7 @@ test("the tray menu says what waits and runs, and its items open the session, a 
 			"",
 			"Quit Diffra (stops 1 session)",
 		]);
-	await sidebar(page)
-		.getByRole("button", { name: /^＋ New session/ })
-		.click();
+	await sidebar(page).getByRole("button", { name: "New session", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await clickTray(app, "slow · approval");
 	await expect(page.getByRole("region", { name: "deploy-helper: which environment?" })).toBeVisible();
@@ -153,9 +151,7 @@ test("asks before quitting while a run goes on, keeps running on Cancel and quit
 test("notifies when a run finishes while nobody looks, opens the session from it, and stays quiet when turned off", async () => {
 	const { app, page, errors, close } = await launch();
 	await startSession(page, "slow");
-	await sidebar(page)
-		.getByRole("button", { name: /^＋ New session/ })
-		.click();
+	await sidebar(page).getByRole("button", { name: "New session", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Workspace: project" })).toBeVisible();
 	await expect
 		.poll(() => notices(app), { timeout: 20_000 })
@@ -173,9 +169,7 @@ test("notifies when a run finishes while nobody looks, opens the session from it
 	await expect(page.getByRole("switch", { name: "System notifications" })).toHaveAttribute("aria-checked", "false");
 	await page.getByRole("button", { name: "← Back to sessions" }).click();
 	await send(page, "slow again");
-	await sidebar(page)
-		.getByRole("button", { name: /^＋ New session/ })
-		.click();
+	await sidebar(page).getByRole("button", { name: "New session", exact: true }).click();
 	await page.waitForTimeout(7000);
 	expect((await notices(app)).filter(({ title }) => title === "Diffra finished")).toHaveLength(1);
 	expect(errors).toEqual([]);

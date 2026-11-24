@@ -1,5 +1,5 @@
-/* Sidebar header and footer, session row marks, the new-session picker row, the palette, the session
-   list page and the error toast. */
+/* Sidebar footer, session row marks, the new-session picker row, the palette, the session lists and the error
+   toast. */
 .b {
 	font-weight: 620;
 }
@@ -31,11 +31,6 @@
 	background: var(--info);
 }
 
-.side-h {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-}
 .side-foot {
 	display: flex;
 	flex-direction: column;
@@ -43,23 +38,9 @@
 	padding: 8px;
 	border-top: 1px solid var(--border);
 }
-.side-empty p {
-	margin: 0 0 8px;
-}
 .sess.more {
 	min-height: 26px;
 	font-size: 12px;
-}
-.add-ws {
-	align-self: flex-start;
-	margin-left: 4px;
-}
-.grp-h .btn.icon {
-	opacity: 0;
-}
-.grp-h:hover .btn.icon,
-.grp-h .btn.icon:focus-visible {
-	opacity: 1;
 }
 
 .opts {
@@ -109,17 +90,6 @@
 	border-top: 1px solid var(--border);
 }
 
-.list-page {
-	display: flex;
-	flex-direction: column;
-	flex: 1 1 auto;
-	min-width: 0;
-}
-.list-scroll {
-	flex: 1 1 auto;
-	min-height: 0;
-	overflow-y: auto;
-}
 .list {
 	margin: 0;
 	padding: 0;

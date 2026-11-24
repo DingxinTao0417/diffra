@@ -58,6 +58,23 @@ describe("SessionCatalog", () => {
 		expect(matches.find(({ entry }) => entry.id === byText)?.excerpt).toContain("sandbox helper path");
 	});
 
+	it("searches the locations asked for, also right after a search of others", async () => {
+		const other = join(root, "other");
+		mkdirSync(other);
+		const here = writeSession(folder, "sandbox helper hash", "pinned");
+		const there = writeSession(other, "sandbox helper path", "fixed");
+		const catalog = new SessionCatalog();
+		const both = [
+			{ workspaceId: "w1", cwd: folder },
+			{ workspaceId: "w2", cwd: other },
+		];
+		const ids = async (locations: typeof both) =>
+			(await catalog.search("sandbox", locations, 10)).map(({ entry }) => entry.id).sort();
+		expect(await ids(both)).toEqual([here, there].sort());
+		expect(await ids(both.slice(0, 1))).toEqual([here]);
+		expect(await ids(both.slice(1))).toEqual([there]);
+	});
+
 	it("forgets a deleted session and skips refreshes that are recent enough", async () => {
 		const id = writeSession(folder, "one", "two");
 		const catalog = new SessionCatalog();

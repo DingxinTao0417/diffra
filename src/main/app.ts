@@ -97,11 +97,14 @@ import {
 import {
 	allowedSites,
 	allowSite,
+	ensureDefaultWorkspace,
 	isWorkspaceLocation,
 	removeSite,
 	removeWorkspace,
 	requireWorkspace,
 	saveWorkspace,
+	setDefaultFolder,
+	setWorkspaceFlags,
 	toWorkspace,
 	updateWorkspace,
 	workspaceSites,
@@ -129,6 +132,11 @@ export interface AppOptions {
 	openPath?: (path: string) => Promise<string>;
 	/** Shows a file in Explorer or the Finder; the end-to-end entry records it instead. */
 	reveal?: (path: string) => void;
+	/**
+	 * The folder sessions without a folder start in until Settings › General changes it: Diffra in the user's
+	 * documents, unless the end-to-end entry names one in the test's own folder. Made with the first such session.
+	 */
+	defaultFolder?: string;
 	/** Puts text on the system clipboard; the end-to-end entry records it, so tests leave the clipboard alone. */
 	copy?: (text: string) => void;
 	/** Starts a GUI editor for Open in editor, in a folder; the end-to-end entry records it instead of starting one. */
@@ -263,6 +271,8 @@ function start(options: AppOptions): void {
 			} else if (store.opening.kind === "invalid") {
 				console.warn(`desktop-state.json could not be read; moved it to ${store.opening.movedTo}.`);
 			}
+			// The system's documents folder is asked for only when the store has no default workspace yet.
+			ensureDefaultWorkspace(store, () => options.defaultFolder ?? join(app.getPath("documents"), "Diffra"));
 			quitWithLastWindow = () => (store.state.settings.closeLastWindow ?? "tray") === "quit";
 			// The interface language can change while the app runs (Settings › General); everything reads it when it shows.
 			let language = resolveLanguage(store.state.settings.language, app.getPreferredSystemLanguages());
@@ -391,6 +401,7 @@ function start(options: AppOptions): void {
 				catalog: new SessionCatalog(),
 				files,
 				trash: options.trash ?? ((path) => shell.trashItem(path)),
+				defaultName: () => t("workspace.default"),
 				onChange: () => publish(),
 			});
 			const extensions = new Extensions({
@@ -630,11 +641,15 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"onboarding.folders": async () => {
-					const workspaces = store.state.workspaces.filter(({ folder }) => existsSync(folder));
+					// The projects: the default workspace is no folder to set up, and archived ones are put away.
+					const workspaces = store.state.workspaces.filter(
+						(workspace) =>
+							!workspace.default && workspace.archivedAt === undefined && existsSync(workspace.folder),
+					);
 					const choices: Array<Omit<FolderChoice, "branch">> = [
 						...workspaces.map((workspace) => ({
 							folder: workspace.folder,
-							name: toWorkspace(workspace).name,
+							name: toWorkspace(workspace, t("workspace.default")).name,
 							workspaceId: workspace.id,
 						})),
 						...recentFolders(await sessionsDir(), RECENT_FOLDERS)
@@ -700,7 +715,7 @@ function start(options: AppOptions): void {
 					if (!existsSync(folder)) throw new Error(`${folder} does not exist.`);
 					const workspace = saveWorkspace(store, folder, { name, icon, color });
 					await directory.refresh();
-					return toWorkspace(workspace);
+					return toWorkspace(workspace, t("workspace.default"));
 				},
 				"workspace.update": ({ workspaceId, name, icon, color }) => {
 					updateWorkspace(store, workspaceId, { name, icon, color });
@@ -710,6 +725,22 @@ function start(options: AppOptions): void {
 				"workspace.remove": ({ workspaceId }) => {
 					removeWorkspace(store, workspaceId);
 					publish();
+					return null;
+				},
+				"workspace.flags": ({ workspaceId, flags }) => {
+					setWorkspaceFlags(store, workspaceId, flags);
+					publish();
+					return null;
+				},
+				"workspace.reveal": ({ workspaceId }) => {
+					reveal(requireWorkspace(store, workspaceId).folder);
+					return null;
+				},
+				"workspace.setDefaultFolder": async ({ folder }) => {
+					// Trust boundary: the folder comes from the renderer; the folder picker only names folders that exist.
+					if (!existsSync(folder)) throw new Error(`${folder} does not exist.`);
+					setDefaultFolder(store, folder);
+					await directory.refresh();
 					return null;
 				},
 				"workspace.git": ({ workspaceId }) => readWorkspaceGit(requireWorkspace(store, workspaceId).folder),
@@ -1214,7 +1245,8 @@ function start(options: AppOptions): void {
 					if (change.kind === "language") {
 						language = resolveLanguage(change.value, app.getPreferredSystemLanguages());
 						Menu.setApplicationMenu(buildMenu(language, platform, menuActions));
-						refreshTray();
+						// The tray's menu and the default workspace's name are in the interface language.
+						publish();
 					}
 					if (change.kind === "appearance") nativeTheme.themeSource = change.value;
 					settingsStream.publish(desktopSettings());
@@ -1227,7 +1259,7 @@ function start(options: AppOptions): void {
 					await openEditor(launch, folder ?? dirname(path));
 					return null;
 				},
-				"settings.sites": () => workspaceSites(store),
+				"settings.sites": () => workspaceSites(store, t("workspace.default")),
 				"settings.removeSite": ({ workspaceId, site }) => {
 					removeSite(store, workspaceId, site);
 					return null;

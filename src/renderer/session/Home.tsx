@@ -1,6 +1,6 @@
 // The new-session page: describe a task to start a session. The model is picked in the box; the tray under the box
 // picks where the session runs (the folder itself, a new or existing worktree, a pull request's branch) and the
-// workspace, and shows the folder's branch.
+// workspace (a project, or no folder: the default workspace), and shows the folder's branch.
 import { ChevronDown, FolderGit2, GitBranch, GitPullRequest, Monitor } from "lucide-react";
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalMode, StartApproval } from "../../shared/decisions.ts";
@@ -27,7 +27,7 @@ export function Home({
 	workspaceId,
 }: {
 	workspaces: Workspace[];
-	/** The workspace to start in; the most recently opened one when null. */
+	/** The workspace to start in; when null the project added last, or without projects the default workspace. */
 	workspaceId: string | null;
 }) {
 	const t = useT();
@@ -47,7 +47,10 @@ export function Home({
 	const catalog = useModels();
 	// What is typed while the session starts goes with it into the session's box.
 	const typed = useRef("");
-	const workspace = workspaces.find(({ id }) => id === chosenId) ?? workspaces[0];
+	const workspace =
+		workspaces.find(({ id }) => id === chosenId) ??
+		workspaces.find(({ isDefault }) => !isDefault) ??
+		workspaces.find(({ isDefault }) => isDefault);
 	// The workspace list is re-sent on every session change; git is read again only for another workspace.
 	const gitWorkspaceId = workspace && !workspace.missing ? workspace.id : null;
 	const gitFolder = workspace?.folder ?? null;
@@ -91,18 +94,8 @@ export function Home({
 		};
 	}, [gitWorkspaceId, gitFolder]);
 
-	if (!workspace) {
-		return (
-			<div className="home">
-				<span className="logo logo-large" aria-hidden="true" />
-				<h1 className="h1">{t("home.openTitle")}</h1>
-				<p className="muted">{t("home.openHint")}</p>
-				<button type="button" className="btn primary" onClick={actions.newWorkspace}>
-					{t("home.openFolder")}
-				</button>
-			</div>
-		);
-	}
+	// Until main has sent the workspaces; the default one is always among them.
+	if (!workspace) return null;
 
 	const start = async (message: Outgoing) => {
 		setStarting(true);
@@ -263,8 +256,13 @@ function WorkspacePicker({
 			.then((ids) => setUntrusted(new Set(ids)))
 			.catch((error: unknown) => console.error("Reading the workspaces' trust failed", error));
 	}, []);
-	const shown = workspaces.filter((workspace) =>
-		`${workspace.name} ${workspace.folder}`.toLowerCase().includes(filter.trim().toLowerCase()),
+	const label = (workspace: Workspace) => (workspace.isDefault ? t("home.noFolder") : workspace.name);
+	// No folder first, then the projects.
+	const shown = [
+		...workspaces.filter(({ isDefault }) => isDefault),
+		...workspaces.filter(({ isDefault }) => !isDefault),
+	].filter((workspace) =>
+		`${label(workspace)} ${workspace.folder}`.toLowerCase().includes(filter.trim().toLowerCase()),
 	);
 	return (
 		<Popover anchor={anchor} label={t("home.pickWorkspace")} minWidth={340} onClose={onClose}>
@@ -288,7 +286,8 @@ function WorkspacePicker({
 				>
 					<WorkspaceIcon workspace={workspace} />
 					<span className="grow ell">
-						<span className="b">{workspace.name}</span> <span className="mono xs muted">{workspace.folder}</span>
+						<span className="b">{label(workspace)}</span>{" "}
+						<span className="mono xs muted">{workspace.folder}</span>
 					</span>
 					{workspace.missing && <span className="badge b-warn">{t("sidebar.folderMissing")}</span>}
 					{untrusted.has(workspace.id) && <span className="badge b-warn">{t("home.untrusted")}</span>}

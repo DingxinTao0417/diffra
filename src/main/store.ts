@@ -51,10 +51,19 @@ const Workspace = Type.Object({
 	name: Type.Optional(Type.String({ minLength: 1 })),
 	icon: Type.Optional(Type.String({ minLength: 1 })),
 	color: Type.Optional(Type.String({ minLength: 1 })),
-	/** Worktree folders sessions of this workspace ran in, so their sessions are listed with it. */
+	/**
+	 * Worktree folders sessions of this workspace ran in, so their sessions are listed with it; for the default
+	 * workspace, the folders it had before Settings changed its folder.
+	 */
 	worktrees: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 	/** Sites Diffra's browser tools open in this workspace's sessions without asking ("Always for github.com"). */
 	sites: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+	/** The built-in workspace of sessions started without a folder: one entry, made when the app starts. */
+	default: Type.Optional(Type.Boolean()),
+	/** Pinned projects come first in the sidebar. */
+	pinned: Type.Optional(Type.Boolean()),
+	/** When the project was archived; it and its sessions are listed only on Settings › Archived sessions. */
+	archivedAt: Type.Optional(Type.Number()),
 });
 
 const SessionFlags = Type.Object({

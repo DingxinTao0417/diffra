@@ -47,7 +47,7 @@ test("opens the tree from the session menu, filters and labels it, and moves to 
 	await expect(rows.filter({ hasText: "[idea-2]" })).toHaveCount(1);
 	await page.getByRole("button", { name: "Labeled" }).click();
 	await expect(rows).toHaveCount(1);
-	await page.getByRole("button", { name: "Default" }).click();
+	await page.getByRole("group", { name: "Filter" }).getByRole("button", { name: "Default" }).click();
 
 	// Back before the second message without a summary: its text comes back in the box.
 	await rows.filter({ hasText: "second idea" }).first().click();
@@ -208,15 +208,11 @@ test("says a session archived a moment ago was archived just now, and counts an 
 	const { page, errors, close } = await launch();
 	await startSession(page, "count me");
 	await reply(page, "Echo: count me");
-	await sidebar(page).getByRole("button", { name: "Archived" }).click();
-	const tabs = page.getByRole("group", { name: "Sessions" });
-	await tabs.getByRole("button", { name: /^Active/ }).click();
-	// The system prompt, the message and the reply: the open session's own count, not 0.
-	await expect(page.getByRole("list").getByText(/project · 3 messages · now/)).toBeVisible();
-
-	await page.getByRole("list").getByText("count me").click({ button: "right" });
+	await sidebar(page).getByRole("button", { name: "count me" }).click({ button: "right" });
 	await page.getByRole("menuitem", { name: "Archive" }).click();
-	await tabs.getByRole("button", { name: /^Archived/ }).click();
+	await sidebar(page).getByRole("button", { name: "Settings" }).click();
+	await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Archived sessions" }).click();
+	// The system prompt, the message and the reply: the open session's own count, not 0.
 	await expect(page.getByRole("list").getByText(/project · 3 messages · archived just now/)).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();

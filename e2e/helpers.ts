@@ -7,7 +7,8 @@
 // Cloud, Device Hub, Key Works) sign in without a network; links and files the app opens, files it shows in the
 // file manager, GUI editors it starts, text it copies and the notifications it shows are recorded, not opened,
 // started, copied or shown. The app gets a temporary folder and a git config of its own in the test's folder; gh is
-// the test entry's fake, and a terminal editor is its fake nano.
+// the test entry's fake, and a terminal editor is its fake nano. Sessions started without a folder run in
+// `default-folder` in the test's folder (the test entry names it), never in the user's documents.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -140,9 +141,9 @@ export function git(dir: string, cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...environment, ...isolated(dir) } });
 }
 
-/** Opens the project folder as a workspace through the new-workspace dialog. */
+/** Opens the project folder as a workspace through the sidebar's Add project and the new-workspace dialog. */
 export async function openWorkspace(page: Page, name = "project") {
-	await page.getByRole("button", { name: "Open folder" }).click();
+	await sidebar(page).getByRole("button", { name: "Add project" }).click();
 	const dialog = page.getByRole("dialog", { name: "New workspace" });
 	await dialog.getByRole("textbox", { name: "Name" }).fill(name);
 	await dialog.getByRole("button", { name: "Create" }).click();
@@ -163,7 +164,7 @@ export async function send(page: Page, text: string, keys = "Enter") {
 }
 
 export const transcript = (page: Page) => page.getByRole("log", { name: "Conversation" });
-export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Workspaces and sessions" });
+export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and sessions" });
 
 /** The links the app asked the system browser to open. */
 export function openedLinks(app: ElectronApplication): Promise<string[] | undefined> {

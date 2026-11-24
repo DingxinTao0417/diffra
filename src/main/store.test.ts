@@ -77,6 +77,30 @@ describe("DesktopStore", () => {
 		expect(DesktopStore.open(file).opening.kind).toBe("invalid");
 	});
 
+	it("reads a file from before the default workspace and the projects' marks, and keeps them once set", () => {
+		writeFileSync(
+			file,
+			JSON.stringify({
+				version: 3,
+				settings: { language: "en" },
+				workspaces: [{ id: "w1", folder: dir, name: "Project" }],
+				sessions: {},
+			}),
+		);
+		const store = DesktopStore.open(file);
+		expect(store.opening).toEqual({ kind: "loaded" });
+		expect(store.state.workspaces).toEqual([{ id: "w1", folder: dir, name: "Project" }]);
+		const workspaces = [
+			{ id: "w1", folder: dir, name: "Project", pinned: true, archivedAt: 1_800_000_000_000 },
+			{ id: "d", folder: join(dir, "Diffra"), default: true, worktrees: [join(dir, "earlier")] },
+		];
+		store.update((state) => ({ ...state, workspaces }));
+		const reopened = DesktopStore.open(file);
+		expect(reopened.opening).toEqual({ kind: "loaded" });
+		expect(reopened.state.version).toBe(3);
+		expect(reopened.state.workspaces).toEqual(workspaces);
+	});
+
 	it("keeps the width each pane of the right panel was given", () => {
 		const store = DesktopStore.open(file);
 		expect(store.state.panel).toBeUndefined();

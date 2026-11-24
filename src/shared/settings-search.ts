@@ -16,6 +16,7 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
 	{ page: "general", id: "close", label: "general.close", help: "general.closeHelp" },
 	{ page: "general", id: "login", label: "general.login", help: "general.loginHelp" },
 	{ page: "general", id: "notifications", label: "general.notifications", help: "general.notificationsHelp" },
+	{ page: "general", id: "default-folder", label: "general.defaultFolder", help: "general.defaultFolderHelp" },
 	{ page: "general", id: "detail", label: "general.detail", help: "general.detailHelp" },
 	{ page: "general", id: "send", label: "general.sendWhileRunning", help: "general.sendWhileRunningHelp" },
 	{ page: "general", id: "queue", label: "general.queue", help: "general.queueHelp" },

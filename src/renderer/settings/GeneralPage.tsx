@@ -1,7 +1,7 @@
 // Settings › General: the desktop's own settings (language, closing the last window, start at login, notifications,
-// transcript detail, sending while Diffra works, the Enter key) with the tray menu's preview, and the CLI's settings
-// the board lists, in the user's scope or the project's. The CLI's settings change through the SDK's setters; those
-// it has none for show read-only, dimmed.
+// the default folder, transcript detail, sending while Diffra works, the Enter key) with the tray menu's preview, and
+// the CLI's settings the board lists, in the user's scope or the project's. The CLI's settings change through the
+// SDK's setters; those it has none for show read-only, dimmed.
 import { type ReactNode, useCallback, useState } from "react";
 import type { DesktopSettings, TranscriptDetail } from "../../shared/ipc.ts";
 import {
@@ -17,7 +17,7 @@ import {
 import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { useDesktopSettings } from "../streams.ts";
+import { useDesktopSettings, useWorkspaces } from "../streams.ts";
 import { TrayPreview } from "../support/TrayPreview.tsx";
 import {
 	Choice,
@@ -62,6 +62,7 @@ const TRANSPORT_KEYS: Record<(typeof TRANSPORTS)[number], StringKey> = {
 export function GeneralPage({ project, field }: PageProps) {
 	const t = useT();
 	const desktop = useDesktopSettings();
+	const defaultFolder = useWorkspaces()?.workspaces.find(({ isDefault }) => isDefault)?.folder ?? null;
 	const [scope, setScope] = useState<Scope>("user");
 	const folder = project?.folder ?? null;
 	const load = useCallback(() => request("settings.shared", { folder }), [folder]);
@@ -95,6 +96,12 @@ export function GeneralPage({ project, field }: PageProps) {
 					setDesktop={(change) => request("settings.setDesktop", { change }).catch(fail)}
 					setDetail={(detail) => request("settings.setTranscriptDetail", { detail }).catch(fail)}
 					setLogin={(open) => request("app.setStartAtLogin", { open }).catch(fail)}
+					defaultFolder={defaultFolder}
+					changeDefaultFolder={() =>
+						request("workspace.pickFolder", {})
+							.then((picked) => (picked ? request("workspace.setDefaultFolder", { folder: picked }) : null))
+							.catch(fail)
+					}
 					projectLine={project && <ProjectLine project={project} />}
 				/>
 			)}
@@ -110,6 +117,8 @@ function GeneralRows({
 	setDesktop,
 	setDetail,
 	setLogin,
+	defaultFolder,
+	changeDefaultFolder,
 	projectLine,
 }: {
 	view: SharedSettingsView;
@@ -119,6 +128,9 @@ function GeneralRows({
 	setDesktop: (change: DesktopChange) => void;
 	setDetail: (detail: TranscriptDetail) => void;
 	setLogin: (open: boolean) => void;
+	/** Where sessions without a folder start; null until main has sent the workspaces. */
+	defaultFolder: string | null;
+	changeDefaultFolder: () => void;
 	projectLine: ReactNode;
 }) {
 	const t = useT();
@@ -204,6 +216,18 @@ function GeneralRows({
 								checked={desktop.notifications}
 								onChange={(value) => setDesktop({ kind: "notifications", value })}
 							/>
+						</SettingRow>
+						<SettingRow
+							id="default-folder"
+							label={t("general.defaultFolder")}
+							help={t("general.defaultFolderHelp")}
+						>
+							<span className="xs mono muted ell" title={defaultFolder ?? undefined}>
+								{defaultFolder}
+							</span>
+							<button type="button" className="btn sm" onClick={changeDefaultFolder}>
+								{t("general.changeFolder")}
+							</button>
 						</SettingRow>
 					</div>
 					<TrayPreview />

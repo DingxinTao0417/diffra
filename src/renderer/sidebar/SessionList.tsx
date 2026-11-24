@@ -1,64 +1,12 @@
-// The full session list in the main card: Active, Pinned and Archived, with Restore and Delete for
-// archived sessions and Import JSONL; its rows also make Settings › Archived sessions.
+// Sessions as list rows, as Settings › Archived sessions shows them, and the button that restores one.
 import type { ReactNode } from "react";
-import type { SessionSummary, Workspace, WorkspacesSnapshot } from "../../shared/ipc.ts";
-import { LIST_TABS, type ListTab, listSessions, type RowTime, rowTime } from "../../shared/session-list.ts";
+import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
+import { type RowTime, rowTime } from "../../shared/session-list.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { ago } from "../time.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
-
-export function SessionList({ snapshot, tab }: { snapshot: WorkspacesSnapshot; tab: ListTab }) {
-	const t = useT();
-	const actions = useActions();
-	return (
-		<div className="list-page">
-			<header className="titlebar">
-				<fieldset className="seg" aria-label={t("list.label")}>
-					{LIST_TABS.map((value) => (
-						<button
-							type="button"
-							key={value}
-							aria-pressed={tab === value}
-							onClick={() => actions.navigate({ kind: "list", tab: value })}
-						>
-							{t(`list.${value}`)} {listSessions(snapshot, value).length}
-						</button>
-					))}
-				</fieldset>
-				<span className="sp" />
-				<button type="button" className="btn sm" onClick={actions.importSession}>
-					{t("list.import")}
-				</button>
-			</header>
-			<div className="list-scroll">
-				<SessionRows
-					sessions={listSessions(snapshot, tab)}
-					workspaces={snapshot.workspaces}
-					trailing={(session) => (
-						<>
-							{session.archivedAt !== null && <RestoreButton session={session} />}
-							<button
-								type="button"
-								className="btn ghost sm"
-								aria-label={t("list.menu", { title: session.title ?? t("session.untitled") })}
-								onClick={(event) =>
-									actions.sessionMenu(session, {
-										kind: "below",
-										rect: event.currentTarget.getBoundingClientRect(),
-									})
-								}
-							>
-								⋯
-							</button>
-						</>
-					)}
-				/>
-			</div>
-		</div>
-	);
-}
 
 /** Sessions as list rows: the workspace's icon, the title, where and when, and `trailing`'s buttons. */
 export function SessionRows({

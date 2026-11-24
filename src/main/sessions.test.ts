@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@diffra-ai/ai";
@@ -12,7 +12,7 @@ import { SessionHost } from "./session-host.ts";
 import { previewImport, SessionDirectory } from "./sessions.ts";
 import { DesktopStore } from "./store.ts";
 import { makeFauxTheDefault } from "./test-support.ts";
-import { saveWorkspace } from "./workspaces.ts";
+import { ensureDefaultWorkspace, saveWorkspace, setDefaultFolder, setWorkspaceFlags } from "./workspaces.ts";
 
 let root: string;
 let folder: string;
@@ -57,6 +57,7 @@ function setup() {
 		catalog: new SessionCatalog(),
 		files: new FileIndex(),
 		trash,
+		defaultName: () => "Default",
 		onChange: changes,
 	});
 	return { store, workspace, host, directory, trash, changes };
@@ -219,6 +220,60 @@ describe("SessionDirectory", () => {
 		const results = await directory.search("notes", null);
 		expect(results.sessions).toEqual([expect.objectContaining({ id: session.id, archived: false })]);
 		expect(results.files).toEqual([{ workspaceId: workspace.id, path: "notes.md" }]);
+	});
+
+	it("leaves an archived project's sessions and files out of the search until it is restored", async () => {
+		const { directory, workspace, store } = setup();
+		const session = writeSession(folder, "Write the release notes");
+		await directory.refresh();
+		expect((await directory.search("notes", null)).sessions.map(({ id }) => id)).toEqual([session.id]);
+		setWorkspaceFlags(store, workspace.id, { archived: true });
+		expect(await directory.search("notes", null)).toEqual({ sessions: [], files: [] });
+		expect(await directory.search("notes", workspace.id)).toEqual({ sessions: [], files: [] });
+		// The sidebar gets the project and its sessions still, marked, for Settings › Archived sessions.
+		const snapshot = directory.snapshot();
+		expect(snapshot.workspaces[0]?.archivedAt).toEqual(expect.any(Number));
+		expect(snapshot.sessions.map(({ id }) => id)).toEqual([session.id]);
+		setWorkspaceFlags(store, workspace.id, { archived: false });
+		expect((await directory.search("notes", null)).files).toEqual([{ workspaceId: workspace.id, path: "notes.md" }]);
+	});
+
+	it("makes the default folder with the first session started there, and lists the session with it", async () => {
+		const { directory, store, host } = setup();
+		const target = join(root, "documents", "Diffra");
+		const fallback = ensureDefaultWorkspace(store, () => target);
+		expect(directory.snapshot().workspaces.find(({ id }) => id === fallback.id)).toMatchObject({
+			folder: target,
+			name: "Default",
+			isDefault: true,
+			missing: false,
+		});
+		// Listing and searching leave a folder alone that is not there yet.
+		await directory.refresh();
+		expect(await directory.search("notes", fallback.id)).toEqual({ sessions: [], files: [] });
+		expect(existsSync(join(root, "documents"))).toBe(false);
+
+		const id = await directory.create(fallback.id, { kind: "local" }, null, { tier: null, plan: false });
+		expect(existsSync(target)).toBe(true);
+		expect(host.list().find((open) => open.id === id)?.cwd).toBe(target);
+		expect(directory.snapshot().sessions.find((session) => session.id === id)?.workspaceId).toBe(fallback.id);
+	});
+
+	it("keeps the sessions of an earlier default folder listed, and starts new ones in the new folder", async () => {
+		const { directory, store, host } = setup();
+		const [first, second] = [join(root, "first"), join(root, "second")];
+		mkdirSync(first);
+		const fallback = ensureDefaultWorkspace(store, () => first);
+		const earlier = writeSession(first, "In the first folder");
+		setDefaultFolder(store, second);
+		await directory.refresh();
+		expect(directory.snapshot().sessions.find((session) => session.id === earlier.id)).toMatchObject({
+			workspaceId: fallback.id,
+			cwd: first,
+		});
+		const id = await directory.create(fallback.id, { kind: "local" }, null, { tier: null, plan: false });
+		expect(host.list().find((open) => open.id === id)?.cwd).toBe(second);
+		expect(store.state.workspaces.find((workspace) => workspace.default)?.worktrees).toEqual([first]);
 	});
 
 	it("starts a session in a new worktree of a git workspace and lists the worktree's sessions with it", async () => {
