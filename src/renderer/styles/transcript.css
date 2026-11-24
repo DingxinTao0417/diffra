@@ -477,8 +477,34 @@
 	bottom: calc(100% + 6px);
 	left: 0;
 	max-width: none;
-	max-height: 280px;
+	max-height: 360px;
+	overflow-y: auto;
+	/* An option scrolled into view stays clear of its group's title. */
+	scroll-padding-top: 28px;
 	z-index: 20;
+}
+/* A group of the list: a fieldset for its role, without a fieldset's frame. */
+.complete-g {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+/* A group's title stays on top while its options scroll under it. */
+.complete-h {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding: 6px 10px 4px;
+	background: var(--surface);
+	color: var(--faint);
+	font-size: 11.5px;
+	font-weight: 600;
+}
+/* A built-in command's icon, in the faint color of the line. */
+.complete-ic {
+	flex: none;
+	color: var(--muted);
 }
 /* A command's name stays on one line; its description gives way and ends with an ellipsis. */
 .pop.complete .pop-i > .mono.b {

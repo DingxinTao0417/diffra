@@ -33,6 +33,7 @@ import {
 	type ResourceToggle,
 	type SkillInfo,
 } from "../shared/extensions.ts";
+import type { SlashCommand } from "../shared/ipc.ts";
 import type { ProjectContext } from "./cli-settings.ts";
 import { Stream } from "./streams.ts";
 
@@ -52,6 +53,30 @@ export interface ExtensionsOptions {
 }
 
 const BUILTIN = "builtin:";
+
+// The commands the composer recommends that built-in extensions register, with the descriptions they register
+// (the approval extension's /plan, the goals extension's /goal), for a session that does not exist yet.
+const BUILTIN_COMMANDS: Array<{ extension: string; command: SlashCommand }> = [
+	{
+		extension: "approval",
+		command: {
+			name: "plan",
+			description: "Enter plan mode, optionally with a request to plan; /plan exit restores the previous mode",
+			source: "extension",
+			hint: null,
+		},
+	},
+	{
+		extension: "goals",
+		command: {
+			name: "goal",
+			description:
+				"Set or control a session goal: [<objective> | set <objective> | edit <objective> | pause | resume | clear]",
+			source: "extension",
+			hint: null,
+		},
+	},
+];
 
 /** The packages and resources of a scope, and the writes the page makes through the SDK. */
 export class Extensions {
@@ -95,6 +120,45 @@ export class Extensions {
 			issues: this.options.issues(project?.folder ?? null),
 			offline: isOffline(),
 		};
+	}
+
+	/**
+	 * The `/` commands a session in the folder will have, read before it exists: the built-in extensions' commands the
+	 * composer recommends (when those extensions are on), the prompt templates and, when the settings allow skill
+	 * commands, the skills, as `SessionHost.commands` lists them. Other extensions' commands are known only once a
+	 * session has loaded them.
+	 */
+	async commands(project: ProjectContext | null): Promise<SlashCommand[]> {
+		const { manager, packages } = this.open(project);
+		const resolved = await packages.resolve(async () => "skip");
+		const on = (name: string) => resolved.extensions.some(({ path, enabled }) => enabled && path === BUILTIN + name);
+		const folder = project?.folder ?? this.options.agentDir;
+		const skills = manager.getEnableSkillCommands()
+			? readSkills(resolved.skills, folder, this.options.agentDir).filter(
+					(skill) => skill.enabled && !skill.shadowedBy,
+				)
+			: [];
+		return [
+			...BUILTIN_COMMANDS.filter(({ extension }) => on(extension)).map(({ command }) => command),
+			...readPrompts(resolved.prompts)
+				.filter((prompt) => prompt.enabled && !prompt.shadowedBy)
+				.map(
+					(prompt): SlashCommand => ({
+						name: prompt.name,
+						description: prompt.description || null,
+						source: "prompt",
+						hint: prompt.argumentHint,
+					}),
+				),
+			...skills.map(
+				(skill): SlashCommand => ({
+					name: `skill:${skill.name}`,
+					description: skill.description || null,
+					source: "skill",
+					hint: null,
+				}),
+			),
+		];
 	}
 
 	/** Where a source would land and which settings file would declare it; throws for a source it cannot take. */

@@ -18,6 +18,7 @@ import type { ApprovalControls } from "./ApprovalControl.tsx";
 import type { Outgoing } from "./attachments.ts";
 import type { CompletionSource } from "./Completion.tsx";
 import { Composer } from "./Composer.tsx";
+import type { CommandOption } from "./commands.ts";
 import { leaveDraft } from "./drafts.ts";
 
 type Picker = { kind: "workspace"; anchor: PopoverAnchor } | { kind: "location"; anchor: PopoverAnchor } | null;
@@ -61,13 +62,17 @@ export function Home({
 	// The workspace list is re-sent on every session change; git is read again only for another workspace.
 	const gitWorkspaceId = workspace && !workspace.missing ? workspace.id : null;
 	const gitFolder = workspace?.folder ?? null;
-	// Before the session exists only `@` completes, from the workspace folder; commands belong to a session.
+	// Before the session exists, `/` lists what a session in the workspace will have that can be read without one
+	// (recommended built-in commands, templates, skills), and `@` completes from the workspace folder.
 	const completion = useMemo<CompletionSource | null>(
 		() =>
 			gitWorkspaceId === null
 				? null
 				: {
-						commands: async () => [],
+						commands: async () =>
+							(await request("workspace.commands", { workspaceId: gitWorkspaceId })).map(
+								(command): CommandOption => ({ kind: "session", command }),
+							),
 						files: (query) =>
 							request("files.complete", { scope: { kind: "workspace", workspaceId: gitWorkspaceId }, query }),
 					},

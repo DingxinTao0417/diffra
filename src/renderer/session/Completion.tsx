@@ -1,9 +1,24 @@
-// Completion in the composer: `/` at the start of a message lists commands, `@` before a path lists the files
-// and folders of the session's folder. The arrow keys move, Tab picks and Esc closes; picking puts the command
+// Completion in the composer: `/` at the start of a message lists commands in groups (Recommended, Built-in,
+// Skills, Prompt templates, Extension commands) that scroll, `@` before a path lists the files and folders of the
+// session's folder. The arrow keys move, Tab picks and Esc closes; picking puts the command
 // or the path into the message. As in the CLI's editor, Enter on a command picks it and sends the message, and
 // Enter on a path picks it.
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+	ClipboardCopy,
+	CopyPlus,
+	Download,
+	FoldVertical,
+	GitFork,
+	Info,
+	ListTodo,
+	type LucideIcon,
+	PencilLine,
+	SquarePen,
+	Target,
+} from "lucide-react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FileHit } from "../../shared/ipc.ts";
+import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
 import { type CommandOption, optionName } from "./commands.ts";
 
@@ -23,10 +38,32 @@ export interface Edit {
 export type CompletionKey = { kind: "handled" } | { kind: "picked"; edit: Edit; send: boolean };
 
 type Trigger = { kind: "command"; query: string } | { kind: "file"; query: string; start: number };
-type Option = { kind: "command"; option: CommandOption } | { kind: "file"; hit: FileHit };
+type CommandGroup = "recommended" | "builtin" | "skill" | "prompt" | "extension";
+type Option = { kind: "command"; option: CommandOption; group: CommandGroup } | { kind: "file"; hit: FileHit };
 
-// The list shows at most this many commands; files are limited by main.
-const SHOWN_COMMANDS = 8;
+// The groups in the list's order, with their titles; files are listed without groups, limited by main.
+const GROUPS: Array<{ group: CommandGroup; title: StringKey }> = [
+	{ group: "recommended", title: "composer.groupRecommended" },
+	{ group: "builtin", title: "composer.groupBuiltin" },
+	{ group: "skill", title: "composer.groupSkills" },
+	{ group: "prompt", title: "composer.groupPrompts" },
+	{ group: "extension", title: "composer.groupExtensions" },
+];
+// Listed first while nothing is typed after `/`, in this order, where the session has them (a decided set).
+const RECOMMENDED = ["plan", "goal", "compact"];
+// The built-in commands' icons: the desktop's own, and the built-in extensions' that the list recommends.
+const COMMAND_ICONS: Record<string, LucideIcon> = {
+	compact: FoldVertical,
+	fork: GitFork,
+	clone: CopyPlus,
+	copy: ClipboardCopy,
+	name: PencilLine,
+	export: Download,
+	session: Info,
+	new: SquarePen,
+	plan: ListTodo,
+	goal: Target,
+};
 // Typing waits this long before asking main for files.
 const FILES_DELAY_MS = 80;
 
@@ -116,23 +153,45 @@ export function CompletionList({
 	onPick: (edit: Edit) => void;
 }) {
 	const t = useT();
+	const list = useRef<HTMLDivElement>(null);
+	// The arrow keys move through every group; the active option scrolls into view under its group's title.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the active option or the options changed, so the list scrolls
+	useLayoutEffect(() => {
+		list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+	}, [completion.active, completion.options]);
 	if (!completion.open) return null;
+	const row = (option: Option, index: number) => (
+		<button
+			type="button"
+			key={option.kind === "command" ? `${option.group}/${optionName(option.option)}` : option.hit.path}
+			role="option"
+			aria-selected={index === completion.active}
+			className={index === completion.active ? "pop-i on" : "pop-i"}
+			// Keeps the focus in the message box.
+			onMouseDown={(event) => event.preventDefault()}
+			onClick={() => onPick(completion.pick(option))}
+		>
+			{option.kind === "command" ? <CommandRow option={option.option} /> : <FileRow hit={option.hit} />}
+		</button>
+	);
+	const indexed = completion.options.map((option, index) => ({ option, index }));
 	return (
-		<div className="pop complete" role="listbox" aria-label={t("composer.completion")}>
-			{completion.options.map((option, index) => (
-				<button
-					type="button"
-					key={option.kind === "command" ? `/${optionName(option.option)}` : option.hit.path}
-					role="option"
-					aria-selected={index === completion.active}
-					className={index === completion.active ? "pop-i on" : "pop-i"}
-					// Keeps the focus in the message box.
-					onMouseDown={(event) => event.preventDefault()}
-					onClick={() => onPick(completion.pick(option))}
-				>
-					{option.kind === "command" ? <CommandRow option={option.option} /> : <FileRow hit={option.hit} />}
-				</button>
-			))}
+		<div ref={list} className="pop complete" role="listbox" aria-label={t("composer.completion")}>
+			{completion.options[0]?.kind === "file"
+				? indexed.map(({ option, index }) => row(option, index))
+				: GROUPS.map(({ group, title }) => {
+						const members = indexed.filter(({ option }) => option.kind === "command" && option.group === group);
+						return (
+							members.length > 0 && (
+								<fieldset key={group} className="complete-g" aria-label={t(title)}>
+									<div className="complete-h" aria-hidden="true">
+										{t(title)}
+									</div>
+									{members.map(({ option, index }) => row(option, index))}
+								</fieldset>
+							)
+						);
+					})}
 		</div>
 	);
 }
@@ -141,8 +200,11 @@ function CommandRow({ option }: { option: CommandOption }) {
 	const t = useT();
 	const description = option.kind === "desktop" ? t(option.description) : option.command.description;
 	const hint = option.kind === "desktop" ? option.hint : option.command.hint;
+	const Icon =
+		option.kind === "session" && option.command.source !== "extension" ? null : COMMAND_ICONS[optionName(option)];
 	return (
 		<>
+			{Icon && <Icon className="complete-ic" size={15} strokeWidth={1.8} aria-hidden="true" />}
 			<span className="mono b">/{optionName(option)}</span>
 			<span className="muted grow ell">{description}</span>
 			{hint && <span className="faint xs mono">{hint}</span>}
@@ -182,7 +244,24 @@ function matchCommands(all: CommandOption[], query: string): Option[] {
 		(option) =>
 			!optionName(option).toLowerCase().startsWith(lower) && optionName(option).toLowerCase().includes(lower),
 	);
-	return [...starts, ...contains].slice(0, SHOWN_COMMANDS).map((option) => ({ kind: "command", option }));
+	const ranked = [...starts, ...contains];
+	// The recommended ones lead an empty query and are not listed again in their own group; a typed query finds them
+	// where they belong.
+	const recommended =
+		query === "" ? RECOMMENDED.flatMap((name) => ranked.filter((option) => optionName(option) === name)) : [];
+	const options: Option[] = [
+		...recommended.map((option): Option => ({ kind: "command", option, group: "recommended" })),
+		...ranked
+			.filter((option) => !recommended.includes(option))
+			.map((option): Option => ({ kind: "command", option, group: groupOf(option) })),
+	];
+	const order = (option: Option) =>
+		GROUPS.findIndex(({ group }) => option.kind === "command" && option.group === group);
+	return options.sort((a, b) => order(a) - order(b));
+}
+
+function groupOf(option: CommandOption): CommandGroup {
+	return option.kind === "desktop" ? "builtin" : option.command.source;
 }
 
 // The picked option replaces the word at the caret: a command and a space, a file and a space, or a folder

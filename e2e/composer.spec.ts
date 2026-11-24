@@ -25,6 +25,19 @@ test("completes `/` commands and `@` files, and a command picked with Enter is s
 	await expect(box(page)).toHaveValue("/e2e-pick ");
 	await expect(suggestions(page)).toBeHidden();
 
+	// `/` alone lists every command in groups, the recommended ones first and not again in their own group.
+	await box(page).fill("/");
+	const group = (name: string) => suggestions(page).getByRole("group", { name, exact: true });
+	await expect(suggestions(page).getByRole("group").first()).toHaveAccessibleName("Recommended");
+	await expect(group("Recommended").getByRole("option", { name: /^\/compact/ })).toBeVisible();
+	await expect(group("Built-in").getByRole("option", { name: /^\/compact/ })).toHaveCount(0);
+	await expect(group("Built-in").getByRole("option", { name: /^\/fork/ })).toBeVisible();
+	await expect(group("Skills").getByRole("option").first()).toBeAttached();
+	// Up from the first option goes to the last, which scrolls into view.
+	await box(page).press("ArrowUp");
+	await expect(suggestions(page).getByRole("option", { selected: true })).toBeInViewport();
+	await box(page).press("Escape");
+
 	await box(page).fill("/comp");
 	const compact = suggestions(page).getByRole("option", { name: /^\/compact/ });
 	await expect(compact).toContainText("Compact the context");
@@ -45,6 +58,36 @@ test("completes `/` commands and `@` files, and a command picked with Enter is s
 	await expect(box(page)).toHaveValue("read @hello.txt ");
 	await box(page).press("Enter");
 	await expect(transcript(page).getByText("The file says: hello from the file")).toBeVisible();
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("the new-session page lists recommended commands, templates and skills, and a first message calls a skill", async () => {
+	const { page, dir, errors, close } = await launch();
+	mkdirSync(join(dir, "agent", "skills", "notes"), { recursive: true });
+	writeFileSync(
+		join(dir, "agent", "skills", "notes", "SKILL.md"),
+		"---\nname: notes\ndescription: Take notes\n---\nSteps.\n",
+	);
+	mkdirSync(join(dir, "agent", "prompts"), { recursive: true });
+	writeFileSync(join(dir, "agent", "prompts", "fix-tests.md"), "---\ndescription: Fix failing tests\n---\nFix them.");
+	await openWorkspace(page);
+
+	// No session yet: what a session there will have, without the commands that act on a session.
+	await box(page).fill("/");
+	const group = (name: string) => suggestions(page).getByRole("group", { name, exact: true });
+	await expect(group("Recommended").getByRole("option", { name: /^\/plan/ })).toBeVisible();
+	await expect(group("Recommended").getByRole("option", { name: /^\/goal/ })).toBeVisible();
+	await expect(group("Prompt templates").getByRole("option", { name: /^\/fix-tests/ })).toBeVisible();
+	await expect(group("Skills").getByRole("option", { name: /^\/skill:notes/ })).toBeVisible();
+	await expect(group("Built-in")).toHaveCount(0);
+
+	// The first message calls the skill in the session it starts.
+	await box(page).fill("/skill:no");
+	await box(page).press("Tab");
+	await expect(box(page)).toHaveValue("/skill:notes ");
+	await send(page, "/skill:notes now");
+	await expect(transcript(page).getByText(/Echo: .*Steps\./s)).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
 });

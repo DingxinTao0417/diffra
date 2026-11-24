@@ -275,6 +275,32 @@ describe("Extensions resources", () => {
 	});
 });
 
+describe("Extensions commands", () => {
+	const commandsOf = (builtins: string[]) =>
+		new Extensions({ agentDir, builtins, issues: () => [], commit: async () => null, reload: async () => {} });
+
+	it("lists the recommended built-in commands while their extensions are on, then templates and skills", async () => {
+		write(join(agentDir, "skills", "notes", "SKILL.md"), "---\nname: notes\ndescription: Take notes\n---\nx\n");
+		write(join(agentDir, "prompts", "fix-tests.md"), "Fix the failing tests\n");
+		const extensions = commandsOf(["approval", "goals", "mcp"]);
+		const names = async () => (await extensions.commands(null)).map(({ name, source }) => `${source}:${name}`);
+		expect(await names()).toEqual(["extension:plan", "extension:goal", "prompt:fix-tests", "skill:skill:notes"]);
+
+		await extensions.toggle({ kind: "extensions", path: "builtin:goals", enabled: false }, "user", null);
+		const notes = (await extensions.read(null)).skills.find(({ name }) => name === "notes");
+		if (!notes) throw new Error("No skill.");
+		await extensions.toggle({ kind: "skills", path: notes.resource, enabled: false }, "user", null);
+		expect(await names()).toEqual(["extension:plan", "prompt:fix-tests"]);
+	});
+
+	it("lists no skills when the settings turn skill commands off", async () => {
+		write(join(agentDir, "skills", "notes", "SKILL.md"), "---\nname: notes\ndescription: Take notes\n---\nx\n");
+		write(join(agentDir, "settings.json"), JSON.stringify({ enableSkillCommands: false }));
+		const commands = await commandsOf([]).commands(null);
+		expect(commands.filter(({ source }) => source === "skill")).toEqual([]);
+	});
+});
+
 describe("Extensions reloads", () => {
 	it("reloads every session after a change to the user's settings and a project's after a change to its own", async () => {
 		write(join(agentDir, "skills", "notes", "SKILL.md"), "---\nname: notes\ndescription: Take notes\n---\nx\n");

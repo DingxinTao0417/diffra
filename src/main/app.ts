@@ -748,6 +748,8 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"workspace.git": ({ workspaceId }) => readWorkspaceGit(requireWorkspace(store, workspaceId).folder),
+				"workspace.commands": ({ workspaceId }) =>
+					extensions.commands(projectOf(requireWorkspace(store, workspaceId).folder)),
 				"workspace.switchBranch": async ({ workspaceId, branch }) => {
 					const { folder } = requireWorkspace(store, workspaceId);
 					await switchBranch(folder, branch);

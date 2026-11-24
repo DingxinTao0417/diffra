@@ -328,6 +328,8 @@ export const requestSchemas = {
 	/** Makes a folder the one sessions without a folder start in; the earlier one keeps its sessions listed. */
 	"workspace.setDefaultFolder": Type.Object({ folder: Id }),
 	"workspace.git": Type.Object({ workspaceId: Id }),
+	/** The `/` commands a session started in the workspace will have, for the new-session page. */
+	"workspace.commands": Type.Object({ workspaceId: Id }),
 	"workspace.switchBranch": Type.Object({ workspaceId: Id, branch: BranchName }),
 	"workspace.createBranch": Type.Object({ workspaceId: Id, name: BranchName }),
 	/** The workspaces whose folders sessions would open untrusted, for the workspace picker's badge. */
@@ -1017,6 +1019,7 @@ export interface RequestResults {
 	"workspace.reveal": null;
 	"workspace.setDefaultFolder": null;
 	"workspace.git": WorkspaceGit;
+	"workspace.commands": SlashCommand[];
 	/** The folder's git state after the switch. */
 	"workspace.switchBranch": WorkspaceGit;
 	"workspace.createBranch": WorkspaceGit;
