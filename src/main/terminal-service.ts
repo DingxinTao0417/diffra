@@ -83,6 +83,8 @@ interface ShellProcess {
 	output: string;
 	/** Whether anything was typed into it yet. */
 	typed: boolean;
+	/** Whether the shell has printed anything visible yet; until then its line breaks are dropped (startedOutput). */
+	printed: boolean;
 	/**
 	 * The lines above the prompt of the first command Diffra ran in a new tab: the prompt's own lines (Git Bash's
 	 * blank line and user@host line), which come back above each prompt.
@@ -187,6 +189,7 @@ export class TerminalService {
 			screen: new TerminalScreen(COLS, ROWS),
 			output: "",
 			typed: false,
+			printed: false,
 			promptLines: null,
 			listeners: new Set(),
 			exitWaiters: new Set(),
@@ -490,7 +493,13 @@ export class TerminalService {
 		return `Terminal tabs of this session:\n${lines.join("\n")}`;
 	}
 
-	private received(term: ShellProcess, data: string): void {
+	private received(term: ShellProcess, chunk: string): void {
+		let data = chunk;
+		if (!term.printed) {
+			const start = startedOutput(data);
+			term.printed = start.printed;
+			data = start.data;
+		}
 		term.output = keepEnd(term.output + data);
 		term.screen.write(data);
 		this.options.onOutput(term.tab.id, { kind: "data", data });
@@ -563,6 +572,32 @@ function keepEnd(output: string): string {
 	const tail = output.slice(-TERMINAL_OUTPUT_LIMIT);
 	const line = tail.indexOf("\n");
 	return line === -1 ? tail : tail.slice(line + 1);
+}
+
+// An escape sequence at the start of a text: OSC (ended by BEL or ST), CSI, or a two-character one.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: escape sequences start with the ESC control character
+const ESCAPE_START = /^\x1b(\][^\x07\x1b]*(\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/;
+
+/**
+ * A shell's first output without the line breaks before its first visible character: Git Bash's prompt starts with a
+ * blank line, which would leave an empty first row in a new tab. Escape sequences (the window title Git Bash sets
+ * first) pass; `printed` says whether something visible came.
+ */
+export function startedOutput(data: string): { data: string; printed: boolean } {
+	let kept = "";
+	let index = 0;
+	while (index < data.length) {
+		const sequence = ESCAPE_START.exec(data.slice(index));
+		if (sequence) {
+			kept += sequence[0];
+			index += sequence[0].length;
+		} else if (data[index] === "\r" || data[index] === "\n") {
+			index += 1;
+		} else {
+			return { data: kept + data.slice(index), printed: true };
+		}
+	}
+	return { data: kept, printed: false };
 }
 
 // Takes the prompt's own lines (Git Bash's blank line and user@host line) off the end of a command's output.

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { BackgroundCommandSummary } from "../shared/session.ts";
 import { translate } from "../shared/strings.ts";
 import { TERMINAL_OUTPUT_LIMIT, type TerminalOutput, type TerminalsState } from "../shared/terminals.ts";
-import { type Pty, type SpawnPty, TerminalService } from "./terminal-service.ts";
+import { type Pty, type SpawnPty, startedOutput, TerminalService } from "./terminal-service.ts";
 import type { Shell } from "./terminal-shells.ts";
 
 const POWERSHELL: Shell = {
@@ -204,6 +204,26 @@ describe("TerminalService", () => {
 		const tab = terminals.target(undefined);
 		const result = await terminals.run(tab.id, "echo hi", 5000, undefined);
 		expect(result).toEqual({ tab: "bash 1", end: { kind: "prompt" }, output: "hi" });
+		// The second command's output ends at the blank line its prompt starts with, and loses it as well.
+		const again = await terminals.run(tab.id, "echo there", 5000, undefined);
+		expect(again).toEqual({ tab: "bash 1", end: { kind: "prompt" }, output: "there" });
+	});
+
+	it("starts a new tab at its prompt: Git Bash's first blank line is dropped, its window title kept", async () => {
+		const { terminals, outputs } = service({ shells: [BASH], prompt: `\x1b]0;MINGW64:/c/project\x07${BASH_PROMPT}` });
+		const tab = terminals.open(null, "user");
+		await vi.waitFor(() => expect(outputs.length).toBeGreaterThan(0));
+		expect(outputs[0]?.output).toEqual({
+			kind: "data",
+			data: `\x1b]0;MINGW64:/c/project\x07${BASH_PROMPT.slice(2)}`,
+		});
+		expect((await terminals.read(tab.name, 5)).split("\n")[0]).toBe("me@host MINGW64 /c/project");
+	});
+
+	it("drops line breaks only before the first visible character, across chunks", () => {
+		expect(startedOutput("\x1b]0;title\x07\r\n")).toEqual({ data: "\x1b]0;title\x07", printed: false });
+		expect(startedOutput("\r\n\x1b[32mme\r\n\r\n$ ")).toEqual({ data: "\x1b[32mme\r\n\r\n$ ", printed: true });
+		expect(startedOutput("PS C:\\project> ")).toEqual({ data: "PS C:\\project> ", printed: true });
 	});
 
 	it("returns what a command printed so far when it keeps running, or when the run is stopped", async () => {
