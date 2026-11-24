@@ -45,19 +45,6 @@ export function sessionMenuEntries(
 			label: t(session.unread ? "menu.session.markRead" : "menu.session.markUnread"),
 			onSelect: flags({ unread: !session.unread }),
 		},
-		{
-			kind: "item",
-			label: t("menu.session.openWindow"),
-			onSelect: () => {
-				request("session.open", { sessionId: session.id })
-					.then((result) => {
-						if (result.kind === "opened") return request("session.openWindow", { sessionId: session.id });
-						handlers.openSession(session.id);
-						return null;
-					})
-					.catch(handlers.report);
-			},
-		},
 		{ kind: "separator" },
 		{ kind: "item", label: t("menu.session.info"), onSelect: handlers.info },
 		{

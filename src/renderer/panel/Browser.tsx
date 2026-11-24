@@ -1,8 +1,9 @@
-// The Browser pane: a session's browser tabs, each a page in the browser's own profile or a new tab's start page
-// (dev servers and browsing data), with back, forward, reload, the address bar and Open outside. A tab Diffra uses
-// has a dot and a banner saying what it does, with Take over; a tab the user took over says Diffra waits, with Hand
+// A browser tab of the panel: a page in the browser's own profile or a new tab's start page (dev servers and
+// browsing data), under a row with back, forward, reload, the address bar and Open outside. The panel's strip holds
+// the tabs themselves. A tab Diffra uses has a dot there and a banner here saying what it does, with Take over; a tab the user took over says Diffra waits, with Hand
 // back; a sign-in page Diffra stopped at says so. Main draws the page itself as a view over the pane's page area,
 // which the pane measures and reports while it shows; the Console and Network panels follow the page's debugger.
+import { ArrowUpRight, ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { BrowserTab, ConsoleEntry, NetworkEntry } from "../../shared/browser.ts";
 import { useT } from "../i18n.tsx";
@@ -12,113 +13,61 @@ import { useOverlayOpen } from "../ui/overlay.ts";
 import { StartPage } from "./BrowserStart.tsx";
 import type { PaneProps } from "./Panel.tsx";
 
-export function BrowserPane(props: PaneProps) {
-	const t = useT();
-	const { sessionId, snapshot, host } = props;
-	const { tabs, active } = snapshot.browser;
-	const tab = tabs.find((candidate) => candidate.id === active) ?? null;
-	const newTab = () => request("browser.newTab", { sessionId }).catch(host.report);
+const ICON = { size: 15, strokeWidth: 1.7, "aria-hidden": true } as const;
 
-	return (
-		<div className="browser-pane">
-			<div className="sub-tabs" role="tablist" aria-label={t("browser.tabs")}>
-				{tabs.map((each) => (
-					<SubTab
-						key={each.id}
-						tab={each}
-						shown={each.id === active}
-						onSelect={() => request("browser.select", { sessionId, tabId: each.id }).catch(host.report)}
-						onClose={() => request("browser.close", { sessionId, tabId: each.id }).catch(host.report)}
-					/>
-				))}
-				<button type="button" className="btn ghost sm icon" aria-label={t("browser.newTabLabel")} onClick={newTab}>
-					＋
-				</button>
-			</div>
-			{tab ? <TabView key={tab.id} {...props} tab={tab} /> : <StartPage {...props} />}
-		</div>
-	);
-}
-
-/** A tab's address as its tab and Monitor name it: without the scheme, or "New tab" for a start page. */
+/** A tab's address as its tab and the overview card name it: without the scheme, or "New tab" for a start page. */
 export function tabLabel(tab: BrowserTab, t: ReturnType<typeof useT>): string {
 	return tab.url ? tab.url.replace(/^https?:\/\//, "").replace(/\/$/, "") : t("browser.newTab");
 }
 
-function SubTab({
-	tab,
-	shown,
-	onSelect,
-	onClose,
-}: {
-	tab: BrowserTab;
-	shown: boolean;
-	onSelect: () => void;
-	onClose: () => void;
-}) {
-	const t = useT();
-	const label = tabLabel(tab, t);
-	return (
-		<div className={shown ? "ptab on" : "ptab"}>
-			<button type="button" role="tab" aria-selected={shown} title={tab.title} onClick={onSelect}>
-				{tab.control.kind === "diffra" && (
-					<span className="dot info" role="img" aria-label={t("browser.diffraUsing")} />
-				)}
-				<span className="ell">{label}</span>
-			</button>
-			{shown && (
-				<button type="button" className="ptab-x" aria-label={t("browser.close", { tab: label })} onClick={onClose}>
-					×
-				</button>
-			)}
-		</div>
-	);
-}
-
-function TabView({ sessionId, snapshot, summary, workspace, host, tab }: PaneProps & { tab: BrowserTab }) {
+export function BrowserPane({ sessionId, snapshot, summary, workspace, host, tab }: PaneProps & { tab: BrowserTab }) {
 	const t = useT();
 	const ref = { sessionId, tabId: tab.id };
 	const go = (action: "back" | "forward" | "reload") => request("browser.go", { ...ref, action }).catch(host.report);
 	const page = tab.url !== null;
 	return (
-		<>
+		<div className="browser-pane">
 			<div className="bnav">
 				<button
 					type="button"
 					className="bar-icon"
 					aria-label={t("browser.back")}
+					title={t("browser.back")}
 					disabled={!tab.canGoBack}
 					onClick={() => go("back")}
 				>
-					←
+					<ChevronLeft {...ICON} />
 				</button>
 				<button
 					type="button"
 					className="bar-icon"
 					aria-label={t("browser.forward")}
+					title={t("browser.forward")}
 					disabled={!tab.canGoForward}
 					onClick={() => go("forward")}
 				>
-					→
+					<ChevronRight {...ICON} />
 				</button>
 				<button
 					type="button"
 					className="bar-icon"
 					aria-label={t("browser.reload")}
+					title={t("browser.reload")}
 					disabled={!page}
 					onClick={() => go("reload")}
 				>
-					{tab.loading ? <span className="spin" aria-hidden="true" /> : "⟳"}
+					{tab.loading ? <span className="spin" aria-hidden="true" /> : <RotateCw {...ICON} />}
 				</button>
 				<Address sessionId={sessionId} tab={tab} report={host.report} />
 				<button
 					type="button"
-					className="btn ghost sm"
+					className="bar-icon"
 					aria-label={t("browser.openOutsideLabel")}
+					title={t("browser.openOutsideLabel")}
 					disabled={!page}
 					onClick={() => request("browser.openOutside", ref).catch(host.report)}
 				>
-					{t("browser.openOutside")}
+					<ArrowUpRight {...ICON} />
 				</button>
 			</div>
 			{tab.control.kind === "diffra" && (
@@ -166,7 +115,7 @@ function TabView({ sessionId, snapshot, summary, workspace, host, tab }: PanePro
 			) : (
 				<StartPage sessionId={sessionId} snapshot={snapshot} summary={summary} workspace={workspace} host={host} />
 			)}
-		</>
+		</div>
 	);
 }
 

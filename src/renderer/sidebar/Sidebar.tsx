@@ -14,6 +14,7 @@ import {
 	Pin,
 	Search,
 	Settings,
+	SquarePen,
 } from "lucide-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import type { SessionSummary, Workspace, WorkspacesSnapshot } from "../../shared/ipc.ts";
@@ -106,7 +107,7 @@ export function Sidebar({
 					aria-current={view.kind === "home" ? "page" : undefined}
 					onClick={() => actions.navigate({ kind: "home", workspaceId: null })}
 				>
-					<MessageCirclePlus size={16} strokeWidth={1.7} aria-hidden="true" />
+					<SquarePen size={16} strokeWidth={1.7} aria-hidden="true" />
 					{t("sidebar.newSession")}
 				</button>
 			</div>

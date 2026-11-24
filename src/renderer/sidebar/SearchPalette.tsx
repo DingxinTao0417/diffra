@@ -64,26 +64,18 @@ export function SearchPalette({ workspaces, onClose }: { workspaces: Workspace[]
 	];
 	const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
 
-	const open = (result: Result | undefined, newWindow: boolean) => {
+	const open = (result: Result | undefined) => {
 		if (!result) return;
 		onClose();
-		if (result.kind === "file") {
-			actions.openFile(result.item.workspaceId, result.item.path);
-		} else if (newWindow) {
-			request("session.open", { sessionId: result.item.id })
-				.then(() => request("session.openWindow", { sessionId: result.item.id }))
-				.catch(actions.report);
-		} else {
-			actions.openSession(result.item.id);
-		}
+		if (result.kind === "file") actions.openFile(result.item.workspaceId, result.item.path);
+		else actions.openSession(result.item.id);
 	};
 
 	const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
 		if (event.key === "Escape") onClose();
 		else if (event.key === "ArrowDown") setSelected((index) => Math.min(shown.length - 1, index + 1));
 		else if (event.key === "ArrowUp") setSelected((index) => Math.max(0, index - 1));
-		else if (event.key === "Enter" && !event.nativeEvent.isComposing)
-			open(shown[selected], event.ctrlKey || event.metaKey);
+		else if (event.key === "Enter" && !event.nativeEvent.isComposing) open(shown[selected]);
 		else return;
 		event.preventDefault();
 	};
@@ -144,7 +136,7 @@ export function SearchPalette({ workspaces, onClose }: { workspaces: Workspace[]
 									aria-selected={index === selected}
 									className={index === selected ? "pop-i on" : "pop-i"}
 									onMouseEnter={() => setSelected(index)}
-									onClick={(event) => open(result, event.ctrlKey || event.metaKey)}
+									onClick={() => open(result)}
 								>
 									{workspace && <WorkspaceIcon workspace={workspace} />}
 									{result.kind === "file" ? (

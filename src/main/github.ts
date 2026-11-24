@@ -1,6 +1,6 @@
-// Pull requests through the GitHub CLI (gh) for the Changes pane and Monitor: the pull request of the session's
-// branch with its checks and approvals, opening one for the branch, and merging it. gh signs in and talks to
-// GitHub itself; a missing gh or a signed-out one is a state the pane explains, not an error.
+// Pull requests through the GitHub CLI (gh) for the Changes pane and the overview card: the pull request of the
+// session's branch with its checks and approvals, opening one for the branch, and merging it. gh signs in and talks
+// to GitHub itself; a missing gh or a signed-out one is a state the pane explains, not an error.
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 import type { GitOutcome, MergeMethod, PullRequest, PullRequestCheck } from "../shared/changes.ts";

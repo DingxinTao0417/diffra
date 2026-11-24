@@ -340,7 +340,7 @@ describe("TerminalService", () => {
 		expect(() => terminals.select("t9")).toThrow("No terminal tab");
 	});
 
-	it("gives background commands read-only tabs that close without stopping them and open again from Monitor", () => {
+	it("gives background commands read-only tabs that close without stopping them and open again from the overview card", () => {
 		const { terminals, states } = service();
 		terminals.followCommand(command("c1"));
 		const tab = { kind: "command", id: "command:c1", commandId: "c1", name: "npm run dev" };

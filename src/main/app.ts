@@ -36,7 +36,7 @@ import type { McpView } from "../shared/extensions.ts";
 import type { AppCommand, DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
 import type { FolderChoice } from "../shared/onboarding.ts";
-import { PANES, type PanelState } from "../shared/panes.ts";
+import type { PanelState } from "../shared/panes.ts";
 import type { SettingsFile, SettingsPage } from "../shared/settings.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { type AboutInfo, parseChangelog } from "../shared/support.ts";
@@ -48,7 +48,7 @@ import { type EditorLaunch, editorLaunch, startEditor } from "./editor.ts";
 import { Extensions } from "./extensions.ts";
 import { FileIndex } from "./file-index.ts";
 import { opensInDefaultApp, resolveInside } from "./file-service.ts";
-import { readWorkspaceGit, readWorktrees, removeWorktree } from "./git.ts";
+import { createBranch, readWorkspaceGit, readWorktrees, removeWorktree, switchBranch } from "./git.ts";
 import { GitService } from "./git-service.ts";
 import { createPullRequest, mergePullRequest, readPullRequest } from "./github.ts";
 import { readHooks } from "./hooks.ts";
@@ -68,6 +68,7 @@ import { ModelCatalog, refreshCatalogs } from "./model-catalog.ts";
 import { ModelSettings } from "./model-settings.ts";
 import { type Notice, type SessionWindows, sessionNotifier, showNotice, showSession } from "./notifications.ts";
 import { folderName, needsOnboarding, recentFolders } from "./onboarding.ts";
+import { panelWidth } from "./panel.ts";
 import { samePath } from "./paths.ts";
 import { Permissions } from "./permission-settings.ts";
 import { ProblemReports, type ReportUploader } from "./problem-reports.ts";
@@ -482,17 +483,12 @@ function start(options: AppOptions): void {
 					runTool: tools,
 				});
 			const desktopSettings = (): DesktopSettings => {
-				const paneWidths: DesktopSettings["paneWidths"] = {};
-				for (const pane of PANES) {
-					const width = store.state.panel?.widths[pane];
-					if (width !== undefined) paneWidths[pane] = width;
-				}
 				const saved = store.state.settings;
 				return {
 					autoUpdate: saved.autoUpdate ?? true,
 					startAtLogin: loginItem?.get() ?? null,
 					transcriptDetail: saved.transcriptDetail ?? "normal",
-					paneWidths,
+					panelWidth: panelWidth(store.state.panel),
 					language,
 					languageSetting: saved.language,
 					notifications: saved.notifications ?? true,
@@ -515,7 +511,7 @@ function start(options: AppOptions): void {
 					return;
 				}
 				if (!host.isOpen(sessionId)) throw new Error(`No open session ${sessionId}.`);
-				host.setPoppedOut(sessionId, true);
+				if (!host.setPoppedOut(sessionId, true)?.poppedOut) throw new Error("The panel has no tab to pop out.");
 				const window = createPanelWindow(windowOptions, sessionId);
 				panelWindows.set(sessionId, window);
 				window.on("closed", () => {
@@ -526,7 +522,7 @@ function start(options: AppOptions): void {
 					}
 				});
 			};
-			// A panel that is no longer popped out (hidden, or its last pane closed) closes its window.
+			// A panel that is no longer popped out (hidden, or its last tab closed) closes its window.
 			const followPanel = (sessionId: string, panel: PanelState) => {
 				if (!panel.poppedOut) panelWindows.get(sessionId)?.close();
 			};
@@ -744,6 +740,16 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"workspace.git": ({ workspaceId }) => readWorkspaceGit(requireWorkspace(store, workspaceId).folder),
+				"workspace.switchBranch": async ({ workspaceId, branch }) => {
+					const { folder } = requireWorkspace(store, workspaceId);
+					await switchBranch(folder, branch);
+					return readWorkspaceGit(folder);
+				},
+				"workspace.createBranch": async ({ workspaceId, name }) => {
+					const { folder } = requireWorkspace(store, workspaceId);
+					await createBranch(folder, name);
+					return readWorkspaceGit(folder);
+				},
 				"workspace.untrusted": () =>
 					store.state.workspaces
 						.filter((workspace) => existsSync(workspace.folder) && !trust.trusted(workspace.folder))
@@ -821,10 +827,6 @@ function start(options: AppOptions): void {
 				"session.openFolder": async ({ sessionId }) => {
 					const error = await openPath(directory.cwd(sessionId));
 					if (error) throw new Error(error);
-					return null;
-				},
-				"session.openWindow": ({ sessionId }) => {
-					createSessionWindow(windowOptions, sessionId);
 					return null;
 				},
 				"session.setModel": async ({ sessionId, model }) => {
@@ -938,24 +940,28 @@ function start(options: AppOptions): void {
 					host.openPane(sessionId, pane);
 					return null;
 				},
-				"panel.close": ({ sessionId, pane }) => {
-					followPanel(sessionId, host.closePane(sessionId, pane));
+				"panel.select": ({ sessionId, tab }) => {
+					host.selectTab(sessionId, tab);
+					return null;
+				},
+				"panel.close": ({ sessionId, tab }) => {
+					followPanel(sessionId, host.closeTab(sessionId, tab));
 					return null;
 				},
 				"panel.toggle": ({ sessionId }) => {
 					followPanel(sessionId, host.togglePanel(sessionId));
 					return null;
 				},
-				"panel.seen": ({ sessionId, pane }) => {
-					host.seePane(sessionId, pane);
+				"panel.seen": ({ sessionId, tab }) => {
+					host.seeTab(sessionId, tab);
 					return null;
 				},
 				"panel.popOut": ({ sessionId }) => {
 					popOut(sessionId);
 					return null;
 				},
-				"panel.setWidth": ({ pane, width }) => {
-					store.update((state) => ({ ...state, panel: { widths: { ...state.panel?.widths, [pane]: width } } }));
+				"panel.setWidth": ({ width }) => {
+					store.update((state) => ({ ...state, panel: { widths: { ...state.panel?.widths, panel: width } } }));
 					settingsStream.publish(desktopSettings());
 					return null;
 				},
@@ -981,14 +987,6 @@ function start(options: AppOptions): void {
 					host.resizeTerminal(sessionId, tabId, cols, rows);
 					return null;
 				},
-				"terminal.select": ({ sessionId, tabId }) => {
-					host.selectTerminal(sessionId, tabId);
-					return null;
-				},
-				"terminal.close": ({ sessionId, tabId }) => {
-					host.closeTerminal(sessionId, tabId);
-					return null;
-				},
 				"terminal.clear": ({ sessionId, tabId }) => {
 					host.clearTerminal(sessionId, tabId);
 					return null;
@@ -1003,13 +1001,9 @@ function start(options: AppOptions): void {
 					host.browser(sessionId).place(window, bounds);
 					return null;
 				},
-				"browser.newTab": ({ sessionId }) => ({ tabId: host.browser(sessionId).newTab() }),
+				"browser.newTab": ({ sessionId }) => ({ tabId: host.newBrowserTab(sessionId) }),
 				"browser.select": ({ sessionId, tabId }) => {
 					host.browser(sessionId).select(tabId);
-					return null;
-				},
-				"browser.close": ({ sessionId, tabId }) => {
-					host.browser(sessionId).close(tabId);
 					return null;
 				},
 				"browser.navigate": async ({ sessionId, tabId, address }) => {
@@ -1128,10 +1122,6 @@ function start(options: AppOptions): void {
 						end: Math.max(lines.start, lines.end),
 					};
 					host.openFile(sessionId, path, range);
-					return null;
-				},
-				"files.dismissPointer": ({ sessionId }) => {
-					host.dismissPointer(sessionId);
 					return null;
 				},
 				"files.copyPath": ({ sessionId, path }) => {

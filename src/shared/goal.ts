@@ -1,5 +1,5 @@
-// A session's goal as the goal bar and Monitor show it. The goals extension tells hosts only its status line
-// (docs/goals.md: `◎ goal active`, `○ goal checking`, `! goal paused`, `✕ goal blocked` or `! goal usage limited`,
+// A session's goal as the goal bar and the overview card show it. The goals extension tells hosts only its status
+// line (docs/goals.md: `◎ goal active`, `○ goal checking`, `! goal paused`, `✕ goal blocked` or `! goal usage limited`,
 // then the tokens spent and the active time), so the state and meters come from that line; the objective is known
 // when this app run set it (C20). The line goes away when the goal is cleared or complete: after `checking`, a goal
 // the user did not clear is complete, since only the checker's acceptance ends a goal that way.
@@ -25,7 +25,7 @@ const LABELS: Array<[string, Exclude<GoalStatus, "complete">]> = [
 
 /**
  * The goal after its status line changed to `line` (null when the extension removed it). An unknown line leaves no
- * goal: the bar shows only what it understands, and Monitor still shows the line itself.
+ * goal: the bar shows only what it understands, and the overview card still shows the line itself.
  */
 export function goalFromStatus(line: string | null, previous: GoalState, objective: string | null): GoalState {
 	if (line === null) {

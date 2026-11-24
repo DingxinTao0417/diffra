@@ -2,8 +2,8 @@
 // the agent's questions, plan approvals, selects, confirms, inputs and editors) become decisions in the
 // session's decision area; this file maps each SDK request to what windows show, and each window's answer
 // back to what the SDK expects, refusing answers that do not fit the request. Statuses and widgets of text
-// lines go to Monitor; terminal-only UI (custom components, component widgets, header, footer, editor components,
-// terminal input) is ignored, as in RPC mode, and reported for Settings › Extensions' issues.
+// lines go to the overview card; terminal-only UI (custom components, component widgets, header, footer, editor
+// components, terminal input) is ignored, as in RPC mode, and reported for Settings › Extensions' issues.
 import {
 	type ApprovalRequest,
 	type ExtensionUIContext,
@@ -29,9 +29,9 @@ export interface UIBridgeTarget {
 	notify(message: string, level: NoticeLevel): void;
 	/** Whether the session's project is trusted: approving a plan into Full access needs it. */
 	trusted(): boolean;
-	/** An extension set (or, with undefined, removed) its status line, for Monitor. */
+	/** An extension set (or, with undefined, removed) its status line, for the overview card. */
 	status(key: string, text: string | undefined): void;
-	/** An extension set (or, with undefined, removed) its widget's lines, for Monitor. */
+	/** An extension set (or, with undefined, removed) its widget's lines, for the overview card. */
 	widget(key: string, lines: readonly string[] | undefined): void;
 	/** An extension asked for terminal-only UI; `key` names a component widget. */
 	unsupported(what: DesktopUnsupported, key: string | null): void;
@@ -87,7 +87,7 @@ export function createDesktopUIContext(target: UIBridgeTarget): ExtensionUIConte
 		setWorkingVisible: () => {},
 		setWorkingIndicator: () => {},
 		setHiddenThinkingLabel: () => {},
-		// Lines show in Monitor; component widgets are terminal-only, as in RPC mode.
+		// Lines show in the overview card; component widgets are terminal-only, as in RPC mode.
 		setWidget: (key: string, content: readonly string[] | ((...args: never[]) => unknown) | undefined) => {
 			if (typeof content !== "function") target.widget(key, content);
 			else target.unsupported("widget", key);
@@ -112,7 +112,7 @@ export function createDesktopUIContext(target: UIBridgeTarget): ExtensionUIConte
 			if (factory) target.unsupported("editor", null);
 		},
 		getEditorComponent: () => undefined,
-		// Extensions color status and widget text with the terminal theme; Monitor shows it without the colors.
+		// Extensions color status and widget text with the terminal theme; the overview card shows it plain.
 		get theme() {
 			return theme;
 		},

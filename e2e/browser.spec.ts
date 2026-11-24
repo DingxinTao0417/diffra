@@ -1,6 +1,6 @@
-// The Browser pane end to end, with pages from a server the test starts on 127.0.0.1 (a random port): the shortcut,
-// browsing with back, forward and reload, a second tab, Open outside, Clear browsing data, the console and network
-// panels; Diffra's browser_open (banner, dot, Monitor's row), browser_read, browser_type and browser_click, taking
+// The panel's browser tabs end to end, with pages from a server the test starts on 127.0.0.1 (a random port): the
+// shortcut, browsing with back, forward and reload, a second tab, Open outside, Clear browsing data, the console and network
+// panels; Diffra's browser_open (banner, the overview card's row), browser_read, browser_type and browser_click, taking
 // over and handing back; a site approval for a site off this machine (the test entry resolves `*.test` names to
 // the test's server, and no other name, so no page leaves this machine); the stop at a local sign-in page, with no
 // typing into its password and code fields; and dev servers from a test `.diffra/launch.json`, run by a small Node
@@ -10,11 +10,21 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import { launch, openedLinks, send, startSession, transcript } from "./helpers.ts";
+import {
+	launch,
+	openedLinks,
+	openOverview,
+	openPane,
+	overview,
+	send,
+	startSession,
+	titleButton,
+	transcript,
+} from "./helpers.ts";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Side panel" });
 const browser = (page: Page) => panel(page).getByRole("tabpanel", { name: "Browser" });
-const tabs = (page: Page) => browser(page).getByRole("tablist", { name: "Browser tabs" });
+const tabs = (page: Page) => panel(page).getByRole("tablist", { name: "Tabs" });
 const address = (page: Page) => browser(page).getByRole("textbox", { name: "Address" });
 const shortcut = process.platform === "darwin" ? "Meta+Shift+B" : "Control+Shift+B";
 
@@ -112,8 +122,7 @@ test("browses local pages: shortcut, address bar, back, forward, reload, a secon
 	await startSession(page, "hello");
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 	await page.keyboard.press(shortcut);
-	await expect(panel(page).getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
-	// The pane opens at a new tab's start page: dev servers and browsing data.
+	// The shortcut opens a new tab at its start page: dev servers and browsing data.
 	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveText("New tab");
 	const devServers = browser(page).getByRole("region", { name: "Dev servers" });
 	await expect(devServers).toContainText("This folder has no .diffra/launch.json.");
@@ -122,8 +131,9 @@ test("browses local pages: shortcut, address bar, back, forward, reload, a secon
 	await address(page).fill(`127.0.0.1:${site.port}/`);
 	await address(page).press("Enter");
 	const first = tabs(page).getByRole("tab", { selected: true });
-	await expect(first).toHaveText(`127.0.0.1:${site.port}`);
-	await expect(first).toHaveAttribute("title", "Home");
+	// The tab is named after the page; its address shows when it is pointed at.
+	await expect(first).toHaveText("Home");
+	await expect(first).toHaveAttribute("title", `127.0.0.1:${site.port}`);
 	await expect(address(page)).toHaveValue(`http://127.0.0.1:${site.port}/`);
 	expect(await inPage(app, `:${site.port}/`, "document.querySelector('h1').textContent")).toBe("Local home");
 	// Sites see a browser's user agent, without Electron or the app in it.
@@ -134,20 +144,20 @@ test("browses local pages: shortcut, address bar, back, forward, reload, a secon
 
 	await address(page).fill(`127.0.0.1:${site.port}/two`);
 	await address(page).press("Enter");
-	await expect(first).toHaveAttribute("title", "Second");
+	await expect(first).toHaveText("Second");
 	await browser(page).getByRole("button", { name: "Back" }).click();
-	await expect(first).toHaveAttribute("title", "Home");
+	await expect(first).toHaveText("Home");
 	await expect(browser(page).getByRole("button", { name: "Forward" })).toBeEnabled();
 	await browser(page).getByRole("button", { name: "Forward" }).click();
-	await expect(first).toHaveAttribute("title", "Second");
+	await expect(first).toHaveText("Second");
 	await inPage(app, "/two", "document.title = 'Changed'");
-	await expect(first).toHaveAttribute("title", "Changed");
+	await expect(first).toHaveText("Changed");
 	await browser(page).getByRole("button", { name: "Reload" }).click();
-	await expect(first).toHaveAttribute("title", "Second");
+	await expect(first).toHaveText("Second");
 
 	// The page is a view over the pane: a menu over it takes it off the window, and a popped-out panel shows it.
 	await expect.poll(() => placed(app)).toEqual([{ panel: false, views: 1 }]);
-	await panel(page).getByRole("button", { name: "Open a pane" }).click();
+	await panel(page).getByRole("button", { name: "Open a tab" }).click();
 	await expect.poll(() => placed(app)).toEqual([{ panel: false, views: 0 }]);
 	await page.keyboard.press("Escape");
 	await expect.poll(() => placed(app)).toEqual([{ panel: false, views: 1 }]);
@@ -161,7 +171,7 @@ test("browses local pages: shortcut, address bar, back, forward, reload, a secon
 	await expect.poll(() => placed(app)).toEqual([{ panel: false, views: 1 }]);
 
 	// A second tab starts at its start page, which now counts the site that set a cookie.
-	await tabs(page).getByRole("button", { name: "New browser tab" }).click();
+	await openPane(page, "Browser");
 	await expect(tabs(page).getByRole("tab")).toHaveCount(2);
 	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveText("New tab");
 	const data = browser(page).getByRole("region", { name: "Browsing data" });
@@ -172,9 +182,7 @@ test("browses local pages: shortcut, address bar, back, forward, reload, a secon
 	await expect(dialog).toBeHidden();
 	await expect(data).toContainText("0 sites with cookies");
 
-	await tabs(page)
-		.getByRole("tab", { name: `127.0.0.1:${site.port}/two` })
-		.click();
+	await tabs(page).getByRole("tab", { name: "Second" }).click();
 	await browser(page).getByRole("button", { name: "Open in your system browser" }).click();
 	await expect.poll(() => openedLinks(app)).toContain(`http://127.0.0.1:${site.port}/two`);
 	await tabs(page)
@@ -192,13 +200,15 @@ test("Diffra opens a local page, reads it, types and clicks; the banner offers T
 	const url = `http://127.0.0.1:${site.port}/app`;
 	// The slow answer after the page opened keeps the run going: the tab is Diffra's meanwhile.
 	await startSession(page, `browse 127.0.0.1:${site.port}/app slowly`);
-	const browserTab = panel(page).getByRole("tab", { name: /^Browser/ });
-	await expect(browserTab.getByRole("img", { name: "Opened by Diffra" })).toBeVisible();
-	await expect(panel(page).getByRole("tab", { name: "Monitor" })).toHaveAttribute("aria-selected", "true");
-	const row = panel(page).getByRole("region", { name: "Browser" });
+	// No pane was on screen, so the Browser pane shows; the overview card lists the tab Diffra drives.
+	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveAttribute("title", `127.0.0.1:${site.port}/app`);
+	// The card needs the conversation's room, which the panel has while it shows.
+	await titleButton(page, "Panel").click();
+	await openOverview(page);
+	const row = overview(page).getByRole("region", { name: "Background" });
 	await expect(row).toContainText(`127.0.0.1:${site.port}/app`);
 	await expect(row).toContainText("Diffra is using it");
-	await browserTab.click();
+	await titleButton(page, "Panel").click();
 	const banner = browser(page).locator(".bbanner");
 	await expect(banner).toContainText(`Diffra is using this tab · opening 127.0.0.1:${site.port}/app`);
 	await expect(tabs(page).getByRole("img", { name: "Diffra is using this tab" })).toBeVisible();
@@ -217,14 +227,23 @@ test("Diffra opens a local page, reads it, types and clicks; the banner offers T
 	await expect(read).toContainText(url);
 	await expect(read).toContainText("[e1] textbox “Name”");
 	await expect(read).toContainText("[e2] button “Save”");
-	// The run ended: the tab is the user's again.
+	// The run ended: the tab is the user's again, and the page Diffra opened is one of the session's sources.
 	await expect(banner).toBeHidden();
+	await titleButton(page, "Panel").click();
+	await expect(row).toBeVisible();
+	await expect(row).not.toContainText("Diffra is using it");
+	await expect(
+		overview(page)
+			.getByRole("region", { name: "Sources" })
+			.getByRole("button", { name: `Open 127.0.0.1:${site.port}/app` }),
+	).toBeVisible();
+	await titleButton(page, "Panel").click();
 
 	await send(page, "type e1 Ada");
 	await expect(toolResult(page, `Typed into textbox “Name”. The page is now “App” (${url}).`)).toBeVisible();
 	await send(page, "click e2");
 	await expect(toolResult(page, `Clicked button “Save”. The page is now “Saved Ada” (${url}).`)).toBeVisible();
-	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveAttribute("title", "Saved Ada");
+	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveText("Saved Ada");
 	await transcript(page).getByRole("button", { name: "Ran 1 tool" }).last().click();
 	await expect(transcript(page).getByRole("button", { name: /^Browser\s*click “Save”/ })).toBeVisible();
 	expect(errors).toEqual([]);
@@ -281,9 +300,7 @@ test("stops at a local sign-in page and never types into its password or code fi
 	const step = transcript(page).getByRole("button", { name: /^Browser\s*open 127\.0\.0\.1/ });
 	await expect(step).toBeVisible();
 	await expect(page.locator(".cbar .btn.danger")).toBeHidden();
-	await panel(page)
-		.getByRole("tab", { name: /^Browser/ })
-		.click();
+	await tabs(page).getByRole("tab", { selected: true }).click();
 	await expect(browser(page).getByText("Sign-in page.")).toBeVisible();
 	await expect(browser(page)).toContainText("Diffra stopped: it never types passwords or codes.");
 
@@ -383,20 +400,19 @@ test("runs dev servers from .diffra/launch.json: start, open, stop, a failure wi
 	await expect(servers.getByRole("button", { name: "Stop web" })).toBeVisible({ timeout: 30_000 });
 	await expect(servers.getByRole("button", { name: "Open web" })).toBeVisible({ timeout: 30_000 });
 	await servers.getByRole("button", { name: "Open web" }).click();
-	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveAttribute("title", "Dev page");
+	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveText("Dev page");
 
-	await tabs(page).getByRole("button", { name: "New browser tab" }).click();
+	await openPane(page, "Browser");
 	await servers.getByRole("button", { name: "Stop web" }).click();
 	await expect(servers.getByRole("button", { name: "Start web" })).toBeVisible({ timeout: 15_000 });
 
-	// A server that exits says how, and its output opens in the Terminal pane.
+	// A server that exits says how, and its output opens in its terminal tab.
 	await servers.getByRole("button", { name: "Start api" }).click();
 	await expect(servers).toContainText("exited with code 1 · port 8080 in use", { timeout: 30_000 });
 	await expect(servers.getByRole("button", { name: "Retry api" })).toBeVisible();
 	await servers.getByRole("button", { name: "Output api" }).click();
-	await expect(panel(page).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
-	const terminalTabs = panel(page).getByRole("tablist", { name: "Terminal tabs" });
-	await expect(terminalTabs.getByRole("tab", { selected: true })).toHaveAccessibleName(/^api/);
+	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveAccessibleName(/^api/);
+	await expect(panel(page).getByRole("tabpanel", { name: "Terminal" })).toContainText("port 8080 in use");
 
 	// Diffra starts a dev server itself and opens its page once the port answers.
 	await send(page, "browse-server web");
@@ -412,9 +428,6 @@ test("runs dev servers from .diffra/launch.json: start, open, stop, a failure wi
 			name: new RegExp(`^Dev server\\s*web\\s*node server\\.cjs · ready on :${port}`),
 		}),
 	).toBeVisible();
-	await panel(page)
-		.getByRole("tab", { name: /^Browser/ })
-		.click();
 	await tabs(page).getByRole("tab", { name: "New tab" }).click();
 	await servers.getByRole("button", { name: "Stop web" }).click();
 	await expect(servers.getByRole("button", { name: "Start web" })).toBeVisible({ timeout: 15_000 });

@@ -1,13 +1,15 @@
-// A plan in the transcript, from the agent's `exit_plan_mode` call: its title, its first steps, where its
-// approval stands, and the file it was saved to when this app run knows it. Open shows it in the Plan pane.
-import { memo } from "react";
+// A plan in the transcript, from the agent's `exit_plan_mode` call: its title, where its approval stands, the file
+// it was saved to when this app run knows it (Edit plan file opens it in the system's editor), and its first steps.
+// Show the whole plan opens the card in place: every step, then the plan as the agent wrote it.
+import { memo, useState } from "react";
 import type { PlanStatus, TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
 import { MODE_KEYS } from "../decision/approval-text.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
+import { Markdown } from "./Markdown.tsx";
 
-// The card lists this many steps; the Plan pane shows them all.
+// The closed card lists this many steps; opened, it shows them all.
 const SHOWN_STEPS = 2;
 
 export const PlanCard = memo(function PlanCard({
@@ -19,6 +21,7 @@ export const PlanCard = memo(function PlanCard({
 }) {
 	const t = useT();
 	const actions = useActions();
+	const [whole, setWhole] = useState(false);
 	const { title, steps } = outline(item.plan);
 	const details = [item.file && planFileName(item.file), t("plan.steps", { count: String(steps.length) })];
 	return (
@@ -29,18 +32,25 @@ export const PlanCard = memo(function PlanCard({
 				</span>
 				<span className="col grow">
 					<span className="b ell">{title}</span>
-					<span className="xs faint mono ell">{details.filter(Boolean).join(" · ")}</span>
+					<span className="xs faint mono ell" title={item.file ?? undefined}>
+						{details.filter(Boolean).join(" · ")}
+					</span>
 				</span>
 				<PlanBadge status={item.status} />
-				<button
-					type="button"
-					className="btn ghost sm"
-					onClick={() => request("panel.open", { sessionId, pane: "plan" }).catch(actions.report)}
-				>
-					{t("common.open")}
+				{item.file && (
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={() => request("session.openPlanFile", { sessionId, planId: item.id }).catch(actions.report)}
+					>
+						{t("plan.editFile")}
+					</button>
+				)}
+				<button type="button" className="btn ghost sm" aria-expanded={whole} onClick={() => setWhole(!whole)}>
+					{t(whole ? "plan.hidePlan" : "plan.showPlan")}
 				</button>
 			</div>
-			{steps.slice(0, SHOWN_STEPS).map((step, index) => (
+			{(whole ? steps : steps.slice(0, SHOWN_STEPS)).map((step, index) => (
 				// Steps are lines of the plan; their place in it is their identity.
 				// biome-ignore lint/suspicious/noArrayIndexKey: see above
 				<div key={index} className="efc-i muted">
@@ -49,8 +59,13 @@ export const PlanCard = memo(function PlanCard({
 					</span>
 				</div>
 			))}
-			{steps.length > SHOWN_STEPS && (
+			{!whole && steps.length > SHOWN_STEPS && (
 				<div className="efc-i faint">{t("plan.more", { count: String(steps.length - SHOWN_STEPS) })}</div>
+			)}
+			{whole && (
+				<div className="efc-b plan-whole">
+					<Markdown text={item.plan} />
+				</div>
 			)}
 		</section>
 	);

@@ -1,15 +1,15 @@
-// The Terminal pane end to end, with real shells (Git Bash or PowerShell on Windows, the login shell on macOS) in
-// the test's project folder, running only echo and a short loop: the shortcut, typing a command and seeing its
-// output, a second tab, closing a tab, Clear, the tab in a popped-out panel, a selection sent to chat, Diffra's
+// The panel's terminal tabs end to end, with real shells (Git Bash or PowerShell on Windows, the login shell on
+// macOS) in the test's project folder, running only echo and a short loop: the shortcut, typing a command and seeing
+// its output, a second tab, closing a tab, Clear, the tab in a popped-out panel, a selection sent to chat, Diffra's
 // terminal_run asking in Ask mode (without "Always") and running in a tab of its own, terminal_read, and a background
-// command's read-only tab opened from Monitor. The shells get a home folder of their own (test-entry.ts), so they
+// command's read-only tab opened from the overview card. The shells get a home folder of their own (test-entry.ts), so they
 // never read the user's profile; the gh sign-in terminal is in changes.spec.ts.
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { launch, send, startSession, transcript } from "./helpers.ts";
+import { launch, openOverview, openPane, overview, send, startSession, titleButton, transcript } from "./helpers.ts";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Side panel" });
 const terminal = (page: Page) => panel(page).getByRole("tabpanel", { name: "Terminal" });
-const tabs = (page: Page) => terminal(page).getByRole("tablist", { name: "Terminal tabs" });
+const tabs = (page: Page) => panel(page).getByRole("tablist", { name: "Tabs" });
 const screen = (page: Page) => terminal(page).getByRole("region", { name: /^Terminal / });
 const shortcut = process.platform === "darwin" ? "Meta+`" : "Control+`";
 
@@ -32,7 +32,6 @@ test("opens a shell in the session's folder with its shortcut, runs a command, o
 	await startSession(page, "hello");
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 	await page.keyboard.press(shortcut);
-	await expect(panel(page).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
 	const first = tabs(page).getByRole("tab", { selected: true });
 	await expect(first).toHaveText(/^\S+ 1$/);
 	const name = (await first.textContent()) ?? "";
@@ -42,8 +41,11 @@ test("opens a shell in the session's folder with its shortcut, runs a command, o
 	await type(page, "echo hello-e2e");
 	await expect(row(page, "hello-e2e")).toBeVisible();
 
-	// ＋ opens a second tab with the session's shell; closing it shows the first again, with its output.
-	await tabs(page).getByRole("button", { name: "New terminal" }).click();
+	// The shortcut shows the terminal the session has; Terminal in the title bar opens a second tab with the
+	// session's shell, and closing that one shows the first again, with its output.
+	await page.keyboard.press(shortcut);
+	await expect(tabs(page).getByRole("tab")).toHaveCount(1);
+	await openPane(page, "Terminal");
 	await expect(tabs(page).getByRole("tab")).toHaveCount(2);
 	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveText(/^\S+ 2$/);
 	await expect(screen(page)).not.toContainText("hello-e2e");
@@ -102,24 +104,25 @@ test("terminal_run asks in Ask mode and runs in a tab Diffra opens behind the pa
 	// "Always" would let every later command through until the approval knows terminal_run's command (C28).
 	await expect(approval.getByRole("button", { name: "Deny" })).toBeVisible();
 	await expect(approval.getByRole("button", { name: "Always allow terminal_run" })).toHaveCount(0);
+	await openPane(page, "Side task");
 	await approval.getByRole("button", { name: "Allow once" }).click();
 	await expect(
 		transcript(page).getByText(/^Tool result: Ran in \S+ 1; the prompt is back\. Output:\s+from-diffra$/),
 	).toBeVisible({
 		timeout: 30_000,
 	});
-	// The Terminal pane waits behind Monitor with a dot, at the tab Diffra started, which has its own dot.
-	const terminalTab = panel(page).getByRole("tab", { name: /^Terminal/ });
-	await expect(panel(page).getByRole("tab", { name: "Monitor" })).toHaveAttribute("aria-selected", "true");
-	await expect(terminalTab.getByRole("img", { name: "Opened by Diffra" })).toBeVisible();
+	// The tab Diffra started waits behind Side task in the strip, with a dot.
+	const terminalTab = tabs(page).getByRole("tab", { name: /^\S+ 1/ });
+	await expect(tabs(page).getByRole("tab", { name: "Side task" })).toHaveAttribute("aria-selected", "true");
+	await expect(terminalTab.getByRole("img", { name: "Started by Diffra" })).toBeVisible();
 	await transcript(page).getByRole("button", { name: "Ran 1 tool" }).click();
 	await expect(transcript(page).getByRole("button", { name: /^Command\s*in \S+ 1\s*echo from-diffra/ })).toBeVisible();
 	await terminalTab.click();
 	const tab = tabs(page).getByRole("tab", { selected: true });
-	await expect(tab).toHaveText(/^\S+ 1$/);
 	await expect(row(page, "from-diffra")).toBeVisible();
 	// Shown in a focused window, the tab loses its dot.
 	await expect(tab.getByRole("img", { name: "Started by Diffra" })).toBeHidden();
+	await expect(tab).toHaveText(/^\S+ 1$/);
 	const name = (await tab.textContent()) ?? "";
 
 	await send(page, `term-read ${name}`);
@@ -133,13 +136,12 @@ test("terminal_run asks in Ask mode and runs in a tab Diffra opens behind the pa
 	await close();
 });
 
-test("Output on a background command in Monitor opens its read-only tab, which closes without stopping it", async () => {
+test("a background command's row in the overview card opens its read-only tab, which closes without stopping it", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "bg while true; do echo tick; sleep 0.3; done");
-	const monitor = panel(page).getByRole("tabpanel", { name: "Monitor" });
-	const commands = monitor.getByRole("region", { name: "Background commands" });
+	await openOverview(page);
+	const commands = overview(page).getByRole("region", { name: "Background" });
 	await commands.getByRole("button", { name: /^Output of while true/ }).click();
-	await expect(panel(page).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
 	const tab = tabs(page).getByRole("tab", { selected: true });
 	await expect(tab).toHaveText("while true; do echo tick; sleep 0.3; do…");
 	await expect(row(page, "tick").first()).toBeVisible();
@@ -147,16 +149,18 @@ test("Output on a background command in Monitor opens its read-only tab, which c
 	await tabs(page)
 		.getByRole("button", { name: /^Close while true/ })
 		.click();
-	await expect(tabs(page).getByRole("tab")).toHaveCount(0);
-	await expect(terminal(page).getByText("No terminal is open in this session.")).toBeVisible();
+	// Its tab was the panel's last: the panel hides with it.
+	await expect(panel(page)).toBeHidden();
 
-	await panel(page).getByRole("tab", { name: "Monitor" }).click();
-	await expect(commands.getByText("stopped")).toBeHidden();
+	// The command still runs, so the card still lists it, and its row opens the tab again.
+	await expect(commands.getByRole("button", { name: /^Stop while true/ })).toBeVisible();
 	await commands.getByRole("button", { name: /^Output of while true/ }).click();
 	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveText("while true; do echo tick; sleep 0.3; do…");
-	await panel(page).getByRole("tab", { name: "Monitor" }).click();
+	// The card needs the conversation's room, which the panel has while it shows.
+	await titleButton(page, "Panel").click();
 	await commands.getByRole("button", { name: /^Stop while true/ }).click();
-	await expect(commands.getByText("stopped")).toBeVisible();
+	// Stopped, it is no longer in the background.
+	await expect(commands.getByRole("button", { name: /^Output of while true/ })).toHaveCount(0);
 	expect(errors).toEqual([]);
 	await close();
 });

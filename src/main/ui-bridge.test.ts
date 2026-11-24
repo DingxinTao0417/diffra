@@ -338,7 +338,7 @@ describe("extension dialogs", () => {
 		expect(notices).toEqual(["info: Saved", "info: Careful"]);
 	});
 
-	it("passes statuses and widgets of lines on for Monitor, and reports component widgets as unsupported", () => {
+	it("passes statuses and widgets of lines on for the overview card, and reports component widgets as unsupported", () => {
 		const { ui, shown } = bridge();
 		ui.setStatus("deploy", "staging is up");
 		ui.setStatus("deploy", undefined);

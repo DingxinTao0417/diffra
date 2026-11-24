@@ -1,7 +1,7 @@
-// The pull request of a session's branch, in Changes and in Monitor › Environment: its number and title, how many
-// checks passed, the failing ones with Ask Diffra to fix, approvals, Merge… once every check passed, and Open on
-// GitHub. It reads the pull request through gh when it shows and again while checks run, every 30 seconds, only
-// while some window shows it.
+// The pull request of a session's branch, in Changes and in the overview card's Environment: its number and title,
+// how many checks passed, the failing ones with Ask Diffra to fix, approvals, Merge… once every check passed, and
+// Open on GitHub. It reads the pull request through gh when it shows and again while checks run, every 30 seconds,
+// only while some window shows it.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { PullRequest } from "../../shared/changes.ts";
 import { MergeDialog } from "../dialogs/MergeDialog.tsx";

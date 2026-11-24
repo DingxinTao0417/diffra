@@ -104,7 +104,8 @@ export async function launch(
 		quit: () => app.close(),
 		close: async () => {
 			await app.close();
-			rmSync(dir, { recursive: true, force: true });
+			// A shell that was just started can hold the folder for a moment after the app ended it.
+			rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 		},
 	};
 }
@@ -158,13 +159,30 @@ export async function startSession(page: Page, text: string) {
 }
 
 export async function send(page: Page, text: string, keys = "Enter") {
-	const box = page.getByRole("textbox", { name: "Message" });
+	const box = page.getByRole("textbox", { name: "Message", exact: true });
 	await box.fill(text);
 	await box.press(keys);
 }
 
 export const transcript = (page: Page) => page.getByRole("log", { name: "Conversation" });
 export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and sessions" });
+/** The session overview card, over the conversation while it is open. */
+export const overview = (page: Page) => page.getByRole("complementary", { name: "Overview" });
+
+/** Opens the overview card with its button in the session's title bar, and waits until it took the focus. */
+export async function openOverview(page: Page) {
+	await page.getByRole("button", { name: "Overview", exact: true }).click();
+	await expect(overview(page)).toBeFocused();
+}
+
+/** A button of the session's title bar: Terminal, Browser, Files, Changes, Side task, Overview or Panel. */
+export const titleButton = (page: Page, name: string) =>
+	page.locator(".titlebar").getByRole("button", { name, exact: true });
+
+/** Opens a tab of the session's panel with its button in the title bar. */
+export async function openPane(page: Page, name: "Terminal" | "Browser" | "Files" | "Changes" | "Side task") {
+	await titleButton(page, name).click();
+}
 
 /** The links the app asked the system browser to open. */
 export function openedLinks(app: ElectronApplication): Promise<string[] | undefined> {

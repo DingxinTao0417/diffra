@@ -1,12 +1,12 @@
-// A window a session's panel was popped out into, for a second monitor: a bar that names the pane and the
+// A window a session's panel was popped out into, for a second monitor: a bar that names the tab shown and the
 // session, and the panel, in step with the session's window. Closing the window puts the panel back. Its file links
-// open the session's Files pane, and the Files pane's Mention goes to the session's message box in the other windows.
+// open in tabs of the panel, and a file's Mention goes to the session's message box in the other windows.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FileReference } from "../shared/files.ts";
 import type { AppInfo, WindowState } from "../shared/ipc.ts";
+import { activeTab } from "../shared/panes.ts";
 import { useT } from "./i18n.tsx";
-import { Panel, type PanelHost, usePaneShortcuts } from "./panel/Panel.tsx";
-import { PANE_INFO } from "./panel/panes.ts";
+import { Panel, type PanelHost, tabTitle, usePaneShortcuts } from "./panel/Panel.tsx";
 import { request } from "./request.ts";
 import { FileLinks } from "./session/file-links.ts";
 import { useSession, useWorkspaces } from "./streams.ts";
@@ -28,8 +28,8 @@ export function PanelWindow({
 	const [error, setError] = useState<string | null>(null);
 	const summary = workspaces?.sessions.find(({ id }) => id === shown);
 	const workspace = workspaces?.workspaces.find(({ id }) => id === summary?.workspaceId);
-	const active = snapshot?.panel.active ?? null;
-	const title = [active && t(PANE_INFO[active].label), summary?.title ?? t("session.untitled")]
+	const active = snapshot ? activeTab(snapshot.panel) : null;
+	const title = [active && snapshot && tabTitle(active, snapshot, t), summary?.title ?? t("session.untitled")]
 		.filter(Boolean)
 		.join(" · ");
 	const movedTo = snapshot?.movedTo ?? null;
@@ -79,6 +79,7 @@ export function PanelWindow({
 						{snapshot && (
 							<Panel
 								placement="window"
+								cover={null}
 								sessionId={shown}
 								snapshot={snapshot}
 								summary={summary}

@@ -1,7 +1,7 @@
 // What a session's Changes pane shows in this window: its scope, the file picked, whether the commit dialog was
-// asked for (Monitor's "Commit or push…"), what the last commit, push or pull request did or why it failed, and
-// how many files the pane last listed, for its tab. The transcript, the pill over the composer and Monitor open
-// the pane at a scope through `openChanges`.
+// asked for (the overview card's "Commit or push…"), what the last commit, push or pull request did or why it
+// failed, and how many files the pane last listed, for its tab. The transcript, the pill over the composer and the
+// overview card open the pane at a scope (and a file in it) through `openChanges`.
 import { useSyncExternalStore } from "react";
 import type { ChangeScope, CommitMade, GitFailure } from "../../shared/changes.ts";
 import { request } from "../request.ts";

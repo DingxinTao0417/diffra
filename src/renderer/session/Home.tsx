@@ -1,7 +1,7 @@
-// The new-session page: describe a task to start a session. The model is picked in the box; the tray under the box
-// picks where the session runs (the folder itself, a new or existing worktree, a pull request's branch) and the
-// workspace (a project, or no folder: the default workspace), and shows the folder's branch.
-import { ChevronDown, FolderGit2, GitBranch, GitPullRequest, Monitor } from "lucide-react";
+// The new-session page: describe a task to start a session. The box's bar picks the approval mode, the workspace
+// (a project, or no folder: the default workspace), the branch or where else the session runs (a new or existing
+// worktree, a pull request's branch), and the model.
+import { Check, ChevronDown, FolderGit2, GitBranch, GitPullRequest, Plus } from "lucide-react";
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalMode, StartApproval } from "../../shared/decisions.ts";
 import type { RunLocation, Workspace, WorkspaceGit } from "../../shared/ipc.ts";
@@ -87,7 +87,7 @@ export function Home({
 				if (current) setGit(found);
 			})
 			.catch(() => {
-				if (current) setGit({ branch: null, worktrees: [] });
+				if (current) setGit({ branch: null, branches: [], worktrees: [] });
 			});
 		return () => {
 			current = false;
@@ -155,6 +155,34 @@ export function Home({
 						image: shown?.image ?? true,
 					}}
 					approval={controls}
+					where={
+						<>
+							<button
+								type="button"
+								className="tray-btn"
+								aria-haspopup="dialog"
+								aria-label={t("home.workspaceButton", { name: workspace.name })}
+								onClick={open("workspace")}
+							>
+								<WorkspaceIcon workspace={workspace} />
+								{workspace.name}
+								<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
+							</button>
+							{git?.branch && (
+								<button
+									type="button"
+									className="tray-btn"
+									aria-haspopup="dialog"
+									aria-label={t("home.locationButton", { location: locationLabel(location, git.branch, t) })}
+									onClick={open("location")}
+								>
+									<LocationIcon size={15} strokeWidth={1.7} aria-hidden="true" />
+									{locationLabel(location, git.branch, t)}
+									<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
+								</button>
+							)}
+						</>
+					}
 					dock={null}
 					status={null}
 					replaced={false}
@@ -167,37 +195,6 @@ export function Home({
 					}}
 					onSend={(message) => void start(message)}
 				/>
-				<div className="tray">
-					<button
-						type="button"
-						className="tray-btn"
-						aria-haspopup="dialog"
-						aria-label={t("home.locationButton", { location: locationLabel(location, t) })}
-						disabled={!git?.branch}
-						onClick={open("location")}
-					>
-						<LocationIcon size={15} strokeWidth={1.7} aria-hidden="true" />
-						{locationLabel(location, t)}
-						<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
-					</button>
-					<button
-						type="button"
-						className="tray-btn"
-						aria-haspopup="dialog"
-						aria-label={t("home.workspaceButton", { name: workspace.name })}
-						onClick={open("workspace")}
-					>
-						<WorkspaceIcon workspace={workspace} />
-						{workspace.name}
-						<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
-					</button>
-					{git?.branch && (
-						<span className="tray-branch">
-							<GitBranch size={14} strokeWidth={1.7} aria-hidden="true" />
-							{git.branch}
-						</span>
-					)}
-				</div>
 			</div>
 			{error && <p className="home-error">{error}</p>}
 			{picker?.kind === "workspace" && (
@@ -224,6 +221,23 @@ export function Home({
 					onPick={(picked) => {
 						setLocation(picked);
 						setPicker(null);
+					}}
+					onBranch={(change) => {
+						setPicker(null);
+						setError(null);
+						const changed =
+							change.kind === "switch"
+								? request("workspace.switchBranch", { workspaceId: workspace.id, branch: change.branch })
+								: request("workspace.createBranch", { workspaceId: workspace.id, name: change.name });
+						// The session runs in the folder itself, now on that branch; git's refusal shows under the box.
+						changed
+							.then((found) => {
+								setGit(found);
+								setLocation({ kind: "local" });
+							})
+							.catch((failure: unknown) =>
+								setError(failure instanceof Error ? failure.message : String(failure)),
+							);
 					}}
 					onClose={() => setPicker(null)}
 				/>
@@ -302,42 +316,69 @@ function WorkspacePicker({
 	);
 }
 
-type LocationStep = { kind: "list" } | { kind: "worktree-name" } | { kind: "pull-request" } | { kind: "existing" };
+type LocationStep =
+	| { kind: "list" }
+	| { kind: "branch-name" }
+	| { kind: "worktree-name" }
+	| { kind: "pull-request" }
+	| { kind: "existing" };
 
+/** What the branch menu does to the folder itself: check a local branch out, or make one and check it out. */
+type BranchChange = { kind: "switch"; branch: string } | { kind: "create"; name: string };
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+
+// The branch menu: the folder's local branches (picking one checks it out), New branch, and where else the session
+// can run: a new or existing worktree, or a pull request's branch.
 function LocationPicker({
 	anchor,
 	git,
 	location,
 	onPick,
+	onBranch,
 	onClose,
 }: {
 	anchor: PopoverAnchor;
 	git: WorkspaceGit;
 	location: RunLocation;
 	onPick: (location: RunLocation) => void;
+	onBranch: (change: BranchChange) => void;
 	onClose: () => void;
 }) {
 	const t = useT();
 	const [step, setStep] = useState<LocationStep>({ kind: "list" });
 	const [value, setValue] = useState("");
 
-	if (step.kind === "worktree-name" || step.kind === "pull-request") {
-		const isName = step.kind === "worktree-name";
-		const valid = isName ? /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value) : value.trim() !== "";
+	if (step.kind === "branch-name" || step.kind === "worktree-name" || step.kind === "pull-request") {
+		const text = {
+			"branch-name": { label: "home.branchName", hint: "home.branchHint", placeholder: "feature-x" },
+			"worktree-name": { label: "home.worktreeName", hint: "home.worktreeHint", placeholder: "feature-x" },
+			"pull-request": { label: "home.pullRequest", hint: "home.pullRequestHint", placeholder: "#123" },
+		} as const;
+		const { label, hint, placeholder } = text[step.kind];
+		const valid =
+			step.kind === "branch-name"
+				? BRANCH_NAME.test(value)
+				: step.kind === "worktree-name"
+					? NAME.test(value)
+					: value.trim() !== "";
 		const submit = () => {
 			if (!valid) return;
-			onPick(isName ? { kind: "new-worktree", name: value } : { kind: "pull-request", ref: value.trim() });
+			if (step.kind === "branch-name") onBranch({ kind: "create", name: value });
+			else if (step.kind === "worktree-name") onPick({ kind: "new-worktree", name: value });
+			else onPick({ kind: "pull-request", ref: value.trim() });
 		};
 		return (
 			<Popover anchor={anchor} label={t("home.location")} minWidth={320} onClose={onClose}>
 				<div className="pop-head col">
 					<label className="field">
-						<span className="label">{t(isName ? "home.worktreeName" : "home.pullRequest")}</span>
+						<span className="label">{t(label)}</span>
 						<input
 							className="input"
 							// biome-ignore lint/a11y/noAutofocus: the step exists to type the name
 							autoFocus
-							placeholder={isName ? "feature-x" : "#123"}
+							placeholder={placeholder}
 							value={value}
 							onChange={(event) => setValue(event.target.value)}
 							onKeyDown={(event) => {
@@ -345,7 +386,7 @@ function LocationPicker({
 							}}
 						/>
 					</label>
-					<p className="help">{t(isName ? "home.worktreeHint" : "home.pullRequestHint")}</p>
+					<p className="help">{t(hint)}</p>
 					<div className="row">
 						<span className="sp" />
 						<button type="button" className="btn ghost sm" onClick={() => setStep({ kind: "list" })}>
@@ -379,24 +420,47 @@ function LocationPicker({
 		);
 	}
 
+	// A branch checked out in a worktree cannot be checked out here as well: git would refuse.
+	const elsewhere = new Set(git.worktrees.map((worktree) => worktree.branch));
 	return (
 		<Popover anchor={anchor} label={t("home.location")} minWidth={320} onClose={onClose}>
-			<button
-				type="button"
-				className={location.kind === "local" ? "pop-i on" : "pop-i"}
-				onClick={() => onPick({ kind: "local" })}
-			>
-				<span className="grow b">{t("home.local")}</span>
-				<span className="faint xs">{t("home.localHint")}</span>
+			<div className="branch-list">
+				{git.branches.map((branch) => {
+					const current = branch === git.branch;
+					return (
+						<button
+							type="button"
+							key={branch}
+							className="pop-i"
+							disabled={!current && elsewhere.has(branch)}
+							onClick={() => (current ? onPick({ kind: "local" }) : onBranch({ kind: "switch", branch }))}
+						>
+							<GitBranch size={15} strokeWidth={1.7} aria-hidden="true" />
+							<span className="grow ell">{branch}</span>
+							{!current && elsewhere.has(branch) && <span className="faint xs">{t("home.inWorktree")}</span>}
+							{current && location.kind === "local" && (
+								<Check className="ok" size={15} strokeWidth={2} aria-hidden="true" />
+							)}
+						</button>
+					);
+				})}
+			</div>
+			<hr className="pop-sep" />
+			<button type="button" className="pop-i" onClick={() => setStep({ kind: "branch-name" })}>
+				<Plus size={15} strokeWidth={1.7} aria-hidden="true" />
+				<span className="grow">{t("home.newBranch")}</span>
 			</button>
 			<button type="button" className="pop-i" onClick={() => setStep({ kind: "worktree-name" })}>
+				<FolderGit2 size={15} strokeWidth={1.7} aria-hidden="true" />
 				<span className="grow">{t("home.newWorktree")}</span>
 				<span className="faint xs mono">.diffra/worktrees/&lt;name&gt;</span>
 			</button>
 			<button type="button" className="pop-i" onClick={() => setStep({ kind: "existing" })}>
+				<FolderGit2 size={15} strokeWidth={1.7} aria-hidden="true" />
 				<span className="grow">{t("home.existingWorktree")}</span>
 			</button>
 			<button type="button" className="pop-i" onClick={() => setStep({ kind: "pull-request" })}>
+				<GitPullRequest size={15} strokeWidth={1.7} aria-hidden="true" />
 				<span className="grow">{t("home.pullRequestItem")}</span>
 				<span className="faint xs">{t("home.pullRequestShort")}</span>
 			</button>
@@ -405,16 +469,17 @@ function LocationPicker({
 }
 
 const LOCATION_ICONS = {
-	local: Monitor,
+	local: GitBranch,
 	"new-worktree": FolderGit2,
 	worktree: FolderGit2,
 	"pull-request": GitPullRequest,
-} satisfies Record<RunLocation["kind"], typeof Monitor>;
+} satisfies Record<RunLocation["kind"], typeof GitBranch>;
 
-function locationLabel(location: RunLocation, t: ReturnType<typeof useT>): string {
+// What the branch control reads: the folder's branch when the session runs in the folder itself.
+function locationLabel(location: RunLocation, branch: string, t: ReturnType<typeof useT>): string {
 	switch (location.kind) {
 		case "local":
-			return t("home.local");
+			return branch;
 		case "new-worktree":
 			return t("home.newWorktreeNamed", { name: location.name });
 		case "worktree":

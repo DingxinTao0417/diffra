@@ -51,6 +51,7 @@ export function Composer({
 	queue,
 	model,
 	approval,
+	where = null,
 	dock,
 	goal = null,
 	onGoal,
@@ -73,6 +74,8 @@ export function Composer({
 	model: ModelControl | null;
 	/** The session's approval mode; null on the new-session page, where the default mode applies. */
 	approval: ApprovalControls | null;
+	/** The new-session page's controls for where the session runs, in the bar after the approval mode. */
+	where?: ReactElement | null;
 	/** What docks above the box (an approval, an extension's question); the box waits while it is there. */
 	dock: ReactElement | null;
 	/** The goal bar, over the box; null without a goal. */
@@ -138,11 +141,14 @@ export function Composer({
 
 	useEffect(() => onTyped?.(text), [text, onTyped]);
 
-	// A mention goes at the end of what is typed, with a space after it, and the box takes the focus to go on.
+	// A mention goes at the end of what is typed, with a space after it, and the box takes the focus to go on. A lone
+	// `@` gets no space and the caret after it, so the list of files opens for the user to pick one.
 	useEffect(() => {
 		if (!inserted) return;
 		pendingCaret.current = Number.MAX_SAFE_INTEGER;
-		setText((current) => `${current}${current === "" || /\s$/.test(current) ? "" : " "}${inserted.text} `);
+		setCaret(Number.MAX_SAFE_INTEGER);
+		const after = inserted.text === "@" ? "" : " ";
+		setText((current) => `${current}${current === "" || /\s$/.test(current) ? "" : " "}${inserted.text}${after}`);
 		input.current?.focus();
 	}, [inserted]);
 
@@ -410,6 +416,7 @@ export function Composer({
 								</button>
 							)}
 							{approval && <ApprovalControl controls={approval} />}
+							{where}
 							{starting ? (
 								<output className="row g4 grow xs muted">
 									<span className="spin" aria-hidden="true" />

@@ -48,14 +48,14 @@ const WARMING_KEYS: Record<CacheWarming, StringKey> = {
 
 /** "Cache warming: Idle too · next refresh in 3m · saves ~$0.21", as of `now`. */
 export function cacheWarmingText(warming: SessionUsage["cacheWarming"], now: number, t: Translate): string {
-	const parts = [t("monitor.cacheWarming", { mode: t(WARMING_KEYS[warming.mode]) })];
+	const parts = [t("overview.cacheWarming", { mode: t(WARMING_KEYS[warming.mode]) })];
 	const state = warming.state;
 	if (state.kind === "scheduled") {
-		parts.push(t("monitor.nextRefresh", { time: duration(Math.max(0, state.at - now), t) }));
+		parts.push(t("overview.nextRefresh", { time: duration(Math.max(0, state.at - now), t) }));
 	}
-	if (state.kind === "refreshing") parts.push(t("monitor.refreshing"));
+	if (state.kind === "refreshing") parts.push(t("overview.refreshing"));
 	if (state.kind !== "inactive" && state.savings !== null && state.savings > 0) {
-		parts.push(t("monitor.saves", { amount: `$${state.savings.toFixed(2)}` }));
+		parts.push(t("overview.saves", { amount: `$${state.savings.toFixed(2)}` }));
 	}
 	if (state.kind === "inactive" && state.reason) parts.push(state.reason);
 	return parts.join(" · ");

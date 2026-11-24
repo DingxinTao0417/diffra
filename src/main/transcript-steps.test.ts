@@ -71,7 +71,18 @@ describe("startStep", () => {
 				},
 				CWD,
 			),
-		).toEqual({ kind: "tasks", inProgress: 1, pending: 2, done: 1 });
+		).toEqual({
+			kind: "tasks",
+			inProgress: 1,
+			pending: 2,
+			done: 1,
+			tasks: [
+				{ text: "a", status: "in-progress" },
+				{ text: "b", status: "pending" },
+				{ text: "c", status: "pending" },
+				{ text: "d", status: "done" },
+			],
+		});
 		expect(startStep("lsp", { operation: "findReferences", query: "createAgentSession" }, CWD)).toEqual({
 			kind: "code",
 			operation: "findReferences",
@@ -150,6 +161,7 @@ describe("startStep", () => {
 			inProgress: 0,
 			pending: 0,
 			done: 0,
+			tasks: [],
 		});
 		expect(startStep("deploy", null, CWD)).toEqual({ kind: "other", name: "deploy", summary: "" });
 	});

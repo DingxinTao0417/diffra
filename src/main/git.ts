@@ -1,4 +1,5 @@
-// Runs git in a workspace folder: the branch under the message box, its worktrees, and new worktrees
+// Runs git in a workspace folder: the branch under the message box with the local branches to switch to, a new
+// branch, its worktrees, and new worktrees
 // for a session, including one on a pull request's branch; for Settings › Worktrees, the repository's worktrees with
 // their changes, and removing one. Every call has a time limit.
 import { execFile } from "node:child_process";
@@ -10,20 +11,36 @@ import { samePath } from "./paths.ts";
 
 const TIMEOUT_MS = 60_000;
 
-/** The folder's branch (the short commit when detached) and its other worktrees; no branch outside a repository. */
+/**
+ * The folder's branch (the short commit when detached), its local branches and its other worktrees; no branch
+ * outside a repository.
+ */
 export async function readWorkspaceGit(folder: string): Promise<WorkspaceGit> {
 	let branch: string;
 	try {
 		branch = await git(folder, ["rev-parse", "--abbrev-ref", "HEAD"]);
 	} catch {
-		return { branch: null, worktrees: [] };
+		return { branch: null, branches: [], worktrees: [] };
 	}
 	if (branch === "HEAD") branch = await git(folder, ["rev-parse", "--short", "HEAD"]);
 	const own = samePath(folder);
 	const worktrees = parseWorktrees(await git(folder, ["worktree", "list", "--porcelain"])).filter(
 		(worktree) => !own(worktree.path),
 	);
-	return { branch, worktrees };
+	const branches = (await git(folder, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]))
+		.split("\n")
+		.filter((name) => name !== "");
+	return { branch, branches, worktrees };
+}
+
+/** Checks a local branch out in the folder; git refuses when that would lose changes, and its message is the error. */
+export async function switchBranch(folder: string, branch: string): Promise<void> {
+	await git(folder, ["switch", branch]);
+}
+
+/** Makes a branch from the folder's HEAD and checks it out; changes that are not committed come along. */
+export async function createBranch(folder: string, name: string): Promise<void> {
+	await git(folder, ["switch", "-c", name]);
 }
 
 /** Creates `.diffra/worktrees/<name>` on a new branch `<name>` from the folder's HEAD and returns its path. */

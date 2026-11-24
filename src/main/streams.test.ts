@@ -126,7 +126,7 @@ describe("Stream", () => {
 			decisions: [],
 			approval: { mode: "yolo" as const, prePlanMode: null, trusted: true },
 			movedTo: null,
-			panel: { shown: false, panes: [], active: null, unseen: [], poppedOut: false },
+			panel: { shown: false, tabs: [], active: null, unseen: [], poppedOut: false },
 			statuses: [],
 			widgets: [],
 			commands: [],
@@ -134,9 +134,10 @@ describe("Stream", () => {
 			comments: [],
 			terminals: { tabs: [], active: null, unseen: [] },
 			browser: { tabs: [], active: null, servers: [], launch: { kind: "missing" as const } },
-			files: { file: null, pointed: null },
+			files: { open: [] },
 			goal: { kind: "none" as const },
 			loops: { kind: "off" as const, reason: "extension" as const },
+			sources: [],
 		};
 		const stream = new Stream("session", "s-1", () => snapshot);
 		const a = target(1);

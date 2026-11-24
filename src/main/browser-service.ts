@@ -41,11 +41,11 @@ export interface BrowserSessionContext {
 	devServers: DevServers;
 	/** Asks the user in the decision area whether Diffra may open a page of a site the workspace has not allowed. */
 	askSite(url: string, site: string, signal: AbortSignal | undefined): Promise<"once" | "always" | "deny">;
-	/** Diffra shows the Browser pane, as `show_pane` does: behind the pane on screen, with a dot. */
-	showPane(): void;
-	/** Opens the Terminal pane at a tab, such as a dev server's. */
+	/** Diffra shows a tab in the panel, as `show_pane` does: behind the tab on screen, with a dot. */
+	showTab(tabId: string): void;
+	/** Shows a terminal tab in the panel, such as a dev server's. */
 	showTerminalTab(tabId: string): void;
-	/** Whether the user has the Browser pane on screen: a tab Diffra opens then waits behind the one shown. */
+	/** Whether the user has a browser tab on screen: a tab Diffra opens then waits behind the one shown. */
 	watching(): boolean;
 	onChange(state: BrowserState): void;
 	onLog(tabId: string, event: BrowserLogEvent): void;
@@ -331,7 +331,7 @@ export class BrowserService {
 		await this.use(tab, t("browser.activity.open", { url: url.host + url.pathname }), signal);
 		// Diffra's tab shows unless the user has another tab of the pane on screen.
 		if (this.active === null || !this.session.watching()) this.active = tab.state.id;
-		this.session.showPane();
+		this.session.showTab(tab.state.id);
 		this.layout();
 		this.changed();
 		const finished = await this.load(tab, url.href);

@@ -1,6 +1,7 @@
-// The Files pane end to end, in the test's own project folder: the shortcut, the tree with git's status and the
-// ignored files dimmed, folders that open as needed, name search, a file highlighted; Files at a line from a step's
-// file link, a path in a reply and Diffra's show_pane (offered, not shown, while the user reads another file); a path
+// The panel's Files tab and file tabs end to end, in the test's own project folder: the shortcut, the tree with
+// git's status and the ignored files dimmed, folders that open as needed, name search, a file highlighted in its own
+// tab; a file at a line from a step's file link, a path in a reply and Diffra's show_pane (in a tab behind the one on
+// screen, with a dot); a path
 // outside the folder refused; Mention, Copy path, Reveal and Open in editor (recorded, never started), also from the
 // Changes pane, and a terminal editor (the test entry's fake nano) in a Terminal tab; image, PDF, large and binary
 // files; "Diffra just edited this file" and a file reloading when it changes on disk; a palette file result and a
@@ -9,7 +10,17 @@ import { realpathSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { copiedTexts, git, launch, revealedPaths, send, startedEditors, startSession, transcript } from "./helpers.ts";
+import {
+	copiedTexts,
+	git,
+	launch,
+	openPane,
+	revealedPaths,
+	send,
+	startedEditors,
+	startSession,
+	transcript,
+} from "./helpers.ts";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Side panel" });
 const files = (page: Page) => panel(page).getByRole("tabpanel", { name: "Files" });
@@ -19,7 +30,12 @@ const row = (page: Page, name: string) =>
 		.getByRole("listitem")
 		.filter({ hasText: new RegExp(`^[▸▾ ]*${name}`) });
 const entry = (page: Page, name: string) => tree(page).getByRole("button", { name, exact: true });
-const viewer = (page: Page) => files(page).locator(".fview");
+const strip = (page: Page) => panel(page).getByRole("tablist", { name: "Tabs" });
+const tab = (page: Page, name: string | RegExp) => strip(page).getByRole("tab", { name, exact: true });
+// A file's own tab: the viewer.
+const viewer = (page: Page) => panel(page).getByRole("tabpanel", { name: "File", exact: true }).locator(".fview");
+// Shows the tree again after a file took the panel.
+const showTree = (page: Page) => tab(page, "Files").click();
 const marked = (page: Page) => viewer(page).locator(".dl.hl");
 const shortcut = process.platform === "darwin" ? "Meta+Shift+E" : "Control+Shift+E";
 
@@ -50,9 +66,10 @@ test("opens with its shortcut: the tree with git's status and ignored files dimm
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 
 	await page.keyboard.press(shortcut);
-	await expect(panel(page).getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
-	await expect(files(page).getByText("Pick a file to read it here.")).toBeVisible();
-	await expect(tree(page).getByText("project", { exact: true })).toBeVisible();
+	await expect(tab(page, "Files")).toHaveAttribute("aria-selected", "true");
+	// The row under the strip names the folder, with Refresh, Search and Collapse all.
+	await expect(files(page).locator(".files-name")).toHaveText("project");
+	await expect(files(page).getByRole("button", { name: "Refresh" })).toBeVisible();
 	// Ignored entries are dimmed; new files carry git's status.
 	await expect(row(page, "node_modules")).toHaveClass(/faint/);
 	await expect(row(page, ".env.local")).toHaveClass(/faint/);
@@ -67,32 +84,48 @@ test("opens with its shortcut: the tree with git's status and ignored files dimm
 	await entry(page, "node_modules").click();
 	await expect(row(page, "left-pad")).toHaveClass(/faint/);
 
+	// A file opens in a tab of its own, named after it.
 	await entry(page, "todo.js").click();
+	await expect(tab(page, "todo.js")).toHaveAttribute("aria-selected", "true");
 	await expect(viewer(page).getByText("src/todo.js", { exact: true })).toBeVisible();
 	await expect(viewer(page).getByText("read only")).toBeVisible();
 	await expect(viewer(page).locator(".dl", { hasText: "export const line12 = 12;" })).toBeVisible();
 	// shiki colors the code once it is ready.
 	await expect(viewer(page).locator(".dl span[style]").first()).toBeVisible();
+	await showTree(page);
 	await expect(entry(page, "todo.js")).toHaveAttribute("aria-current", "true");
+	// Refresh reads the open folders again.
+	writeFileSync(join(project, "src", "late.js"), "export {};\n");
+	await files(page).getByRole("button", { name: "Refresh" }).click();
+	await expect(entry(page, "late.js")).toBeVisible();
 
-	// Name search takes the tree's place while it has text; Enter opens the first file.
+	// Search takes the path's place; name search takes the tree's place while it has text; Enter opens the first file.
 	const search = files(page).getByRole("textbox", { name: "Search files" });
+	await expect(search).toBeHidden();
+	await files(page).getByRole("button", { name: "Search file names" }).click();
+	await expect(search).toBeFocused();
 	await search.fill("store");
 	const results = files(page).getByRole("list", { name: "Files whose names match" });
 	await expect(results.getByRole("button", { name: /store\.js/ })).toBeVisible();
 	await search.press("Enter");
+	await expect(tab(page, "store.js")).toHaveAttribute("aria-selected", "true");
 	await expect(viewer(page).getByText("src/store.js", { exact: true })).toBeVisible();
+	await showTree(page);
 	await search.fill("nothing-like-it");
 	await expect(results.getByText("No file names match.")).toBeVisible();
 	await search.press("Escape");
 	await expect(tree(page)).toBeVisible();
+	// Escape on the empty search puts the path back.
+	await search.press("Escape");
+	await expect(search).toBeHidden();
+	await expect(files(page).locator(".files-name")).toHaveText("project");
 	await files(page).getByRole("button", { name: "Collapse all" }).click();
 	await expect(entry(page, "src")).toHaveAttribute("aria-expanded", "false");
 	expect(errors).toEqual([]);
 	await close();
 });
 
-test("opens Files at a line from a step's file, a path in a reply and show_pane, and refuses a path outside the folder", async () => {
+test("opens a file at a line from a step's file, a path in a reply and show_pane, and refuses a path outside the folder", async () => {
 	const { page, dir, project, errors, close } = await launch();
 	await writeProject(project, { "src/todo.js": `${TODO}\n` });
 	writeFileSync(join(dir, "outside.txt"), "not for the pane");
@@ -102,7 +135,8 @@ test("opens Files at a line from a step's file, a path in a reply and show_pane,
 	// The step's row still opens in place; its file is a link of its own.
 	await expect(transcript(page).getByRole("button", { name: /^Read\s*todo\.js$/ })).toBeVisible();
 	await transcript(page).getByRole("button", { name: "todo.js", exact: true }).click();
-	await expect(panel(page).getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+	await expect(tab(page, "todo.js")).toHaveAttribute("aria-selected", "true");
+	await expect(tab(page, "todo.js")).toHaveAttribute("title", "src/todo.js");
 	await expect(viewer(page).getByText("src/todo.js", { exact: true })).toBeVisible();
 
 	// A path in a reply opens at its line, marked and scrolled to.
@@ -115,26 +149,32 @@ test("opens Files at a line from a step's file, a path in a reply and show_pane,
 	await expect(marked(page)).toHaveCount(2);
 	await expect(marked(page).first()).toContainText("line26");
 
-	// While the user reads a file here, the file Diffra shows is offered instead of replacing it.
+	// The file Diffra shows is the one on screen: its tab marks Diffra's line; the file gets no second tab.
 	await send(page, "show-file src/todo.js 20");
-	const pointed = files(page).getByText("Diffra points to src/todo.js:20");
-	await expect(pointed).toBeVisible();
-	await expect(marked(page).first()).toContainText("line26");
-	await files(page).getByRole("button", { name: "Show", exact: true }).click();
-	await expect(pointed).toBeHidden();
 	await expect(marked(page)).toHaveCount(1);
 	await expect(marked(page)).toContainText("export const line20 = 20;");
-	// With another pane on screen, the file shows in Files behind it, with a dot.
-	await panel(page).getByRole("tab", { name: "Monitor" }).click();
+	await expect(strip(page).getByRole("tab")).toHaveCount(1);
+	// Another file Diffra shows never takes the user's file off the screen: it opens in a tab behind it, with a dot.
 	await send(page, "show-file hello.txt 1");
 	await expect(transcript(page).getByText(/The Files pane shows hello\.txt at line 1/)).toBeVisible();
-	await expect(panel(page).getByRole("tab", { name: "Monitor" })).toHaveAttribute("aria-selected", "true");
-	await expect(
-		panel(page).getByRole("tab", { name: "Files" }).getByRole("img", { name: "Opened by Diffra" }),
-	).toBeVisible();
-	await panel(page).getByRole("tab", { name: "Files" }).click();
+	await expect(tab(page, "todo.js")).toHaveAttribute("aria-selected", "true");
+	await expect(viewer(page).getByText("src/todo.js", { exact: true })).toBeVisible();
+	const shown = strip(page).getByRole("tab", { name: /^hello\.txt/ });
+	await expect(shown.getByRole("img", { name: "Opened by Diffra" })).toBeVisible();
+	await shown.click();
+	await expect(shown.getByRole("img", { name: "Opened by Diffra" })).toBeHidden();
 	await expect(viewer(page).getByText("hello.txt", { exact: true })).toBeVisible();
 	await expect(marked(page)).toContainText("hello from the file");
+	// With a tab of another kind on screen it waits behind that one too.
+	await openPane(page, "Side task");
+	await send(page, "show-file src/todo.js 3");
+	await expect(tab(page, "Side task")).toHaveAttribute("aria-selected", "true");
+	await expect(
+		strip(page)
+			.getByRole("tab", { name: /^todo\.js/ })
+			.getByRole("img"),
+	).toBeVisible();
+	await tab(page, "hello.txt").click();
 
 	// Outside the session's folder: show_pane fails, a link says why, and Files keeps its file.
 	await send(page, "show-file ../outside.txt");
@@ -211,9 +251,8 @@ test("opens a terminal editor in a Terminal tab of the session", async () => {
 	await expect(page.getByRole("menu").getByText(/fake-editor\/nano' · in a Terminal tab$/)).toBeVisible();
 	await page.keyboard.press("Escape");
 	await viewer(page).getByRole("button", { name: "Open in editor", exact: true }).click();
-	await expect(panel(page).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
+	await expect(tab(page, "nano")).toHaveAttribute("aria-selected", "true");
 	const terminal = panel(page).getByRole("tabpanel", { name: "Terminal" });
-	await expect(terminal.getByRole("tab", { name: "nano" })).toHaveAttribute("aria-selected", "true");
 	await expect(terminal.locator(".xterm-rows")).toContainText("fake nano: +1");
 	await expect(terminal.locator(".xterm-rows")).toContainText("hello.txt");
 	expect(await startedEditors(app)).toEqual([]);
@@ -243,6 +282,7 @@ test("previews an image and a PDF, shows the first 2,000 lines of a large file, 
 	await entry(page, "shot.png").click();
 	await expect(viewer(page).getByRole("img", { name: "docs/shot.png" })).toBeVisible();
 	await expect(viewer(page).getByText(/^image · \d+ B$/)).toBeVisible();
+	await showTree(page);
 	await entry(page, "manual.pdf").click();
 	const pdf = viewer(page).locator('iframe[title="docs/manual.pdf"]');
 	await expect(pdf).toBeVisible();
@@ -251,6 +291,7 @@ test("previews an image and a PDF, shows the first 2,000 lines of a large file, 
 	await expect(page.getByRole("menuitem", { name: "Open with the default app" })).toBeVisible();
 	await page.keyboard.press("Escape");
 
+	await showTree(page);
 	await entry(page, "dist").click();
 	await entry(page, "bundle.js").click();
 	await expect(viewer(page).getByText("Too large to preview here.")).toBeVisible();
@@ -259,6 +300,7 @@ test("previews an image and a PDF, shows the first 2,000 lines of a large file, 
 	await expect(viewer(page).locator(".dl", { hasText: "var a2000 = 2000;" })).toHaveCount(0);
 	await expect(viewer(page).getByText(/^The first 2,000 lines/)).toBeAttached();
 
+	await showTree(page);
 	await entry(page, "bin").click();
 	await entry(page, "tool.exe").click();
 	await expect(viewer(page).getByText(/^No preview: images and PDFs preview/)).toBeVisible();
@@ -277,8 +319,11 @@ test("says Diffra just edited the file, and reloads the file and the tree when t
 
 	writeFileSync(join(project, "hello.txt"), "changed on disk");
 	await expect(viewer(page).getByText("changed on disk")).toBeVisible();
+	// The tree follows the folder while it shows.
+	await showTree(page);
 	writeFileSync(join(project, "new.txt"), "new");
 	await expect(entry(page, "new.txt")).toBeVisible();
+	await tab(page, "hello.txt").click();
 
 	await send(page, "edit hello.txt changed edited");
 	await expect(viewer(page).getByText("edited on disk")).toBeVisible();
@@ -286,19 +331,19 @@ test("says Diffra just edited the file, and reloads the file and the tree when t
 	await expect(viewer(page).getByText("changed", { exact: true })).toBeVisible();
 	await viewer(page).getByRole("button", { name: "See the change" }).click();
 	await expect(panel(page).getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true");
-	await panel(page).getByRole("tab", { name: "Files" }).click();
+	await tab(page, "hello.txt").click();
 	await viewer(page).getByRole("button", { name: "Dismiss" }).click();
 	await expect(viewer(page).getByText("Diffra just edited this file.")).toBeHidden();
 	expect(errors).toEqual([]);
 	await close();
 });
 
-test("opens a palette file result and a turn's document in Files", async () => {
+test("opens a palette file result and a turn's document in tabs of the panel", async () => {
 	const { app, page, errors, close } = await launch();
 	await startSession(page, "write notes.md");
 	const output = transcript(page).getByRole("region", { name: "Output: notes.md" });
 	await output.getByRole("button", { name: "Open" }).click();
-	await expect(panel(page).getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+	await expect(tab(page, "notes.md")).toHaveAttribute("aria-selected", "true");
 	await expect(viewer(page).getByText("notes.md", { exact: true })).toBeVisible();
 	await expect(viewer(page).getByText("written by the agent")).toBeVisible();
 
@@ -307,6 +352,7 @@ test("opens a palette file result and a turn's document in Files", async () => {
 	await palette.getByRole("textbox", { name: "Search sessions and files" }).fill("hello");
 	await palette.getByRole("option", { name: /hello\.txt/ }).click();
 	await expect(palette).toBeHidden();
+	await expect(tab(page, "hello.txt")).toHaveAttribute("aria-selected", "true");
 	await expect(viewer(page).getByText("hello.txt", { exact: true })).toBeVisible();
 	// Neither went to the system: nothing was opened or shown in the file manager.
 	expect(await app.evaluate(() => (globalThis as { diffraE2eOpenedPaths?: string[] }).diffraE2eOpenedPaths)).toEqual(

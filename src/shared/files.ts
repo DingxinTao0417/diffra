@@ -1,6 +1,6 @@
-// The Files pane of one session: the session folder's tree with git status, a read-only viewer, and the file the
-// viewer shows. Main keeps that file (and one Diffra pointed to while the user read another) per session and sends
-// it in the session stream, so a popped-out panel and the session's windows stay in step; the folder's changes on
+// The files of one session's panel: the session folder's tree with git status in the Files tab, and a read-only
+// viewer for each open file, in a tab of its own. Main keeps the open files with the lines each marks per session
+// and sends them in the session stream, so a popped-out panel and the session's windows stay in step; the folder's changes on
 // disk have a `files` stream of their own, which main watches only while a window follows it. Also here: how the
 // transcript, the palette and a turn's documents pick what Files opens.
 import type { FileStatus } from "./changes.ts";
@@ -21,10 +21,9 @@ export interface FileTarget {
 	seq: number;
 }
 
-/** The viewer's file, and a file Diffra pointed to while the user had another one on screen, which the pane offers. */
+/** The files open in tabs of the panel, each once, with the lines it marks. */
 export interface FilesState {
-	file: FileTarget | null;
-	pointed: FileTarget | null;
+	open: FileTarget[];
 }
 
 /** An entry of a folder in the tree; `path` is relative to the session's folder, with forward slashes. */

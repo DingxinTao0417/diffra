@@ -3,7 +3,7 @@
 // trusted projects only and reads as a warning; a session the CLI left in `auto-edit` reads as Ask with edits
 // allowed. In plan mode it shows the tier approving a plan returns to; picking a tier ends plan mode.
 import { Check, ChevronDown, Hand, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { APPROVAL_TIERS, type ApprovalState, type ApprovalTier } from "../../shared/decisions.ts";
 import { useActions } from "../actions.tsx";
 import { MODE_KEYS, TIER_HELP_KEYS } from "../decision/approval-text.ts";
@@ -18,7 +18,11 @@ export interface ApprovalControls {
 	leavePlan(): void;
 }
 
-const TIER_ICONS = { default: Hand, auto: ShieldCheck, yolo: ShieldAlert } satisfies Record<ApprovalTier, typeof Hand>;
+/** Each tier's icon, in the control, its menu and the overview card. */
+export const TIER_ICONS = { default: Hand, auto: ShieldCheck, yolo: ShieldAlert } satisfies Record<
+	ApprovalTier,
+	typeof Hand
+>;
 
 export function ApprovalControl({ controls }: { controls: ApprovalControls }) {
 	const t = useT();
@@ -29,6 +33,9 @@ export function ApprovalControl({ controls }: { controls: ApprovalControls }) {
 	const tier = tierOf(shown);
 	const label = t(MODE_KEYS[shown]) + (shown === "auto-edit" ? ` · ${t("mode.editsAllowed")}` : "");
 	const close = () => setAnchor(null);
+	// The menu closes itself when the mouse goes down outside it, the control included: the click that follows
+	// must not open it again. Noted on pointerdown, which comes before the mousedown that closes the menu.
+	const closing = useRef(false);
 	const TierIcon = TIER_ICONS[tier];
 	return (
 		<>
@@ -38,7 +45,13 @@ export function ApprovalControl({ controls }: { controls: ApprovalControls }) {
 				aria-haspopup="menu"
 				aria-expanded={anchor !== null}
 				aria-label={t("composer.approval", { mode: label })}
-				onClick={(event) => setAnchor({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })}
+				onPointerDown={() => {
+					closing.current = anchor !== null;
+				}}
+				onClick={(event) => {
+					if (!closing.current) setAnchor({ kind: "below", rect: event.currentTarget.getBoundingClientRect() });
+					closing.current = false;
+				}}
 			>
 				<TierIcon size={15} strokeWidth={1.7} aria-hidden="true" />
 				{label}
@@ -94,6 +107,6 @@ export function ApprovalControl({ controls }: { controls: ApprovalControls }) {
 }
 
 // Modes the desktop does not offer count as the tier they behave closest to.
-function tierOf(mode: ApprovalState["mode"]): ApprovalTier {
+export function tierOf(mode: ApprovalState["mode"]): ApprovalTier {
 	return mode === "auto" || mode === "yolo" ? mode : "default";
 }

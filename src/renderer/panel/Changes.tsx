@@ -110,7 +110,7 @@ export function ChangesPane({ sessionId, snapshot, host }: PaneProps) {
 		};
 	}, [sessionId, scope, path, diffKey, read, host]);
 
-	// Monitor's "Commit or push…" asks for the commit dialog.
+	// The overview card's "Commit or push…" asks for the commit dialog.
 	useEffect(() => {
 		if (!view.commitAsked || read?.kind !== "repo") return;
 		updateChangesView(sessionId, (old) => ({ ...old, commitAsked: false }));
@@ -203,7 +203,7 @@ export function ChangesPane({ sessionId, snapshot, host }: PaneProps) {
 				<ScopeChip sessionId={sessionId} scope={scope} repo={repo} onScope={setScope} host={host} />
 				{fileCount > 0 && (
 					<span className="xs muted">
-						{fileCount === 1 ? t("monitor.oneFile") : t("monitor.files", { count: String(fileCount) })} ·{" "}
+						{fileCount === 1 ? t("changes.oneFile") : t("changes.fileCount", { count: String(fileCount) })} ·{" "}
 						<span className="ok">+{added}</span> <span className="err">−{removed}</span>
 					</span>
 				)}
@@ -521,7 +521,7 @@ function ScopeChip({
 	const now = useNow(false);
 	const { counts } = repo;
 	const fileCount = (count: number) =>
-		count === 1 ? t("monitor.oneFile") : t("monitor.files", { count: String(count) });
+		count === 1 ? t("changes.oneFile") : t("changes.fileCount", { count: String(count) });
 	const choice = (next: ChangeScope, detail: string | undefined, disabled = false): MenuEntry => ({
 		kind: "item",
 		label: scopeName(next, repo.defaultBranch, t),

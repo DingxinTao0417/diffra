@@ -313,8 +313,8 @@ export class TerminalService {
 		this.changed();
 	}
 
-	/** Shows a background command's tab, opening it again when it was closed. */
-	showCommand(commandId: string): void {
+	/** Shows a background command's tab, opening it again when it was closed; returns the tab's id. */
+	showCommand(commandId: string): string {
 		const command = this.commands.get(commandId);
 		if (!command) throw new Error(`No background command ${commandId}.`);
 		const id = commandTabId(commandId);
@@ -322,6 +322,7 @@ export class TerminalService {
 		this.active = id;
 		this.unseen = this.unseen.filter((other) => other !== id);
 		this.changed();
+		return id;
 	}
 
 	/**

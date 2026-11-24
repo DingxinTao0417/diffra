@@ -1,5 +1,5 @@
-/* The session's body (the transcript or a subagent's view, next to the right panel), the panel's frame (tabs,
-   ＋, pop-out, the edge that resizes it), and its panes: Monitor, Plan, Side task, Terminal. */
+/* The session's body (the transcript or a subagent's view, next to the right panel), the panel's frame (the strip
+   of tabs, ＋, Maximize, pop-out, the edge that resizes it), and its panes: Plan, Side task, Terminal, Browser. */
 .session-body {
 	display: flex;
 	flex: 1 1 auto;
@@ -10,6 +10,10 @@
 	min-width: 360px;
 	display: flex;
 	flex-direction: column;
+}
+/* The panel covers the conversation while its Maximize is on. */
+.session-main.covered {
+	display: none;
 }
 .titlebar-text .row {
 	gap: 4px;
@@ -35,7 +39,8 @@
 	border-left: 1px solid var(--border);
 	background: var(--panel);
 }
-.pane.windowed {
+.pane.windowed,
+.pane.covering {
 	flex: 1 1 auto;
 	max-width: none;
 	border-left: 0;
@@ -54,21 +59,49 @@
 	background: var(--accent-bg);
 	outline: none;
 }
+/* The strip: the tabs scroll sideways inside it; ＋ and the icons at its right end stay put. The row under it is
+   the shown tab's own bar, which draws the line under both. */
 .rtabs {
 	display: flex;
 	align-items: center;
-	gap: 2px;
+	gap: 4px;
 	flex: none;
-	padding: 6px 8px;
-	border-bottom: 1px solid var(--border);
-	overflow: hidden;
+	height: 42px;
+	padding: 0 8px;
 }
-.rtabs .btn.icon {
+.rtabs-list {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.rtabs-btn {
 	width: 26px;
 	height: 26px;
 	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--muted);
+	cursor: pointer;
+}
+.rtabs-btn:not(:disabled):hover,
+.rtabs-btn[aria-pressed="true"] {
+	background: var(--hover);
+	color: var(--text);
+}
+.rtabs-btn:disabled {
+	opacity: 0.4;
+	cursor: default;
 }
 .ptab {
+	position: relative;
 	display: inline-flex;
 	align-items: center;
 	flex: none;
@@ -110,10 +143,63 @@
 	width: 6px;
 	height: 6px;
 }
+.rtabs-list .ptab {
+	max-width: 190px;
+}
+/* A thin line between two tabs at rest, as between the reference's tabs. */
+.rtabs-list .ptab + .ptab::before {
+	content: "";
+	position: absolute;
+	left: -2px;
+	top: 7px;
+	bottom: 7px;
+	width: 1px;
+	background: var(--border);
+}
+.rtabs-list .ptab.on::before,
+.rtabs-list .ptab.on + .ptab::before,
+.rtabs-list .ptab:hover::before,
+.rtabs-list .ptab:hover + .ptab::before {
+	background: none;
+}
+.rtabs-list .ptab button[role="tab"] {
+	min-width: 0;
+	padding: 0 4px 0 9px;
+	font-weight: 480;
+}
+.rtabs-list .ptab svg {
+	flex: none;
+}
+/* The close button keeps its room on every tab and shows on the one shown or pointed at. */
+.rtabs-list .ptab .ptab-x {
+	width: 20px;
+	height: 20px;
+	flex: none;
+	justify-content: center;
+	margin-right: 4px;
+	padding: 0;
+	border-radius: 4px;
+	visibility: hidden;
+}
+.rtabs-list .ptab.on .ptab-x,
+.rtabs-list .ptab:hover .ptab-x,
+.rtabs-list .ptab:focus-within .ptab-x {
+	visibility: visible;
+}
+.rtabs-list .ptab .ptab-x:hover {
+	background: var(--hover);
+}
 .pane-body {
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
+}
+.pane-empty {
+	margin: auto;
+	max-width: 340px;
+	padding: 24px;
+	font-size: 12.5px;
+	text-align: center;
 }
 .pop-check {
 	width: 12px;
@@ -126,51 +212,7 @@
 	font-size: 12px;
 }
 
-/* Monitor and Plan */
-.mon {
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-	padding: 14px;
-}
-.mon-s {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-}
-.mon-i {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-height: 26px;
-	font-size: 12.5px;
-}
-.mon-i.top {
-	align-items: flex-start;
-}
-.link-row {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	padding: 0 6px;
-	margin: 0 -6px;
-	border: 0;
-	border-radius: 6px;
-	background: none;
-	color: var(--text);
-	font-size: 12.5px;
-	text-align: left;
-	cursor: pointer;
-}
-.link-row:hover {
-	background: var(--accent-bg);
-}
-.ficon.small {
-	width: 24px;
-	height: 24px;
-	font-size: 10px;
-}
+/* Rows the overview card shares with the panes */
 .agent-dot.small {
 	width: 10px;
 	height: 10px;
@@ -282,11 +324,6 @@
 	height: 26px;
 	flex: none;
 }
-.btn.term-shell {
-	flex: none;
-	color: var(--faint);
-	font-size: 11.5px;
-}
 .term {
 	flex: 1 1 auto;
 	min-height: 0;
@@ -300,15 +337,6 @@
 /* xterm.css paints the viewport black; it shows past the last row when the rows do not fill the pane exactly. */
 .term .xterm .xterm-viewport {
 	background-color: var(--code);
-}
-.term-empty {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	gap: 10px;
-	color: var(--muted);
-	font-size: 12.5px;
 }
 .tool-f {
 	display: flex;
@@ -345,15 +373,23 @@
 .bnav {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
 	flex: none;
-	padding: 6px 8px;
+	height: 34px;
+	padding: 0 8px 4px;
 	border-bottom: 1px solid var(--border);
 }
 .bnav .input {
-	height: 30px;
+	height: 26px;
 	min-width: 0;
-	font-size: 12.5px;
+	font-size: 12px;
+}
+.bnav .bar-icon,
+.files-bar .bar-icon {
+	width: 28px;
+	height: 26px;
+	flex: none;
+	color: var(--muted);
 }
 .bbanner {
 	display: flex;

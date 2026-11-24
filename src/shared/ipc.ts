@@ -39,7 +39,7 @@ import {
 	THINKING_LEVELS,
 } from "./models.ts";
 import type { FolderChoice, ToolCheck } from "./onboarding.ts";
-import { BUILT_PANES, MAX_PANE_WIDTH, MIN_PANE_WIDTH, type PaneKind } from "./panes.ts";
+import { BUILT_PANES, MAX_PANE_WIDTH, MIN_PANE_WIDTH } from "./panes.ts";
 import type {
 	SessionEvent,
 	SessionSnapshot,
@@ -113,6 +113,9 @@ const WorkspaceLook = {
 	color: Type.String({ pattern: "^#[0-9A-Fa-f]{6}$" }),
 };
 
+// A branch name as git takes it on a command line: it cannot start with a dash, so it is never read as an option.
+const BranchName = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$" });
+
 /** Where a new session runs: the workspace folder, a new or existing git worktree, or a pull request's branch. */
 export const RunLocationSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("local") }),
@@ -177,10 +180,19 @@ const RepoPath = Type.String({ minLength: 1, maxLength: 4096 });
 const HunkId = Type.Union([Type.String({ pattern: "^[0-9a-f]{16}$" }), Type.Null()]);
 const LineNumber = Type.Integer({ minimum: 0 });
 const TerminalTab = Type.Object({ sessionId: Id, tabId: Id });
-const BrowserTabRef = Type.Object({ sessionId: Id, tabId: Id });
-const DevServerRef = Type.Object({ sessionId: Id, name: Type.String({ minLength: 1, maxLength: 100 }) });
 // A file the Files pane names, relative to the session's folder (or absolute); main resolves it inside the folder.
 const FilePath = Type.String({ minLength: 1, maxLength: 4096 });
+// A tab of the panel's strip; main checks that the session's panel has it.
+const PanelTabSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("terminal"), id: Id }),
+	Type.Object({ kind: Type.Literal("browser"), id: Id }),
+	Type.Object({ kind: Type.Literal("files") }),
+	Type.Object({ kind: Type.Literal("file"), path: FilePath }),
+	Type.Object({ kind: Type.Literal("changes") }),
+	Type.Object({ kind: Type.Literal("side-task") }),
+]);
+const BrowserTabRef = Type.Object({ sessionId: Id, tabId: Id });
+const DevServerRef = Type.Object({ sessionId: Id, name: Type.String({ minLength: 1, maxLength: 100 }) });
 // A folder of the tree; "" is the session's folder itself.
 const FolderPath = Type.String({ maxLength: 4096 });
 const FileRef = Type.Object({ sessionId: Id, path: FilePath });
@@ -314,6 +326,8 @@ export const requestSchemas = {
 	/** Makes a folder the one sessions without a folder start in; the earlier one keeps its sessions listed. */
 	"workspace.setDefaultFolder": Type.Object({ folder: Id }),
 	"workspace.git": Type.Object({ workspaceId: Id }),
+	"workspace.switchBranch": Type.Object({ workspaceId: Id, branch: BranchName }),
+	"workspace.createBranch": Type.Object({ workspaceId: Id, name: BranchName }),
 	/** The workspaces whose folders sessions would open untrusted, for the workspace picker's badge. */
 	"workspace.untrusted": Type.Object({}),
 	"trust.check": Type.Object({ folder: Id }),
@@ -351,7 +365,6 @@ export const requestSchemas = {
 	"session.import": Type.Object({ file: Id, workspaceId: Id }),
 	"session.details": SessionId,
 	"session.openFolder": SessionId,
-	"session.openWindow": SessionId,
 	"session.setModel": Type.Object({ sessionId: Id, model: ModelRefSchema }),
 	"session.answerDecision": Type.Object({ sessionId: Id, decisionId: Id, answer: DecisionAnswerSchema }),
 	/** Explains an open approval's tool call with the fast model, in the interface language. */
@@ -383,7 +396,7 @@ export const requestSchemas = {
 	}),
 	/** The `/` commands of a session: its extensions' commands, prompt templates and skills. */
 	"session.commands": SessionId,
-	/** The git branch of the session's folder, for Monitor; null outside a repository. */
+	/** The git branch of the session's folder, for the overview card; null outside a repository. */
 	"session.branch": SessionId,
 	/** Stops a background command of the session. */
 	"session.stopCommand": Type.Object({ sessionId: Id, commandId: Id }),
@@ -449,27 +462,30 @@ export const requestSchemas = {
 	"session.loops": SessionId,
 	/** Puts text (such as `@src/todo.js:19`) into the session's message box in the windows that show it. */
 	"session.mention": Type.Object({ sessionId: Id, text: Type.String({ minLength: 1, maxLength: 5000 }) }),
-	/** Opens a pane in the session's panel and shows it. */
+	/**
+	 * Shows a pane in the session's panel: the single tab of Files, Changes or Side task, opened when it is
+	 * not; the terminal or the page shown last, or a new one when the session has none.
+	 */
 	"panel.open": Type.Object({ sessionId: Id, pane: PaneSchema }),
-	"panel.close": Type.Object({ sessionId: Id, pane: PaneSchema }),
+	/** Shows a tab of the panel's strip. */
+	"panel.select": Type.Object({ sessionId: Id, tab: PanelTabSchema }),
+	/** Closes a tab: a terminal's shell ends, a page closes, a side task is forgotten. */
+	"panel.close": Type.Object({ sessionId: Id, tab: PanelTabSchema }),
 	/** Shows or hides the session's panel (Panel in the title bar); a popped-out panel's window closes. */
 	"panel.toggle": SessionId,
-	/** The user looked at a pane Diffra opened: its tab loses its dot. */
-	"panel.seen": Type.Object({ sessionId: Id, pane: PaneSchema }),
+	/** The user looked at a tab Diffra opened: it loses its dot. */
+	"panel.seen": Type.Object({ sessionId: Id, tab: PanelTabSchema }),
 	/** Moves the session's panel into a window of its own, or brings that window to the front. */
 	"panel.popOut": SessionId,
-	/** Keeps a pane's width, for every session. */
-	"panel.setWidth": Type.Object({
-		pane: PaneSchema,
-		width: Type.Integer({ minimum: MIN_PANE_WIDTH, maximum: MAX_PANE_WIDTH }),
-	}),
+	/** Keeps the panel's width, for every session. */
+	"panel.setWidth": Type.Object({ width: Type.Integer({ minimum: MIN_PANE_WIDTH, maximum: MAX_PANE_WIDTH }) }),
 	/** Asks the session's side task a question; the first one starts it from a copy of the conversation. */
 	"side.send": Type.Object({ sessionId: Id, text: Type.String({ minLength: 1, maxLength: 100_000 }) }),
 	/** Ends the session's side task and forgets it. */
 	"side.clear": SessionId,
 	/** The shells a terminal tab can run on this machine, the session's own first. */
 	"terminal.shells": SessionId,
-	/** Opens a terminal tab in the session's folder with a shell, or with the session's shell when null. */
+	/** Opens a terminal tab in the session's folder with a shell, or with the session's shell when null, and shows it. */
 	"terminal.open": Type.Object({ sessionId: Id, shell: Type.Union([Type.Enum([...SHELL_KINDS]), Type.Null()]) }),
 	/** Opens the Terminal pane at a new tab that runs `gh auth login`. */
 	"terminal.signInGh": SessionId,
@@ -481,10 +497,6 @@ export const requestSchemas = {
 		cols: Type.Integer({ minimum: 2, maximum: 1000 }),
 		rows: Type.Integer({ minimum: 1, maximum: 500 }),
 	}),
-	/** Shows a tab in the pane; a tab Diffra started loses its dot. */
-	"terminal.select": TerminalTab,
-	/** Ends a shell tab's process, or closes a background command's tab (the command keeps running). */
-	"terminal.close": TerminalTab,
 	/** Clears a shell tab's screen and what main keeps of its output. */
 	"terminal.clear": TerminalTab,
 	/** Opens the Terminal pane at a background command's read-only tab. */
@@ -494,7 +506,6 @@ export const requestSchemas = {
 	/** Opens a new tab at its start page and shows it. */
 	"browser.newTab": SessionId,
 	"browser.select": BrowserTabRef,
-	"browser.close": BrowserTabRef,
 	/** Opens what the address bar holds in a tab: a web address, with or without `http://`. */
 	"browser.navigate": Type.Object({
 		sessionId: Id,
@@ -572,10 +583,8 @@ export const requestSchemas = {
 	"files.read": Type.Object({ sessionId: Id, path: FilePath, head: Type.Boolean() }),
 	/** Files of the session's folder whose path contains the query, file name matches first. */
 	"files.search": Type.Object({ sessionId: Id, query: Type.String({ maxLength: 300 }) }),
-	/** Shows a file in the Files pane's viewer, at its lines, and opens the pane. */
+	/** Shows a file in a tab of its own, at its lines; a file that is open shows in its tab. */
 	"files.open": Type.Object({ sessionId: Id, path: FilePath, lines: Type.Union([LineRangeSchema, Type.Null()]) }),
-	/** Forgets the file Diffra pointed to while the user read another. */
-	"files.dismissPointer": SessionId,
 	"files.copyPath": FileRef,
 	/** Shows a file in Explorer or the Finder. */
 	"files.reveal": FileRef,
@@ -796,9 +805,13 @@ export interface TrustPrompt {
 	parent: string | null;
 }
 
-/** A workspace folder's git state: its branch and its other worktrees. Null branch outside a repository. */
+/**
+ * A workspace folder's git state: its branch, its local branches and its other worktrees. Null branch outside a
+ * repository.
+ */
 export interface WorkspaceGit {
 	branch: string | null;
+	branches: string[];
 	worktrees: Array<{ path: string; branch: string | null }>;
 }
 
@@ -919,8 +932,8 @@ export interface EditorInfo {
 /** The desktop's own settings that windows follow while they change. */
 export interface DesktopSettings extends DesktopLook {
 	transcriptDetail: TranscriptDetail;
-	/** The width each pane was last given; panes without one open at their default width. */
-	paneWidths: Partial<Record<PaneKind, number>>;
+	/** The width the user gave the panel; null opens it at half of the session's area. */
+	panelWidth: number | null;
 }
 
 /** What the browser's own profile keeps. */
@@ -961,6 +974,9 @@ export interface RequestResults {
 	"workspace.reveal": null;
 	"workspace.setDefaultFolder": null;
 	"workspace.git": WorkspaceGit;
+	/** The folder's git state after the switch. */
+	"workspace.switchBranch": WorkspaceGit;
+	"workspace.createBranch": WorkspaceGit;
 	"workspace.untrusted": string[];
 	/** Null when the folder needs no question: trusted, decided, or without project resources. */
 	"trust.check": TrustPrompt | null;
@@ -984,7 +1000,6 @@ export interface RequestResults {
 	"session.import": { sessionId: string };
 	"session.details": SessionDetails;
 	"session.openFolder": null;
-	"session.openWindow": null;
 	"session.setModel": null;
 	"session.answerDecision": null;
 	"session.explainDecision": string;
@@ -1018,6 +1033,7 @@ export interface RequestResults {
 	"session.loopCommand": null;
 	"session.loops": LoopsState | null;
 	"panel.open": null;
+	"panel.select": null;
 	"panel.close": null;
 	"panel.toggle": null;
 	"panel.seen": null;
@@ -1030,14 +1046,11 @@ export interface RequestResults {
 	"terminal.signInGh": null;
 	"terminal.write": null;
 	"terminal.resize": null;
-	"terminal.select": null;
-	"terminal.close": null;
 	"terminal.clear": null;
 	"terminal.showCommand": null;
 	"browser.place": null;
 	"browser.newTab": { tabId: string };
 	"browser.select": null;
-	"browser.close": null;
 	"browser.navigate": null;
 	"browser.go": null;
 	"browser.openOutside": null;
@@ -1073,7 +1086,6 @@ export interface RequestResults {
 	"files.read": FileView;
 	"files.search": string[];
 	"files.open": null;
-	"files.dismissPointer": null;
 	"files.copyPath": null;
 	"files.reveal": null;
 	"files.editor": EditorInfo;

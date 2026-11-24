@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { launch, notices, openWorkspace, send, sidebar, startSession, transcript } from "./helpers.ts";
+import { launch, notices, openedPaths, openWorkspace, send, sidebar, startSession, transcript } from "./helpers.ts";
 
 const ASK = { approvalMode: "default" };
 const box = (page: Page) => page.getByRole("textbox", { name: "Message" });
@@ -44,8 +44,15 @@ test("picks the approval mode on the new-session page, and the session starts in
 	const { page, errors, close } = await launch();
 	await openWorkspace(page);
 	// Before a session exists the control shows the mode sessions start in: the CLI's default, Full access.
-	await page.getByRole("button", { name: "Approval mode: Full access" }).click();
-	await page.getByRole("menu", { name: "Approval mode" }).getByRole("menuitemradio", { name: /^Ask/ }).click();
+	const control = page.getByRole("button", { name: "Approval mode: Full access" });
+	const menu = page.getByRole("menu", { name: "Approval mode" });
+	// A second click on the control closes its menu.
+	await control.click();
+	await expect(menu).toBeVisible();
+	await control.click();
+	await expect(menu).toBeHidden();
+	await control.click();
+	await menu.getByRole("menuitemradio", { name: /^Ask/ }).click();
 	await expect(page.getByRole("button", { name: "Approval mode: Ask" })).toBeVisible();
 
 	await send(page, "run echo from-home");
@@ -137,8 +144,8 @@ test("answers the agent's questions page by page and keeps the record in the tra
 	await close();
 });
 
-test("enters plan mode with Shift Tab and approves the plan with Auto-approve", async () => {
-	const { page, project, errors, close } = await launch({ settings: ASK });
+test("enters plan mode with Shift Tab, approves the plan with Auto-approve, and the card shows the whole plan", async () => {
+	const { app, page, project, errors, close } = await launch({ settings: ASK });
 	await startSession(page, "hello");
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 	await box(page).press("Shift+Tab");
@@ -163,10 +170,17 @@ test("enters plan mode with Shift Tab and approves the plan with Auto-approve", 
 	await expect(card.getByText("approved · Auto-approve")).toBeVisible();
 	await expect(page.getByRole("button", { name: "Approval mode: Auto-approve" })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Leave plan mode" })).toBeHidden();
-	await card.getByRole("button", { name: "Open" }).click();
-	await expect(
-		page.getByRole("tabpanel", { name: "Plan" }).getByText("Reconnect a window to a running session"),
-	).toBeVisible();
+	// The card opens in place: every step, then the plan as the agent wrote it.
+	await expect(card.getByText("Reconnect a window to a running session")).toBeHidden();
+	await card.getByRole("button", { name: "Show the whole plan" }).click();
+	await expect(card.getByText("+ 3 more")).toBeHidden();
+	await expect(card.locator(".efc-i")).toHaveCount(5);
+	await expect(card.getByText(/^5\. Reconnect a window to a running session/)).toBeVisible();
+	await expect(card.locator(".plan-whole").getByRole("heading", { name: "IPC layer" })).toBeVisible();
+	await card.getByRole("button", { name: "Edit plan file" }).click();
+	await expect.poll(() => openedPaths(app)).toEqual([join(project, ".diffra", "plans", "ipc-layer.md")]);
+	await card.getByRole("button", { name: "Hide the plan" }).click();
+	await expect(card.getByText("+ 3 more")).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
 });
@@ -205,10 +219,16 @@ test("a reloaded window gets the open decision back, and an answer in one window
 	const { app, page, errors, close } = await launch();
 	await startSession(page, "two windows");
 	await expect(transcript(page).getByText("Echo: two windows")).toBeVisible();
+	// File › New Window opens a second window, which shows the same session.
 	const opened = app.waitForEvent("window");
-	await sidebar(page).getByRole("button", { name: "two windows" }).click({ button: "right" });
-	await page.getByRole("menu", { name: "Session menu" }).getByRole("menuitem", { name: "Open in new window" }).click();
+	await app.evaluate(({ Menu }) => {
+		const file = Menu.getApplicationMenu()?.items.find((item) => item.label === "File");
+		const item = file?.submenu?.items.find((entry) => entry.label === "New Window");
+		if (!item) throw new Error("No File › New Window.");
+		item.click();
+	});
 	const second = await opened;
+	await sidebar(second).getByRole("button", { name: "two windows" }).click();
 	await expect(transcript(second).getByText("Echo: two windows")).toBeVisible();
 
 	await send(page, "/e2e-pick");

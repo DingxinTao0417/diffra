@@ -101,7 +101,7 @@ describe("DesktopStore", () => {
 		expect(reopened.state.workspaces).toEqual(workspaces);
 	});
 
-	it("keeps the width each pane of the right panel was given", () => {
+	it("keeps the right panel's width, and loads the widths earlier versions kept per pane", () => {
 		const store = DesktopStore.open(file);
 		expect(store.state.panel).toBeUndefined();
 		store.update((state) => ({ ...state, panel: { widths: { monitor: 360, plan: 480 } } }));

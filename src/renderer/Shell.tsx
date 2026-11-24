@@ -105,8 +105,9 @@ function changeHistory(history: History, change: HistoryChange): History {
 }
 
 /**
- * `sessionOnly` makes a window that shows one session, without the sidebar ("Open in new window"); `startPage` opens
- * a main window at a settings page (Help › About Diffra with no window open).
+ * `sessionOnly` makes a window that shows one session, without the sidebar (a clicked notification's session while
+ * no app window is open); `startPage` opens a main window at a settings page (Help › About Diffra with no window
+ * open).
  */
 export function Shell({
 	info,

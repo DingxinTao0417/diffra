@@ -1,7 +1,7 @@
-// Counts, token use and cost of a session, for the session info dialog, and its context use and cost for
-// Monitor. Both count every entry of the session file, compacted history and other branches included, as the
-// CLI's /session does, so the totals are what was billed: replies, subagents' and other tools' usage, summaries
-// and cache warming.
+// Counts, token use and cost of a session, for the session info dialog, and its context use and cost for the
+// overview card. Both count every entry of the session file, compacted history and other branches included, as
+// the CLI's /session does, so the totals are what was billed: replies, subagents' and other tools' usage,
+// summaries and cache warming.
 import type { AgentSession, SessionEntry } from "@diffra-ai/cli";
 import type { SessionDetails } from "../shared/ipc.ts";
 import type { CacheWarmingState, SessionUsage } from "../shared/session.ts";

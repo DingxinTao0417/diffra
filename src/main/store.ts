@@ -73,7 +73,7 @@ const SessionFlags = Type.Object({
 	archivedAt: Type.Optional(Type.Number()),
 });
 
-// The width each pane of the right panel was last given, by pane kind.
+// The right panel's width, under `panel`; the widths earlier versions kept by pane kind stay in the file, unused.
 const PanelLayout = Type.Optional(Type.Object({ widths: Type.Record(Type.String(), Type.Number()) }));
 
 const StateSchema = Type.Object({

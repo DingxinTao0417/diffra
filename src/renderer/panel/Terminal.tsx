@@ -1,67 +1,39 @@
-// The Terminal pane: a session's terminal tabs, shells in the session's folder and background commands' output
-// (read-only), each shown with xterm.js, fitted to the pane and colored with the app's tokens in light and dark.
-// ＋ opens a tab with the session's shell and the shell menu one with another; a tab Diffra started has a dot until
-// the user looks at it. Send selection to chat sends what is selected to the session as a message, and Clear
-// clears the screen. Main keeps the tabs and runs the shells; the pane shows them and types into them.
+// A terminal tab of the panel: a shell in the session's folder or a background command's output (read-only), shown
+// with xterm.js, fitted to the panel and colored with the app's tokens in light and dark. The panel's strip holds
+// the tabs themselves (＋ opens one with the session's shell or another; a tab Diffra started has a dot until the
+// user looks at it). Send selection to chat sends what is selected to the session as a message, and Clear clears
+// the screen. Main keeps the tabs and runs the shells; the pane shows one and types into it.
 import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { itemKey } from "../../shared/session.ts";
-import type { ShellChoice, ShellKind, TerminalTab } from "../../shared/terminals.ts";
+import type { TerminalTab } from "../../shared/terminals.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { Menu } from "../ui/Menu.tsx";
-import type { PopoverAnchor } from "../ui/Popover.tsx";
-import { type PaneProps, useWindowFocused } from "./Panel.tsx";
+import type { PaneProps } from "./Panel.tsx";
 
 /** What the pane asks of the screen it shows. */
 interface ScreenHandle {
 	clear(): void;
 }
 
-export function TerminalPane({ sessionId, snapshot, host }: PaneProps) {
+// The next screen takes the keyboard when the user opened or picked its tab, never when Diffra did.
+let focusNext = false;
+
+/** The user opens or picks a terminal tab in this window: its screen takes the keyboard once it shows. */
+export function focusNextTerminal(): void {
+	focusNext = true;
+}
+
+export function TerminalPane({ sessionId, host, tab }: PaneProps & { tab: TerminalTab }) {
 	const t = useT();
-	const { tabs, active, unseen } = snapshot.terminals;
-	const tab = tabs.find((candidate) => candidate.id === active) ?? null;
-	const [shells, setShells] = useState<ShellChoice[]>([]);
-	const [menu, setMenu] = useState<PopoverAnchor | null>(null);
 	const [selection, setSelection] = useState("");
 	const screen = useRef<ScreenHandle | null>(null);
-	// The next screen takes the keyboard when the user opened or picked its tab, never when Diffra did.
-	const focusNext = useRef(false);
-	const focused = useWindowFocused();
-	const dotted = active !== null && unseen.includes(active);
 
-	useEffect(() => {
-		let current = true;
-		request("terminal.shells", { sessionId })
-			.then((found) => {
-				if (current) setShells(found);
-			})
-			.catch(host.report);
-		return () => {
-			current = false;
-		};
-	}, [sessionId, host]);
-
-	// The user looks at a tab Diffra started once it shows in a focused window.
-	useEffect(() => {
-		if (active !== null && dotted && focused)
-			request("terminal.select", { sessionId, tabId: active }).catch(host.report);
-	}, [active, dotted, focused, sessionId, host]);
-
-	const open = (shell: ShellKind | null) => {
-		focusNext.current = true;
-		request("terminal.open", { sessionId, shell }).catch(host.report);
-	};
-	const select = (tabId: string) => {
-		focusNext.current = true;
-		request("terminal.select", { sessionId, tabId }).catch(host.report);
-	};
 	const send = () => {
 		const text = selection.replace(/[ \t]+$/gm, "").trim();
-		if (!tab || text === "") return;
+		if (text === "") return;
 		request("session.followUp", {
 			sessionId,
 			text: t("terminal.selectionMessage", { tab: tab.name, text }),
@@ -69,66 +41,21 @@ export function TerminalPane({ sessionId, snapshot, host }: PaneProps) {
 		}).catch(host.report);
 	};
 	const clear = () => {
-		if (tab?.kind === "shell") request("terminal.clear", { sessionId, tabId: tab.id }).catch(host.report);
+		if (tab.kind === "shell") request("terminal.clear", { sessionId, tabId: tab.id }).catch(host.report);
 		else screen.current?.clear();
 	};
-	const own = shells[0];
-	const note = t(tab?.kind === "command" ? "terminal.readOnly" : "terminal.note");
+	const note = t(tab.kind === "command" ? "terminal.readOnly" : "terminal.note");
 
 	return (
 		<div className="term-pane">
-			<div className="sub-tabs" role="tablist" aria-label={t("terminal.tabs")}>
-				{tabs.map((each) => (
-					<SubTab
-						key={each.id}
-						tab={each}
-						shown={each.id === active}
-						dotted={unseen.includes(each.id)}
-						onSelect={() => select(each.id)}
-						onClose={() => request("terminal.close", { sessionId, tabId: each.id }).catch(host.report)}
-					/>
-				))}
-				<button
-					type="button"
-					className="btn ghost sm icon"
-					aria-label={t("terminal.new")}
-					disabled={!own}
-					onClick={() => open(null)}
-				>
-					＋
-				</button>
-				<span className="sp" />
-				{own && (
-					<button
-						type="button"
-						className="btn ghost sm term-shell"
-						aria-haspopup="menu"
-						aria-label={t("terminal.shellMenu")}
-						disabled={shells.length < 2}
-						onClick={(event) => setMenu({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })}
-					>
-						{shells.length < 2 ? own.name : `${own.name} ▾`}
-					</button>
-				)}
-			</div>
-			{tab ? (
-				<Screen
-					key={tab.id}
-					sessionId={sessionId}
-					tab={tab}
-					takeFocus={focusNext}
-					handle={screen}
-					onSelection={setSelection}
-					report={host.report}
-				/>
-			) : (
-				<div className="term term-empty">
-					<span>{t("terminal.empty")}</span>
-					<button type="button" className="btn sm" disabled={!own} onClick={() => open(null)}>
-						{t("terminal.new")}
-					</button>
-				</div>
-			)}
+			<Screen
+				key={tab.id}
+				sessionId={sessionId}
+				tab={tab}
+				handle={screen}
+				onSelection={setSelection}
+				report={host.report}
+			/>
 			<div className="tool-f">
 				<span className="grow" title={note}>
 					{note}
@@ -136,60 +63,10 @@ export function TerminalPane({ sessionId, snapshot, host }: PaneProps) {
 				<button type="button" className="btn ghost sm" disabled={selection.trim() === ""} onClick={send}>
 					{t("terminal.sendSelection")}
 				</button>
-				<button type="button" className="btn ghost sm" disabled={!tab} onClick={clear}>
+				<button type="button" className="btn ghost sm" onClick={clear}>
 					{t("terminal.clear")}
 				</button>
 			</div>
-			{menu && (
-				<Menu
-					anchor={menu}
-					label={t("terminal.shellMenu")}
-					onClose={() => setMenu(null)}
-					entries={shells.map((shell) => ({ kind: "item", label: shell.name, onSelect: () => open(shell.kind) }))}
-				/>
-			)}
-		</div>
-	);
-}
-
-function SubTab({
-	tab,
-	shown,
-	dotted,
-	onSelect,
-	onClose,
-}: {
-	tab: TerminalTab;
-	shown: boolean;
-	dotted: boolean;
-	onSelect: () => void;
-	onClose: () => void;
-}) {
-	const t = useT();
-	const exited = tab.kind === "shell" && tab.status.kind === "exited" ? tab.status : null;
-	return (
-		<div className={shown ? "ptab on" : "ptab"}>
-			<button
-				type="button"
-				role="tab"
-				aria-selected={shown}
-				className={exited ? "faint" : undefined}
-				aria-label={exited ? t("terminal.exitedTab", { tab: tab.name, code: String(exited.code) }) : tab.name}
-				onClick={onSelect}
-			>
-				{dotted && <span className="dot info" role="img" aria-label={t("terminal.startedByDiffra")} />}
-				<span className="ell">{tab.name}</span>
-			</button>
-			{shown && (
-				<button
-					type="button"
-					className="ptab-x"
-					aria-label={t("terminal.close", { tab: tab.name })}
-					onClick={onClose}
-				>
-					×
-				</button>
-			)}
 		</div>
 	);
 }
@@ -199,14 +76,12 @@ function SubTab({
 function Screen({
 	sessionId,
 	tab,
-	takeFocus,
 	handle,
 	onSelection,
 	report,
 }: {
 	sessionId: string;
 	tab: TerminalTab;
-	takeFocus: RefObject<boolean>;
 	handle: RefObject<ScreenHandle | null>;
 	onSelection: (text: string) => void;
 	report: (error: unknown) => void;
@@ -289,8 +164,8 @@ function Screen({
 				refit();
 				resize();
 				observer.observe(element);
-				if (takeFocus.current) term.focus();
-				takeFocus.current = false;
+				if (focusNext) term.focus();
+				focusNext = false;
 			});
 		return () => {
 			disposed = true;

@@ -3,7 +3,15 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addWorktree, checkoutPullRequest, readWorkspaceGit, readWorktrees, removeWorktree } from "./git.ts";
+import {
+	addWorktree,
+	checkoutPullRequest,
+	createBranch,
+	readWorkspaceGit,
+	readWorktrees,
+	removeWorktree,
+	switchBranch,
+} from "./git.ts";
 
 let root: string;
 let repo: string;
@@ -27,10 +35,19 @@ afterEach(() => {
 
 describe("git", () => {
 	it("reads the branch, and nothing outside a repository", async () => {
-		expect(await readWorkspaceGit(repo)).toEqual({ branch: "main", worktrees: [] });
+		expect(await readWorkspaceGit(repo)).toEqual({ branch: "main", branches: ["main"], worktrees: [] });
 		const plain = join(root, "plain");
 		mkdirSync(plain);
-		expect(await readWorkspaceGit(plain)).toEqual({ branch: null, worktrees: [] });
+		expect(await readWorkspaceGit(plain)).toEqual({ branch: null, branches: [], worktrees: [] });
+	});
+
+	it("makes a branch and switches between local branches", async () => {
+		await createBranch(repo, "feature/y");
+		expect(await readWorkspaceGit(repo)).toMatchObject({ branch: "feature/y", branches: ["feature/y", "main"] });
+		await switchBranch(repo, "main");
+		expect((await readWorkspaceGit(repo)).branch).toBe("main");
+		await expect(switchBranch(repo, "missing")).rejects.toThrow();
+		await expect(createBranch(repo, "main")).rejects.toThrow();
 	});
 
 	it("adds a worktree on a new branch under .diffra/worktrees and lists it", async () => {

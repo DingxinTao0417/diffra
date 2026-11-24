@@ -12,7 +12,7 @@ const empty: SessionSnapshot = {
 	decisions: [],
 	approval: { mode: "yolo", prePlanMode: null, trusted: true },
 	movedTo: null,
-	panel: { shown: false, panes: [], active: null, unseen: [], poppedOut: false },
+	panel: { shown: false, tabs: [], active: null, unseen: [], poppedOut: false },
 	statuses: [],
 	widgets: [],
 	commands: [],
@@ -20,9 +20,10 @@ const empty: SessionSnapshot = {
 	comments: [],
 	terminals: { tabs: [], active: null, unseen: [] },
 	browser: { tabs: [], active: null, servers: [], launch: { kind: "missing" } },
-	files: { file: null, pointed: null },
+	files: { open: [] },
 	goal: { kind: "none" },
 	loops: { kind: "off", reason: "extension" },
+	sources: [],
 };
 
 const model: ModelSummary = {

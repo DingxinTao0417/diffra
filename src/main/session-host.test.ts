@@ -367,7 +367,7 @@ describe("SessionHost", () => {
 		expect(decision).toMatchObject({ kind: "plan", toolCallId: "p1", previousMode: "default" });
 		const file = decision.kind === "plan" ? decision.planFile : null;
 		expect(file).toBe(join(workspace.folder, ".diffra", "plans", "ipc-layer.md"));
-		// The plan's card and the Plan pane know its file from the approval, after it too.
+		// The plan's card knows its file from the approval, after it too.
 		expect(host.planFile(id, "p1")).toBe(file);
 		expect(shown(view.current()).at(-1)).toMatchObject({ kind: "plan", id: "p1", status: { kind: "waiting" }, file });
 		host.answerDecision(id, decision.id, { kind: "plan", answer: { kind: "approve", mode: "auto", goal: false } });
@@ -793,34 +793,38 @@ describe("SessionHost models", () => {
 	});
 });
 
-describe("SessionHost panel and Monitor", () => {
+describe("SessionHost panel and overview", () => {
 	// The text of a message the faux model gets, without its images.
 	const text = (content: string | ReadonlyArray<{ type: string; text?: string }>) =>
 		typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
 
-	it("keeps each session's panel, which Diffra opens panes in without taking the user's", async () => {
+	it("keeps each session's panel, which Diffra opens tabs in without taking the user's", async () => {
 		const { host } = start([
-			fauxAssistantMessage([fauxToolCall("show_pane", { pane: "plan" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("The plan is in the panel."),
+			fauxAssistantMessage([fauxToolCall("show_pane", { pane: "changes" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("The changes are in the panel."),
 		]);
 		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
-		expect(view.initial.panel).toEqual({
-			shown: true,
-			panes: ["monitor"],
-			active: "monitor",
-			unseen: [],
-			poppedOut: false,
-		});
-		host.prompt(id, "show me the plan");
+		// A session starts without a tab; its panel shows empty, hides again, and has nothing to pop out.
+		const empty = { shown: false, tabs: [], active: null, unseen: [], poppedOut: false };
+		expect(view.initial.panel).toEqual(empty);
+		expect(host.togglePanel(id)).toEqual({ ...empty, shown: true });
+		expect(host.setPoppedOut(id, true)).toEqual({ ...empty, shown: true });
+		expect(host.togglePanel(id)).toEqual(empty);
+		host.openPane(id, "files");
+		host.prompt(id, "show me the changes");
 		await vi.waitFor(
-			() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "The plan is in the panel." }),
+			() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "The changes are in the panel." }),
 			{
 				timeout: 10_000,
 			},
 		);
-		// Plan opens behind Monitor, which the user has on screen, with a dot.
-		expect(view.current().panel).toMatchObject({ panes: ["monitor", "plan"], active: "monitor", unseen: ["plan"] });
+		// Changes opens behind Files, which the user has on screen, with a dot.
+		expect(view.current().panel).toMatchObject({
+			tabs: [{ kind: "files" }, { kind: "changes" }],
+			active: "files",
+			unseen: ["changes"],
+		});
 		expect(shown(view.current())).toContainEqual(
 			expect.objectContaining({
 				kind: "tool",
@@ -828,14 +832,59 @@ describe("SessionHost panel and Monitor", () => {
 				status: "done",
 			}),
 		);
-		host.seePane(id, "plan");
+		host.seeTab(id, { kind: "changes" });
 		expect(view.current().panel.unseen).toEqual([]);
 		host.openPane(id, "side-task");
-		expect(host.closePane(id, "side-task")).toMatchObject({ panes: ["monitor", "plan"], active: "plan" });
+		expect(host.closeTab(id, { kind: "side-task" })).toMatchObject({
+			tabs: [{ kind: "files" }, { kind: "changes" }],
+			active: "changes",
+		});
+		// A window names only tabs the panel has.
+		expect(() => host.selectTab(id, { kind: "side-task" })).toThrow("The panel has no tab side-task.");
+		expect(() => host.closeTab(id, { kind: "terminal", id: "t9" })).toThrow("The panel has no tab terminal:t9.");
+		host.selectTab(id, { kind: "files" });
+		expect(view.current().panel.active).toBe("files");
 		expect(host.togglePanel(id)).toMatchObject({ shown: false });
 		host.setPoppedOut(id, true);
 		expect(view.current().panel).toMatchObject({ shown: true, poppedOut: true });
 		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	});
+
+	it("lists what the agent read, newest first and each once, and reads the list again from the session file", async () => {
+		writeFileSync(join(workspace.folder, "notes.md"), "notes");
+		const read = (path: string) => fauxAssistantMessage([fauxToolCall("read", { path })], { stopReason: "toolUse" });
+		const { host } = start([
+			read("hello.txt"),
+			fauxAssistantMessage("One."),
+			read("notes.md"),
+			fauxAssistantMessage("Two."),
+			read("missing.txt"),
+			fauxAssistantMessage("Three."),
+			read("hello.txt"),
+			fauxAssistantMessage("Four."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		expect(view.initial.sources).toEqual([]);
+		for (const reply of ["One.", "Two.", "Three.", "Four."]) {
+			host.prompt(id, "read on");
+			await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: reply }), {
+				timeout: 10_000,
+			});
+		}
+		// The file that could not be read is no source; the one read twice is listed once, first.
+		const sources = [
+			{ kind: "file", path: "hello.txt" },
+			{ kind: "file", path: "notes.md" },
+		];
+		expect(view.current().sources).toEqual(sources);
+		// One event per call that read something, none that carries the list.
+		expect(view.events.filter((event) => event.kind === "source")).toHaveLength(3);
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+		const file = host.list()[0]?.file;
+		if (!file) throw new Error("No session file.");
+		await host.close(id);
+		expect(watch(host, await host.open(file, workspace.id)).initial.sources).toEqual(sources);
 	});
 
 	it("lists background commands, streams their output and stops one", async () => {
@@ -1059,6 +1108,7 @@ describe("SessionHost terminal", () => {
 		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		host.setApprovalMode(id, "default");
+		host.openPane(id, "side-task");
 		host.prompt(id, "run it in the terminal");
 		const decision = await opened(view);
 		// Until the SDK knows the tool runs a shell command (C28), it asks as for any other tool, without "always",
@@ -1089,9 +1139,13 @@ describe("SessionHost terminal", () => {
 				openedBy: "diffra",
 			},
 		]);
-		// The user had Monitor on screen: the Terminal pane waits behind it with a dot, at Diffra's tab.
+		// The user had Side task on screen: Diffra's tab waits behind it in the strip, with a dot.
 		expect({ active, unseen }).toEqual({ active: "t1", unseen: ["t1"] });
-		expect(view.current().panel).toMatchObject({ active: "monitor", unseen: ["terminal"] });
+		expect(view.current().panel).toMatchObject({
+			tabs: [{ kind: "side-task" }, { kind: "terminal", id: "t1" }],
+			active: "side-task",
+			unseen: ["terminal:t1"],
+		});
 		const run = shown(view.current()).find((item) => item.kind === "tool");
 		expect(run).toMatchObject({
 			step: { kind: "terminal-run", tab: tabName, command: "echo hello from the tab" },
@@ -1131,9 +1185,10 @@ describe("SessionHost terminal", () => {
 		const tab = view.current().terminals.tabs[0];
 		expect(tab).toMatchObject({ kind: "shell", id: "t1", openedBy: "user" });
 		expect(view.current().terminals).toMatchObject({ active: "t1", unseen: [] });
-		// Opening the pane again keeps its tabs.
+		// Opening the pane again shows the tab it has.
 		host.openPane(id, "terminal");
 		expect(view.current().terminals.tabs).toHaveLength(1);
+		expect(view.current().panel).toMatchObject({ shown: true, tabs: [{ kind: "terminal", id: "t1" }] });
 		const stream = host.terminalStream(id, "t1");
 		if (!stream) throw new Error("No terminal stream.");
 		const received: string[] = [];
@@ -1149,12 +1204,27 @@ describe("SessionHost terminal", () => {
 		host.writeTerminal(id, "t1", "echo typed\r");
 		await vi.waitFor(() => expect(received.join("")).toContain("typed\r\n$ "));
 		expect(host.terminalStream(id, "nope")).toBeUndefined();
-		host.openTerminal(id, null);
+		// A new tab goes after the last and shows; closing the tab on screen shows its neighbor in the strip.
+		host.openPane(id, "changes");
+		expect(host.openTerminal(id, null)).toBe("t2");
+		expect(view.current().panel).toMatchObject({
+			tabs: [{ kind: "terminal", id: "t1" }, { kind: "changes" }, { kind: "terminal", id: "t2" }],
+			active: "terminal:t2",
+		});
+		host.selectTab(id, { kind: "terminal", id: "t1" });
+		expect(view.current().terminals.active).toBe("t1");
+		expect(host.closeTab(id, { kind: "terminal", id: "t1" })).toMatchObject({
+			tabs: [{ kind: "changes" }, { kind: "terminal", id: "t2" }],
+			active: "changes",
+		});
+		expect(killed).toHaveLength(1);
+		expect(view.current().terminals.tabs).toMatchObject([{ id: "t2" }]);
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
 		await host.close(id);
 		expect(killed).toHaveLength(2);
 	});
 
-	it("gives a background command a read-only tab that Output in Monitor opens again after it was closed", async () => {
+	it("gives a background command a read-only tab that the overview card opens again after it was closed", async () => {
 		const { host } = start([
 			fauxAssistantMessage([fauxToolCall("bash", { command: "echo started; sleep 30", run_in_background: true })], {
 				stopReason: "toolUse",
@@ -1170,12 +1240,21 @@ describe("SessionHost terminal", () => {
 		const commandId = view.current().commands[0]?.id ?? "";
 		const tab = { kind: "command", id: `command:${commandId}`, commandId, name: "echo started; sleep 30" };
 		expect(view.current().terminals).toEqual({ tabs: [tab], active: tab.id, unseen: [tab.id] });
-		host.closeTerminal(id, tab.id);
+		// The tab is in the strip with its dot; the panel stays hidden until the user shows it.
+		const strip = { kind: "terminal", id: tab.id };
+		expect(view.current().panel).toMatchObject({ shown: false, tabs: [strip], unseen: [`terminal:${tab.id}`] });
+		host.closeTab(id, { kind: "terminal", id: tab.id });
 		expect(view.current().terminals.tabs).toEqual([]);
+		expect(view.current().panel.tabs).toEqual([]);
 		expect(view.current().commands[0]?.status).toBe("running");
 		host.showCommand(id, commandId);
 		expect(view.current().terminals).toEqual({ tabs: [tab], active: tab.id, unseen: [] });
-		expect(view.current().panel).toMatchObject({ active: "terminal", panes: ["monitor", "terminal"] });
+		expect(view.current().panel).toMatchObject({
+			shown: true,
+			active: `terminal:${tab.id}`,
+			tabs: [strip],
+			unseen: [],
+		});
 		host.stopCommand(id, commandId);
 		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
 	});
@@ -1267,7 +1346,7 @@ describe("SessionHost files", () => {
 	const showFile = (args: JsonObject) =>
 		fauxAssistantMessage([fauxToolCall("show_pane", { pane: "files", ...args })], { stopReason: "toolUse" });
 
-	it("shows the file Diffra points to with show_pane, behind the user's pane and never instead of the user's file", async () => {
+	it("shows the file Diffra points to with show_pane in a tab of its own, behind the tab the user has on screen", async () => {
 		writeFileSync(join(workspace.folder, "notes.md"), "one\ntwo\n");
 		writeFileSync(join(root, "outside.txt"), "not for the pane");
 		const { host } = start([
@@ -1280,34 +1359,46 @@ describe("SessionHost files", () => {
 		]);
 		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
-		expect(view.initial.files).toEqual({ file: null, pointed: null });
+		expect(view.initial.files).toEqual({ open: [] });
+		host.openPane(id, "side-task");
 		host.prompt(id, "show me hello.txt");
 		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "It is in Files." }), {
 			timeout: 10_000,
 		});
-		// The user had Monitor on screen: Files waits behind it with a dot, at Diffra's file and line.
-		expect(view.current().panel).toMatchObject({ active: "monitor", unseen: ["files"] });
-		expect(view.current().files).toEqual({
-			file: { path: "hello.txt", lines: { start: 1, end: 1 }, seq: 1 },
-			pointed: null,
+		// The user had Side task on screen: the file's tab waits behind it with a dot, at Diffra's line.
+		expect(view.current().panel).toMatchObject({
+			tabs: [{ kind: "side-task" }, { kind: "file", path: "hello.txt" }],
+			active: "side-task",
+			unseen: ["file:hello.txt"],
 		});
+		expect(view.current().files).toEqual({ open: [{ path: "hello.txt", lines: { start: 1, end: 1 }, seq: 1 }] });
 		expect(shown(view.current()).find((item) => item.kind === "tool")).toMatchObject({
 			status: "done",
 			output: "The Files pane shows hello.txt at line 1 in the user's side panel.",
 		});
 
-		// The user reads a file in Files: Diffra's next file is offered, not shown in its place.
+		// The user reads that file, in the tab it has: Diffra's next file opens in a tab of its own behind it.
 		host.openFile(id, "hello.txt", null);
+		expect(view.current().panel).toMatchObject({ active: "file:hello.txt", unseen: [] });
+		expect(view.current().panel.tabs).toHaveLength(2);
 		host.prompt(id, "and notes.md");
 		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "That one too." }), {
 			timeout: 10_000,
 		});
 		expect(view.current().files).toEqual({
-			file: { path: "hello.txt", lines: null, seq: 2 },
-			pointed: { path: "notes.md", lines: { start: 2, end: 3 }, seq: 3 },
+			open: [
+				{ path: "hello.txt", lines: null, seq: 2 },
+				{ path: "notes.md", lines: { start: 2, end: 3 }, seq: 3 },
+			],
 		});
-		host.dismissPointer(id);
-		expect(view.current().files.pointed).toBeNull();
+		expect(view.current().panel).toMatchObject({
+			tabs: [{ kind: "side-task" }, { kind: "file", path: "hello.txt" }, { kind: "file", path: "notes.md" }],
+			active: "file:hello.txt",
+			unseen: ["file:notes.md"],
+		});
+		// Closing a file's tab takes it off the open files.
+		host.closeTab(id, { kind: "file", path: "notes.md" });
+		expect(view.current().files.open).toMatchObject([{ path: "hello.txt" }]);
 
 		// A path outside the session's folder fails the call and changes nothing.
 		host.prompt(id, "show the other one");
@@ -1319,7 +1410,7 @@ describe("SessionHost files", () => {
 				.filter((item) => item.kind === "tool")
 				.at(-1),
 		).toMatchObject({ status: "failed", output: expect.stringContaining("outside the session's folder") });
-		expect(view.current().files.file?.path).toBe("hello.txt");
+		expect(view.current().files.open).toMatchObject([{ path: "hello.txt" }]);
 		expect(() => host.openFile(id, "../outside.txt", null)).toThrow("outside the session's folder");
 		expect(() => host.openFile(id, ".", null)).toThrow("is a folder");
 		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
@@ -1358,7 +1449,7 @@ describe("SessionHost files", () => {
 		const file = join(workspace.folder, "hello.txt");
 		host.openEditorTab(id, { kind: "terminal", name: "nano", command: "nano", args: ["+3"], target: file });
 		expect(view.current().terminals.tabs).toMatchObject([{ kind: "shell", name: "nano", openedBy: "user" }]);
-		expect(view.current().panel).toMatchObject({ active: "terminal" });
+		expect(view.current().panel).toMatchObject({ shown: true, active: "terminal:t1" });
 		const command = spawned[0]?.args.at(-1) ?? "";
 		expect(command).toMatch(/^(& )?nano '\+3' (")?\$(env:)?DIFFRA_EDITOR_TARGET(")?$/);
 		expect(command).not.toContain("hello.txt");

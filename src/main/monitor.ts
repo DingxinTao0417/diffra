@@ -1,6 +1,6 @@
-// What Monitor shows besides the transcript that main follows per session: the statuses and widgets extensions
-// set (`ctx.ui.setStatus`, `ctx.ui.setWidget`) and the session's background commands. Extensions color their
-// text for the terminal with `ctx.ui.theme`; Monitor shows it plain.
+// What the overview card shows besides the transcript that main follows per session: the statuses and widgets
+// extensions set (`ctx.ui.setStatus`, `ctx.ui.setWidget`) and the session's background commands. Extensions color
+// their text for the terminal with `ctx.ui.theme`; the overview card shows it plain.
 import type { BackgroundCommand } from "@diffra-ai/cli";
 import { plainText } from "../shared/plain-text.ts";
 import type { BackgroundCommandSummary, ExtensionStatus, ExtensionWidget, SessionEvent } from "../shared/session.ts";
@@ -44,7 +44,7 @@ export class ExtensionDisplays {
 	}
 }
 
-/** A background command as Monitor lists it. */
+/** A background command as the overview card lists it. */
 export function summarizeCommand(command: BackgroundCommand): BackgroundCommandSummary {
 	return {
 		id: command.id,

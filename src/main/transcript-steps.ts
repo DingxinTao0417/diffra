@@ -5,7 +5,7 @@
 import { basename, dirname, isAbsolute, relative } from "node:path";
 import { formatReadLineRange } from "@diffra-ai/cli";
 import { parseUnifiedDiff } from "../shared/diff.ts";
-import type { BrowserAction, CommandOutcome, EditDiff, ToolStep } from "../shared/session.ts";
+import type { BrowserAction, CommandOutcome, EditDiff, Task, ToolStep } from "../shared/session.ts";
 import {
 	BROWSER_CLICK_TOOL_NAME,
 	BROWSER_CONSOLE_TOOL_NAME,
@@ -168,13 +168,22 @@ export function shortPath(path: string, cwd: string): string {
 
 function tasks(todos: unknown): ToolStep {
 	const counts = { inProgress: 0, pending: 0, done: 0 };
+	const list: Task[] = [];
 	for (const todo of Array.isArray(todos) ? todos : []) {
 		const status = field(todo, "status");
-		if (status === "in_progress") counts.inProgress += 1;
-		else if (status === "completed") counts.done += 1;
-		else counts.pending += 1;
+		const text = firstLine(stringField(todo, "content") ?? "");
+		if (status === "in_progress") {
+			counts.inProgress += 1;
+			list.push({ text, status: "in-progress" });
+		} else if (status === "completed") {
+			counts.done += 1;
+			list.push({ text, status: "done" });
+		} else {
+			counts.pending += 1;
+			list.push({ text, status: "pending" });
+		}
 	}
-	return { kind: "tasks", ...counts };
+	return { kind: "tasks", ...counts, tasks: list };
 }
 
 // An MCP call's arguments as `name="value"` pairs, the way the board shows them.

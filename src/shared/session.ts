@@ -1,8 +1,8 @@
 // What a window shows of a session: its transcript items, run state, queue, model and thinking level, the
 // decisions it waits for, its approval mode, what it is busy with besides runs (compacting, retrying), its
-// right panel, what Monitor shows (extension statuses and widgets, background commands, context and cost), the
-// review comments the Changes pane keeps until they are sent, the Terminal pane's tabs, the Browser pane's tabs
-// and dev servers, the file the Files pane shows, its goal and its loops.
+// right panel, what the overview card shows (extension statuses and widgets, background commands, context and cost,
+// what the agent read), the review comments the Changes pane keeps until they are sent, the Terminal pane's tabs, the Browser pane's tabs
+// and dev servers, the files open in its panel, its goal and its loops.
 // Main keeps the snapshot a window starts from; main and renderer apply the same events with the same reducer.
 // A subagent's calls and a session's side task have streams of their own, with their own reducers here.
 import type { BrowserState } from "./browser.ts";
@@ -62,7 +62,8 @@ export type ToolStep =
 	| { kind: "web-search"; query: string }
 	| { kind: "mcp"; server: string; tool: string; input: string }
 	| { kind: "script"; summary: string }
-	| { kind: "tasks"; inProgress: number; pending: number; done: number }
+	/** A task list the agent wrote: how many tasks stand where, and the tasks in its order. */
+	| { kind: "tasks"; inProgress: number; pending: number; done: number; tasks: Task[] }
 	| { kind: "code"; operation: string; subject: string }
 	/** Diffra Desktop's `terminal_read`: a tab's last lines, or the list of tabs when `tab` is null. */
 	| { kind: "terminal-read"; tab: string | null; lines: number }
@@ -76,6 +77,12 @@ export type ToolStep =
 	/** `browser_open` with a dev server of launch.json: its name, then its command and port once it answered. */
 	| { kind: "dev-server"; name: string; command: string | null; port: number | null }
 	| { kind: "other"; name: string; summary: string };
+
+/** One task of the agent's task list, as its first line. */
+export interface Task {
+	text: string;
+	status: "done" | "in-progress" | "pending";
+}
 
 /** What a browser tool does with a tab. */
 export type BrowserAction = "open" | "read" | "click" | "type" | "screenshot" | "console" | "network";
@@ -164,7 +171,7 @@ export type SessionActivity =
 	/** `at` is when the next attempt starts, in milliseconds since the epoch. */
 	| { kind: "retrying"; attempt: number; maxAttempts: number; at: number; error: string };
 
-/** A shell command the session started in the background, as Monitor lists it. */
+/** A shell command the session started in the background, as the overview card lists it. */
 export interface BackgroundCommandSummary {
 	id: string;
 	command: string;
@@ -200,7 +207,7 @@ export type CacheWarmingState =
 	| { kind: "scheduled"; at: number; savings: number | null }
 	| { kind: "refreshing"; savings: number | null };
 
-/** A session's context use and cost, for Monitor's Context & cost card. */
+/** A session's context use and cost, for the overview card's Context & cost. */
 export interface SessionUsage {
 	/** Tokens in the context; null while unknown, after a compaction until the next answer. */
 	contextTokens: number | null;
@@ -213,6 +220,25 @@ export interface SessionUsage {
 	/** The share of the latest request's prompt read from the cache, in percent; null without cache activity. */
 	cacheHits: number | null;
 	cacheWarming: { mode: CacheWarming; state: CacheWarmingState };
+}
+
+/**
+ * Something the agent read: a file (relative to the session's folder when inside it), a page it opened or fetched
+ * (its address without the scheme, as steps name it), an MCP server whose tools it called, or a skill it loaded.
+ */
+export type Source =
+	| { kind: "file"; path: string }
+	| { kind: "page"; address: string }
+	| { kind: "mcp"; server: string }
+	| { kind: "skill"; name: string };
+
+/** A session keeps this many sources, the newest. */
+export const SOURCE_LIMIT = 200;
+
+/** The sources after the agent read `source`: it comes first, once, and the oldest go beyond the limit. */
+export function addSource(sources: Source[], source: Source): Source[] {
+	const key = JSON.stringify(source);
+	return [source, ...sources.filter((known) => JSON.stringify(known) !== key)].slice(0, SOURCE_LIMIT);
 }
 
 export interface SessionSnapshot {
@@ -243,6 +269,8 @@ export interface SessionSnapshot {
 	files: FilesState;
 	goal: GoalState;
 	loops: LoopsState;
+	/** What the agent read, newest first, each once. */
+	sources: Source[];
 }
 
 /**
@@ -250,8 +278,8 @@ export interface SessionSnapshot {
  * snapshot, after the SDK replaced the session in place; `moved` says the runtime now runs another session,
  * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command;
  * `comments` is the new list of review comments, `terminals` the Terminal pane's new tabs, `browser` the Browser
- * pane's new tabs and dev servers, `files` the file the Files pane shows, `goal` the session's goal and `loops`
- * whether it runs loops.
+ * pane's new tabs and dev servers, `files` the files open in the panel, `goal` the session's goal, `loops`
+ * whether it runs loops, and `source` something the agent read just now.
  */
 export type SessionEvent =
 	| { kind: "item_added"; item: TranscriptItem }
@@ -276,7 +304,8 @@ export type SessionEvent =
 	| { kind: "browser"; browser: BrowserState }
 	| { kind: "files"; files: FilesState }
 	| { kind: "goal"; goal: GoalState }
-	| { kind: "loops"; loops: LoopsState };
+	| { kind: "loops"; loops: LoopsState }
+	| { kind: "source"; source: Source };
 
 /** The events that change transcript items, which side tasks stream too. */
 export type ItemEvent = Extract<SessionEvent, { kind: "item_added" | "item_changed" | "text_delta" }>;
@@ -336,6 +365,8 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return { ...snapshot, goal: event.goal };
 		case "loops":
 			return { ...snapshot, loops: event.loops };
+		case "source":
+			return { ...snapshot, sources: addSource(snapshot.sources, event.source) };
 	}
 }
 

@@ -1,14 +1,25 @@
 // The Changes pane end to end, in a git repository the test makes in its folder (and a bare repository as its
 // remote): opening it from the pill over the composer, from Diffra's show_pane, from Review on a turn's card,
-// from Monitor and with its shortcut; switching scopes; staging one hunk and reverting another; review
+// from the overview card and with its shortcut; switching scopes; staging one hunk and reverting another; review
 // comments sent as one message; committing with a drafted message, committing and pushing, and committing and
-// opening a pull request with the fake gh, whose checks show in Changes and in Monitor; and the error states
+// opening a pull request with the fake gh, whose checks show in Changes and in the overview card; and the error states
 // for no repository, no author, no remote, and gh signed out (with its sign-in terminal) or missing. No test
 // reaches GitHub.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import { git, launch, openedLinks, send, startSession, transcript } from "./helpers.ts";
+import {
+	git,
+	launch,
+	openedLinks,
+	openOverview,
+	openPane,
+	overview,
+	send,
+	startSession,
+	titleButton,
+	transcript,
+} from "./helpers.ts";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Side panel" });
 const tab = (page: Page, name: string) => panel(page).getByRole("tab", { name });
@@ -71,8 +82,8 @@ test("reviews Diffra's edits: the pill and show_pane open Changes, scopes switch
 	// The pill goes when the run ends.
 	await expect(page.getByRole("button", { name: /1 file changed/ })).toBeHidden({ timeout: 15_000 });
 
-	// Diffra opens Changes itself: behind the pane on screen, with a dot.
-	await tab(page, "Monitor").click();
+	// Diffra opens Changes itself: behind the tab on screen, with a dot.
+	await openPane(page, "Side task");
 	await send(page, "show changes");
 	await expect(tab(page, "Changes").getByRole("img", { name: "Opened by Diffra" })).toBeVisible();
 	await tab(page, "Changes").click();
@@ -120,7 +131,7 @@ test("reviews Diffra's edits: the pill and show_pane open Changes, scopes switch
 	await close();
 });
 
-test("commits with a drafted message, commits and pushes, and opens a pull request whose checks show in Changes and Monitor", async () => {
+test("commits with a drafted message, commits and pushes, and opens a pull request whose checks show in Changes and the overview card", async () => {
 	const { app, page, errors, close, dir, project } = await launch();
 	repository(dir, project);
 	const remote = join(dir, "remote.git");
@@ -165,9 +176,12 @@ test("commits with a drafted message, commits and pushes, and opens a pull reque
 			.first(),
 	).toBeVisible();
 
-	// Monitor › Environment: the pull request too, and Commit or push… back to Changes with the dialog.
-	await tab(page, "Monitor").click();
-	const environment = panel(page).getByRole("region", { name: "Environment" });
+	// The overview card's Environment: the pull request too, and Commit or push… back to Changes with the dialog.
+	// The card needs the conversation's room, which the panel has while it shows.
+	await titleButton(page, "Panel").click();
+	await openOverview(page);
+	const environment = overview(page).getByRole("region", { name: "Environment" });
+	await expect(environment).toContainText("feature");
 	await expect(environment.getByRole("region", { name: "Pull request #57" })).toContainText("3/4 checks");
 	await environment.getByRole("button", { name: "Commit or push…" }).click();
 	await expect(tab(page, "Changes")).toHaveAttribute("aria-selected", "true");

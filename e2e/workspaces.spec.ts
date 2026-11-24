@@ -1,6 +1,5 @@
 // Workspaces and sessions end to end: the new-workspace dialog, the session menu, archive and delete,
-// sessions from an earlier run, search, project trust, export and import (File › Import Session…), session windows
-// and history.
+// sessions from an earlier run, search, project trust, export and import (File › Import Session…) and history.
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -155,19 +154,6 @@ test("exports a session as JSONL and imports it into a workspace", async () => {
 	await importDialog.getByRole("button", { name: "Import" }).click();
 	await expect(transcript(page).getByText("Echo: export me")).toBeVisible();
 	rmSync(importFile, { force: true });
-	expect(errors).toEqual([]);
-	await close();
-});
-
-test("opens a session in its own window", async () => {
-	const { app, page, errors, close } = await launch();
-	await startSession(page, "window me");
-	await expect(transcript(page).getByText("Echo: window me")).toBeVisible();
-	const opened = app.waitForEvent("window");
-	await (await sessionMenu(page, "window me")).getByRole("menuitem", { name: "Open in new window" }).click();
-	const second = await opened;
-	await expect(transcript(second).getByText("Echo: window me")).toBeVisible();
-	await expect(sidebar(second)).toHaveCount(0);
 	expect(errors).toEqual([]);
 	await close();
 });

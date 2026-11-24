@@ -1,10 +1,23 @@
-// One session: its title bar (the session menu, New window, and Panel, which shows or hides the right panel), the
-// transcript (kept scrolled to the end while the user is there) and the composer, with the decision area:
+// One session: its title bar (the session menu, and icon buttons: Terminal and Browser open a new tab of theirs in
+// the right panel, Files, Changes and Side task show their tab, then the overview card and Panel, which shows or
+// hides the right panel with its tabs as they are), the transcript (kept scrolled to the end
+// while the user is there) with the overview card floating over it, and the composer, with the decision area:
 // approvals dock above the composer, questions and plans take its place, and the goal bar sits over the box. A
 // subagent's view or the session's tree (Ctrl Shift T, or Esc twice on an empty box as the CLI's setting says)
-// takes the transcript's place. The right panel sits next to them unless it was popped out into its own window.
+// takes the transcript's place. The right panel sits next to them, or over them while its Maximize is on, unless it
+// was popped out into its own window.
 // Diffra Desktop's own `/` commands run here; every other message goes to the session. File links in the transcript
 // and the panel open the session's Files pane, and the Files pane's Mention writes into the composer.
+import {
+	Folder,
+	GitCompare,
+	Globe,
+	ListTodo,
+	type LucideIcon,
+	MessageCircleQuestion,
+	PanelRight,
+	SquareTerminal,
+} from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FileReference } from "../../shared/files.ts";
 import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
@@ -14,7 +27,8 @@ import { DecisionArea } from "../decision/DecisionArea.tsx";
 import { GoalDialog } from "../dialogs/GoalDialog.tsx";
 import { useT } from "../i18n.tsx";
 import { modelControlText } from "../models/model-text.ts";
-import { Panel, type PanelHost, usePaneShortcuts } from "../panel/Panel.tsx";
+import { Panel, type PanelCover, type PanelHost, usePaneShortcuts } from "../panel/Panel.tsx";
+import { focusNextTerminal } from "../panel/Terminal.tsx";
 import { request } from "../request.ts";
 import { useDesktopSettings, useSession } from "../streams.ts";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
@@ -27,6 +41,7 @@ import { takeDraft } from "./drafts.ts";
 import { FileLinks } from "./file-links.ts";
 import { GoalBar } from "./GoalBar.tsx";
 import { mention, useMentions } from "./mentions.ts";
+import { Overview, useOverviewOpen } from "./Overview.tsx";
 import { SessionStatus } from "./SessionStatus.tsx";
 import { SubagentTitle, SubagentView } from "./SubagentView.tsx";
 import { Transcript } from "./Transcript.tsx";
@@ -62,6 +77,18 @@ export function SessionView({
 	// What the Files pane mentioned last, for the composer to add; the number tells two mentions of one file apart.
 	const [inserted, setInserted] = useState<{ text: string; id: number } | null>(null);
 	const [goalDialog, setGoalDialog] = useState<"set" | "edit" | null>(null);
+	const [overview, setOverview] = useOverviewOpen();
+	const overviewCard = useRef<HTMLElement>(null);
+	// The card takes the focus when the user opens it, so Esc closes it again: as it appears, before anything else can
+	// be typed, never a frame later, when the focus may already be in the message box.
+	const opening = useRef(false);
+	useLayoutEffect(() => {
+		if (overview && opening.current) overviewCard.current?.focus();
+		opening.current = false;
+	}, [overview]);
+	const overviewButton = useRef<HTMLButtonElement>(null);
+	// Whether the docked panel covers the conversation: this window's choice, until the panel hides.
+	const [covered, setCovered] = useState(false);
 	const movedTo = snapshot?.movedTo ?? null;
 	const sessionId = summary.id;
 	const detail = settings?.transcriptDetail ?? "normal";
@@ -214,7 +241,39 @@ export function SessionView({
 	const area = first && <DecisionArea sessionId={sessionId} decisions={decisions} model={modelControl} />;
 	const agent = agentId === null ? undefined : items.find((item) => item.kind === "agent" && item.id === agentId);
 	const panel = snapshot?.panel;
+	const docked = panel?.shown === true && !panel.poppedOut;
+	const cover: PanelCover = { on: covered && docked, set: setCovered };
+	// A panel that hid or popped out comes back next to the conversation.
+	useEffect(() => {
+		if (!docked) setCovered(false);
+	}, [docked]);
 	const title = summary.title ?? t("session.untitled");
+	const open = (work: Promise<unknown>) => {
+		work.catch(actions.report);
+	};
+	// The title bar's buttons for the panel, in their order: what each is called and what it opens.
+	const panelButtons: Array<{ label: string; icon: LucideIcon; open: () => void }> = [
+		{
+			label: t("pane.terminal"),
+			icon: SquareTerminal,
+			open: () => {
+				focusNextTerminal();
+				open(request("terminal.open", { sessionId, shell: null }));
+			},
+		},
+		{ label: t("pane.browser"), icon: Globe, open: () => open(request("browser.newTab", { sessionId })) },
+		{ label: t("pane.files"), icon: Folder, open: () => open(request("panel.open", { sessionId, pane: "files" })) },
+		{
+			label: t("pane.changes"),
+			icon: GitCompare,
+			open: () => open(request("panel.open", { sessionId, pane: "changes" })),
+		},
+		{
+			label: t("pane.sideTask"),
+			icon: MessageCircleQuestion,
+			open: () => open(request("panel.open", { sessionId, pane: "side-task" })),
+		},
+	];
 
 	return (
 		<FileLinks.Provider value={openFile}>
@@ -252,27 +311,51 @@ export function SessionView({
 								)}
 							</div>
 							<span className="sp" />
+							{panelButtons.map(({ label, icon: Icon, open: onClick }) => (
+								<button
+									key={label}
+									type="button"
+									className="tb-btn"
+									aria-label={label}
+									title={label}
+									disabled={!panel}
+									onClick={onClick}
+								>
+									<Icon size={16} strokeWidth={1.7} aria-hidden="true" />
+								</button>
+							))}
 							<button
+								ref={overviewButton}
 								type="button"
-								className="btn ghost sm"
-								onClick={() => request("session.openWindow", { sessionId }).catch(actions.report)}
+								className="tb-btn"
+								aria-label={t("overview.label")}
+								title={t("overview.label")}
+								aria-pressed={overview}
+								onClick={() => {
+									opening.current = !overview;
+									setOverview(!overview);
+								}}
 							>
-								{t("session.newWindow")}
+								<ListTodo size={16} strokeWidth={1.7} aria-hidden="true" />
 							</button>
 							<button
 								type="button"
-								className={panel?.shown ? "btn sm" : "btn ghost sm"}
+								className="tb-btn"
+								aria-label={t("session.panel")}
+								title={t("session.panel")}
 								aria-pressed={panel?.shown ?? false}
 								disabled={!panel}
-								onClick={() => request("panel.toggle", { sessionId }).catch(actions.report)}
+								onClick={() => open(request("panel.toggle", { sessionId }))}
 							>
-								{t("session.panel")}
+								<PanelRight size={16} strokeWidth={1.7} aria-hidden="true" />
 							</button>
 						</>
 					)}
 				</header>
 				<div className="session-body">
-					<div className="session-main">
+					<div
+						className={["session-main", overview && "ov-open", cover.on && "covered"].filter(Boolean).join(" ")}
+					>
 						{tree ? (
 							<TreeView sessionId={sessionId} onLeave={backFromTree} />
 						) : agentId !== null ? (
@@ -285,16 +368,33 @@ export function SessionView({
 							)
 						) : (
 							<>
-								<div
-									className="session-scroll"
-									ref={scroller}
-									onScroll={(event) => {
-										const element = event.currentTarget;
-										following.current =
-											element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_DISTANCE;
-									}}
-								>
-									{snapshot && <Transcript sessionId={sessionId} snapshot={snapshot} detail={detail} />}
+								<div className="session-stage">
+									<div
+										className="session-scroll"
+										ref={scroller}
+										onScroll={(event) => {
+											const element = event.currentTarget;
+											following.current =
+												element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_DISTANCE;
+										}}
+									>
+										{snapshot && <Transcript sessionId={sessionId} snapshot={snapshot} detail={detail} />}
+									</div>
+									{overview && snapshot && (
+										<Overview
+											ref={overviewCard}
+											sessionId={sessionId}
+											snapshot={snapshot}
+											summary={summary}
+											workspace={workspace}
+											host={host}
+											onGoal={setGoalDialog}
+											onClose={() => {
+												setOverview(false);
+												overviewButton.current?.focus();
+											}}
+										/>
+									)}
 								</div>
 								<Composer
 									disabled={snapshot === null}
@@ -342,9 +442,10 @@ export function SessionView({
 							report={actions.report}
 						/>
 					)}
-					{snapshot && panel?.shown && !panel.poppedOut && (
+					{snapshot && docked && (
 						<Panel
 							placement="docked"
+							cover={cover}
 							sessionId={sessionId}
 							snapshot={snapshot}
 							summary={summary}

@@ -1,5 +1,6 @@
-/* The Files pane: the search bar, the tree (git's status beside files, ignored files dimmed), the viewer with its
-   header, notes and the file (code, an image, a PDF); and file links in the transcript. */
+/* The Files tab (the folder's path with its icons, the search, the tree with git's status beside files and ignored
+   files dimmed), a file's tab (the viewer with its header, notes and the file: code, an image, a PDF), and file
+   links in the transcript. */
 .files {
 	display: flex;
 	flex-direction: column;
@@ -9,28 +10,30 @@
 .files-bar {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 4px;
 	flex: none;
-	padding: 8px;
+	height: 34px;
+	padding: 0 8px 4px;
 	border-bottom: 1px solid var(--border);
 }
 .files-bar .input {
-	flex: 1 1 200px;
 	min-width: 0;
-	height: 30px;
-	font-size: 12.5px;
+	height: 26px;
+	font-size: 12px;
 }
-.files-body {
-	display: flex;
-	flex: 1 1 auto;
-	min-height: 0;
+.files-path {
+	padding-left: 6px;
+	color: var(--faint);
+	font-size: 12px;
+}
+.files-name {
+	color: var(--text);
 }
 .files-tree {
-	flex: 0 1 230px;
-	min-width: 150px;
+	flex: 1 1 auto;
+	min-height: 0;
 	padding: 8px;
 	overflow-y: auto;
-	border-right: 1px solid var(--border);
 }
 .files-tree .chg-list {
 	gap: 1px;
@@ -43,14 +46,6 @@
 }
 .files-tree .fi-name:disabled {
 	cursor: default;
-}
-.files-view {
-	display: flex;
-	flex-direction: column;
-	/* Grows from nothing, so a long line never squeezes the tree. */
-	flex: 1 1 0;
-	min-width: 0;
-	min-height: 0;
 }
 .fview {
 	display: flex;

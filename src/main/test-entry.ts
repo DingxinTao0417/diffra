@@ -5,8 +5,8 @@
 // links, opened files, files shown in the file manager, GUI editors, copied text and system notifications recorded
 // instead of shown, started or copied, and a test extension whose commands
 // ask what extensions can ask (/e2e-pick, /e2e-confirm, /e2e-input, /e2e-editor, /e2e-approval <case>,
-// /e2e-two, /e2e-later) and sets a status and a widget for Monitor (/e2e-status). DIFFRA_E2E_NO_MODELS leaves
-// the faux models out, for the "no models yet" state, and DIFFRA_E2E_SLOW_START slows sessions down as they start.
+// /e2e-two, /e2e-later) and sets a status and a widget for the overview card (/e2e-status). DIFFRA_E2E_NO_MODELS
+// leaves the faux models out, for the "no models yet" state, and DIFFRA_E2E_SLOW_START slows sessions down as they start.
 // git runs for real (tests make their repositories and remotes in temporary folders); gh never does: a fake gh
 // answers sign-in status, `pr create`, `pr view` (a pull request with one failing check) and `pr merge`, and
 // DIFFRA_E2E_GH (or `diffraE2eGh.mode` at run time) makes it missing or signed out. Terminal tabs run real shells

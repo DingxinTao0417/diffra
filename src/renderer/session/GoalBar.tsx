@@ -8,8 +8,8 @@ import { request } from "../request.ts";
 
 type Goal = Extract<GoalState, { kind: "goal" }>;
 
-// Each state's mark, its color, and its name, as the Goals board shows them.
-const LOOKS: Record<GoalStatus, { mark: string; tone: string; name: StringKey }> = {
+/** Each state's mark, its color, and its name, as the Goals board shows them. */
+export const GOAL_LOOKS: Record<GoalStatus, { mark: string; tone: string; name: StringKey }> = {
 	active: { mark: "◎", tone: "accent", name: "goal.active" },
 	checking: { mark: "○", tone: "muted", name: "goal.checking" },
 	paused: { mark: "!", tone: "warn", name: "goal.paused" },
@@ -30,7 +30,7 @@ export function GoalBar({
 	report: (error: unknown) => void;
 }) {
 	const t = useT();
-	const look = LOOKS[goal.status];
+	const look = GOAL_LOOKS[goal.status];
 	const run = (command: { kind: "pause" | "resume" | "clear" }) => {
 		request("session.goal", { sessionId, command }).catch(report);
 	};

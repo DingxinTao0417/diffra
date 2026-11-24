@@ -3,8 +3,9 @@
 // known by its SDK session id; when its runtime switches to another session, its windows follow. Each
 // runtime keeps its own copy of credentials, models.json and settings: after the app changes them, the
 // host makes every open session read them again. What extensions ask the user waits in each session's
-// decision queue until a window answers it. Each session also has its right panel, what Monitor shows
-// (extension statuses and widgets, background commands, context and cost), its subagents' logs, its side task,
+// decision queue until a window answers it. Each session also has its right panel, what the overview card shows
+// (extension statuses and widgets, background commands, context and cost, what the agent read), its subagents' logs,
+// its side task,
 // the review comments of its Changes pane, its terminal tabs, its browser tabs and dev servers, and its Files pane's
 // folder and file; sessions get the desktop's own tools (`show_pane`, the terminal and the browser tools) next to the
 // CLI's built-in extensions. What a session's extensions report (load errors, conflicts, errors in their handlers, UI
@@ -56,7 +57,7 @@ import type {
 } from "../shared/ipc.ts";
 import { type LoopSchedule, type LoopsState, loopMaxAgeDays, loopMessage, readLoopCommand } from "../shared/loops.ts";
 import type { CacheWarming, CatalogRefresh, ModelRef, ModelSummary, ThinkingLevel } from "../shared/models.ts";
-import type { AgentPane, BuiltPane, PanelState } from "../shared/panes.ts";
+import { type AgentPane, activeTab, type BuiltPane, type PanelState, type PanelTab, tabKey } from "../shared/panes.ts";
 import {
 	applySessionEvent,
 	COMMAND_OUTPUT_LIMIT,
@@ -80,13 +81,14 @@ import { FileService } from "./file-service.ts";
 import type { ChangeForMessage, TreeStatus } from "./git-service.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
-import { closePane, newPanel, openPane, popPanel, seePane, showPane, togglePanel } from "./panel.ts";
+import { closeTab, newPanel, openTab, popPanel, seeTab, showTab, syncTabs, togglePanel } from "./panel.ts";
 import { samePath } from "./paths.ts";
 import { addComment, type NewComment, removeComment, reviewMessage } from "./review.ts";
 import { firstLine } from "./session-catalog.ts";
 import { cacheWarmingState, measureEntries, sessionUsage } from "./session-details.ts";
 import { entryCopyText, readTree, treeFilter } from "./session-tree.ts";
 import { fastModel, SideTask } from "./side-task.ts";
+import { itemSource, sourcesOf } from "./sources.ts";
 import { Stream } from "./streams.ts";
 import { SubagentLogs } from "./subagents.ts";
 import { type RunResult, type SpawnPty, spawnPty, TerminalService } from "./terminal-service.ts";
@@ -597,16 +599,23 @@ export class SessionHost {
 	}
 
 	/**
-	 * The user opens a pane of a session's panel; the Terminal pane opens a shell when it has none, the Browser pane a
-	 * new tab.
+	 * The user opens a pane of a session's panel: the single tab of Files, Changes or Side task; the terminal
+	 * shown last, or a new shell when the session has none; the page shown last, or a new tab.
 	 */
 	openPane(id: string, pane: BuiltPane): void {
-		const hosted = this.require(id);
-		hosted.changePanel((panel) => openPane(panel, pane));
-		if (pane === "terminal" && !hosted.terminals.state().tabs.some((tab) => tab.kind === "shell")) {
-			hosted.terminals.open(null, "user");
-		}
-		if (pane === "browser" && hosted.browser?.state().tabs.length === 0) hosted.browser.newTab();
+		this.require(id).openPane(pane);
+	}
+
+	/** The user picks a tab of a session's panel. */
+	selectTab(id: string, tab: PanelTab): void {
+		this.require(id).selectTab(tab);
+	}
+
+	/** Opens a new browser tab at its start page and shows it; returns its id. */
+	newBrowserTab(id: string): string {
+		const tabId = this.browser(id).newTab();
+		this.require(id).changePanel((panel) => openTab(panel, { kind: "browser", id: tabId }));
+		return tabId;
 	}
 
 	/** A session's browser; throws for a session without one. */
@@ -631,14 +640,9 @@ export class SessionHost {
 		return this.sessions.get(id)?.filesStream();
 	}
 
-	/** The user opens a file (relative to the session's folder) in the Files pane, at its lines. */
+	/** The user opens a file (relative to the session's folder) in a tab of its own, at its lines. */
 	openFile(id: string, path: string, lines: LineRange | null): void {
 		this.require(id).openFile(path, lines);
-	}
-
-	/** Forgets the file Diffra pointed to while the user read another. */
-	dismissPointer(id: string): void {
-		this.require(id).dismissPointer();
 	}
 
 	/** The external editor's command for a session, as its settings say (the CLI's `externalEditor`, $VISUAL, …). */
@@ -651,12 +655,12 @@ export class SessionHost {
 		this.require(id).openEditorTab(launch);
 	}
 
-	/** The user closes a pane, and closing the side task ends it; returns the panel. */
-	closePane(id: string, pane: BuiltPane): PanelState {
-		const hosted = this.require(id);
-		const panel = hosted.changePanel((current) => closePane(current, pane));
-		if (pane === "side-task") hosted.side?.clear();
-		return panel;
+	/**
+	 * The user closes a tab: a terminal's shell ends, a page closes, a file leaves the open files, and closing the
+	 * side task ends it; returns the panel.
+	 */
+	closeTab(id: string, tab: PanelTab): PanelState {
+		return this.require(id).closeTab(tab);
 	}
 
 	/** Shows or hides a session's panel; returns the panel. */
@@ -664,14 +668,14 @@ export class SessionHost {
 		return this.require(id).changePanel(togglePanel);
 	}
 
-	/** The user looked at a pane Diffra opened. */
-	seePane(id: string, pane: BuiltPane): void {
-		this.require(id).changePanel((panel) => seePane(panel, pane));
+	/** The user looked at a tab Diffra opened. */
+	seeTab(id: string, tab: PanelTab): void {
+		this.require(id).seeTab(tab);
 	}
 
-	/** A session's panel moved into its own window, or back. */
-	setPoppedOut(id: string, poppedOut: boolean): void {
-		this.sessions.get(id)?.changePanel((panel) => popPanel(panel, poppedOut));
+	/** A session's panel moved into its own window, or back; returns the panel, which stays docked without a pane. */
+	setPoppedOut(id: string, poppedOut: boolean): PanelState | undefined {
+		return this.sessions.get(id)?.changePanel((panel) => popPanel(panel, poppedOut));
 	}
 
 	/** Stops a background command that runs. */
@@ -691,13 +695,16 @@ export class SessionHost {
 
 	/** Opens a terminal tab in the session's folder, with a shell or the session's own, and shows it. */
 	openTerminal(id: string, shell: ShellKind | null): string {
-		return this.require(id).terminals.open(shell, "user").id;
+		const hosted = this.require(id);
+		const tab = hosted.terminals.open(shell, "user");
+		hosted.showTerminalTab(tab.id);
+		return tab.id;
 	}
 
-	/** Opens the Terminal pane at a new tab that signs in to gh. */
+	/** Opens a new terminal tab that signs in to gh, and shows it. */
 	signInGh(id: string): void {
-		this.require(id).terminals.openWith(this.options.ghSignIn ?? "gh auth login");
-		this.openPane(id, "terminal");
+		const hosted = this.require(id);
+		hosted.showTerminalTab(hosted.terminals.openWith(this.options.ghSignIn ?? "gh auth login").id);
 	}
 
 	/** Types into a terminal tab. */
@@ -710,26 +717,15 @@ export class SessionHost {
 		this.require(id).terminals.resize(tabId, cols, rows);
 	}
 
-	/** Shows a terminal tab; one Diffra started loses its dot. */
-	selectTerminal(id: string, tabId: string): void {
-		this.require(id).terminals.select(tabId);
-	}
-
-	/** Ends a terminal tab's shell, or closes a background command's tab. */
-	closeTerminal(id: string, tabId: string): void {
-		this.require(id).terminals.close(tabId);
-	}
-
 	/** Clears a terminal tab's screen. */
 	clearTerminal(id: string, tabId: string): void {
 		this.require(id).terminals.clear(tabId);
 	}
 
-	/** Opens the Terminal pane at a background command's read-only tab. */
+	/** Shows a background command's read-only tab, opening it again when it was closed. */
 	showCommand(id: string, commandId: string): void {
 		const hosted = this.require(id);
-		hosted.terminals.showCommand(commandId);
-		hosted.changePanel((panel) => openPane(panel, "terminal"));
+		hosted.showTerminalTab(hosted.terminals.showCommand(commandId));
 	}
 
 	/** The stream of a terminal tab's output. */
@@ -867,7 +863,7 @@ export class SessionHost {
 
 /**
  * One open session: its runtime, its transcript snapshot and stream, its decisions, its sidebar title and state,
- * its panel, what Monitor shows, its subagents' logs and its side task.
+ * its panel, what the overview card shows, its subagents' logs and its side task.
  */
 class HostedSession {
 	id: string;
@@ -895,9 +891,9 @@ class HostedSession {
 	private browserLogs = new Map<string, Stream<"browserLog">>();
 	// The Files pane's folder and its watcher stay with the runtime and follow its folder.
 	readonly files: FileService;
-	// The folder's changes while windows follow them, and the file the Files pane shows, which belongs to the session.
+	// The folder's changes while windows follow them, and the files open in tabs, which belong to the session.
 	private filesChanges: Stream<"files"> | undefined;
-	private filesState: FilesState = { file: null, pointed: null };
+	private filesState: FilesState = { open: [] };
 	private fileSeq = 0;
 	// The panel stays with the runtime when it runs another session: it belongs to the windows that show it.
 	private panel: PanelState = newPanel();
@@ -954,8 +950,18 @@ class HostedSession {
 			env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", ...options.terminalEnv },
 			t: options.t,
 			readCommand: (commandId) => this.session.readBackgroundOutput(commandId),
-			watching: () => this.panel.shown && this.panel.active === "terminal",
-			onChange: (terminals) => this.publish({ kind: "terminals", terminals }),
+			watching: () => this.panel.shown && activeTab(this.panel)?.kind === "terminal",
+			// Windows learn the tabs before the panel names them.
+			onChange: (terminals) => {
+				this.publish({ kind: "terminals", terminals });
+				this.changePanel((panel) =>
+					syncTabs(panel, "terminal", {
+						ids: terminals.tabs.map((tab) => tab.id),
+						active: terminals.active,
+						unseen: terminals.unseen,
+					}),
+				);
+			},
 			onOutput: (tabId, output) => this.terminalOutputs.get(tabId)?.publish(output),
 		});
 		this.devServers = new DevServers({
@@ -968,13 +974,19 @@ class HostedSession {
 			t: options.t,
 			devServers: this.devServers,
 			askSite: (url, site, signal) => this.decisions.ask(siteSpec(url, site), { signal }),
-			showPane: () => this.showPane("browser"),
-			showTerminalTab: (tabId) => {
-				this.terminals.select(tabId);
-				this.changePanel((panel) => openPane(panel, "terminal"));
+			showTab: (tabId) => this.changePanel((panel) => showTab(panel, { kind: "browser", id: tabId })),
+			showTerminalTab: (tabId) => this.showTerminalTab(tabId),
+			watching: () => this.panel.shown && activeTab(this.panel)?.kind === "browser",
+			onChange: (browser) => {
+				this.publish({ kind: "browser", browser });
+				this.changePanel((panel) =>
+					syncTabs(panel, "browser", {
+						ids: browser.tabs.map((tab) => tab.id),
+						active: browser.active,
+						unseen: null,
+					}),
+				);
 			},
-			watching: () => this.panel.shown && this.panel.active === "browser",
-			onChange: (browser) => this.publish({ kind: "browser", browser }),
 			onLog: (tabId, event) => this.browserLogs.get(tabId)?.publish(event),
 		});
 		const sources = options.files ?? unitTestFiles();
@@ -1112,14 +1124,83 @@ class HostedSession {
 		this.publishUsage();
 	}
 
-	/** Changes the panel and tells windows; returns the new panel. */
+	/**
+	 * Changes the panel and tells windows; returns the new panel. The terminal or the page it shows now is the one
+	 * the terminals or the browser show too: the browser draws that page, and Diffra's tools name it as shown.
+	 */
 	changePanel(change: (panel: PanelState) => PanelState): PanelState {
 		const next = change(this.panel);
-		if (next !== this.panel) {
-			this.panel = next;
-			this.publish({ kind: "panel", panel: next });
+		if (next === this.panel) return next;
+		this.panel = next;
+		this.publish({ kind: "panel", panel: next });
+		const tab = activeTab(next);
+		if (tab?.kind === "terminal" && this.terminals.state().active !== tab.id) this.terminals.select(tab.id);
+		if (tab?.kind === "browser" && this.browser && this.browser.state().active !== tab.id) {
+			this.browser.select(tab.id);
 		}
-		return next;
+		return this.panel;
+	}
+
+	/** The user opens a pane: its single tab, or the terminal or the page shown last, or a new one. */
+	openPane(pane: BuiltPane): void {
+		switch (pane) {
+			case "terminal": {
+				const { tabs, active } = this.terminals.state();
+				const shown = tabs.some((tab) => tab.kind === "shell") ? active : null;
+				this.showTerminalTab(shown ?? this.terminals.open(null, "user").id);
+				break;
+			}
+			case "browser": {
+				if (!this.browser) throw new Error("This session has no browser.");
+				const id = this.browser.state().active ?? this.browser.newTab();
+				this.changePanel((panel) => openTab(panel, { kind: "browser", id }));
+				break;
+			}
+			default:
+				this.changePanel((panel) => openTab(panel, { kind: pane }));
+		}
+	}
+
+	/** The user picks a tab of the panel. */
+	selectTab(tab: PanelTab): void {
+		this.requireTab(tab);
+		if (tab.kind === "terminal") this.showTerminalTab(tab.id);
+		else this.changePanel((panel) => openTab(panel, tab));
+	}
+
+	/** The user opens or picks a terminal tab: it shows, with the panel, and loses the dot the terminals keep. */
+	showTerminalTab(tabId: string): void {
+		this.terminals.select(tabId);
+		this.changePanel((panel) => openTab(panel, { kind: "terminal", id: tabId }));
+	}
+
+	/** The user closes a tab, which ends what it holds; returns the panel. */
+	closeTab(tab: PanelTab): PanelState {
+		this.requireTab(tab);
+		// The strip picks the tab that shows next before the tab's owner drops it.
+		this.changePanel((panel) => closeTab(panel, tab));
+		switch (tab.kind) {
+			case "terminal":
+				this.terminals.close(tab.id);
+				break;
+			case "browser":
+				this.browser?.close(tab.id);
+				break;
+			case "file":
+				this.changeFiles({ open: this.filesState.open.filter((file) => file.path !== tab.path) });
+				break;
+			case "side-task":
+				this.side?.clear();
+				break;
+			default:
+		}
+		return this.panel;
+	}
+
+	/** The user looked at a tab Diffra opened. */
+	seeTab(tab: PanelTab): void {
+		this.changePanel((panel) => seeTab(panel, tab));
+		if (tab.kind === "terminal" && this.terminals.state().unseen.includes(tab.id)) this.terminals.select(tab.id);
 	}
 
 	/** The review comments, oldest first. */
@@ -1133,9 +1214,26 @@ class HostedSession {
 		this.publish({ kind: "comments", comments: this.comments });
 	}
 
-	/** Diffra opened a pane with `show_pane`. */
+	/**
+	 * Diffra opened a pane with `show_pane`: its single tab, or the terminal or the page shown last (a new one when
+	 * the session has none), behind the tab on screen and with a dot.
+	 */
 	showPane(pane: AgentPane): void {
-		this.changePanel((panel) => showPane(panel, pane));
+		switch (pane) {
+			case "terminal": {
+				const id = this.terminals.state().active ?? this.terminals.open(null, "diffra").id;
+				this.changePanel((panel) => showTab(panel, { kind: "terminal", id }));
+				break;
+			}
+			case "browser": {
+				if (!this.browser) throw new Error("This session has no browser.");
+				const id = this.browser.state().active ?? this.browser.newTab();
+				this.changePanel((panel) => showTab(panel, { kind: "browser", id }));
+				break;
+			}
+			default:
+				this.changePanel((panel) => showTab(panel, { kind: pane }));
+		}
 	}
 
 	/** The file of a plan this app run asked to approve. */
@@ -1196,49 +1294,40 @@ class HostedSession {
 		return this.filesChanges;
 	}
 
-	/** The user opens a file in the Files pane; a file Diffra pointed to stays offered unless it is this one. */
+	/** The user opens a file: it shows in a tab of its own, at its lines; an open file shows in its tab. */
 	openFile(path: string, lines: LineRange | null): void {
-		const file = { path: this.files.file(path).path, lines, seq: ++this.fileSeq };
-		const pointed = this.filesState.pointed?.path === file.path ? null : this.filesState.pointed;
-		this.changeFiles({ file, pointed });
-		this.changePanel((panel) => openPane(panel, "files"));
+		const file = this.keepFile(path, lines);
+		this.changePanel((panel) => openTab(panel, { kind: "file", path: file }));
 	}
 
 	/**
-	 * Diffra shows a file with `show_pane`: the viewer shows it, unless the user has the Files pane on screen with
-	 * another file, which stays while the pane offers Diffra's. Returns the file's path in the folder.
+	 * Diffra shows a file with `show_pane`: in a tab of its own (the file's tab when it is open), behind the tab the
+	 * user has on screen and with a dot. Returns the file's path in the folder.
 	 */
 	showFile(path: string, lines: LineRange | null): string {
-		const file = { path: this.files.file(path).path, lines, seq: ++this.fileSeq };
-		const reading = this.panel.shown && this.panel.active === "files" && this.filesState.file !== null;
-		this.changeFiles(reading ? { ...this.filesState, pointed: file } : { file, pointed: null });
-		this.showPane("files");
-		return file.path;
-	}
-
-	/** Forgets the file Diffra pointed to. */
-	dismissPointer(): void {
-		if (this.filesState.pointed) this.changeFiles({ ...this.filesState, pointed: null });
+		const file = this.keepFile(path, lines);
+		this.changePanel((panel) => showTab(panel, { kind: "file", path: file }));
+		return file;
 	}
 
 	/** Runs a terminal editor in a Terminal tab of its own, its shell reading the file from the environment. */
 	openEditorTab(launch: Extract<EditorLaunch, { kind: "terminal" }>): void {
 		const shell = this.terminals.shellKind();
 		if (!shell) throw new Error("No shell was found for a terminal.");
-		this.terminals.openCommand(launch.name, editorShellLine(launch, shell), "user", {
+		const tab = this.terminals.openCommand(launch.name, editorShellLine(launch, shell), "user", {
 			[EDITOR_TARGET_VARIABLE]: launch.target,
 		});
-		this.changePanel((panel) => openPane(panel, "terminal"));
+		this.showTerminalTab(tab.id);
 	}
 
-	/** Runs Diffra's command in a terminal tab (the one named, or a new one) and shows the Terminal pane. */
+	/** Runs Diffra's command in a terminal tab (the one named, or a new one) and shows that tab. */
 	runInTerminal(
 		run: { command: string; tab: string | undefined; timeoutMs: number },
 		signal: AbortSignal | undefined,
 		onOutput: (tab: string, output: string) => void,
 	): Promise<RunResult> {
 		const tab = this.terminals.target(run.tab);
-		this.showPane("terminal");
+		this.changePanel((panel) => showTab(panel, { kind: "terminal", id: tab.id }));
 		return this.terminals.run(tab.id, run.command, run.timeoutMs, signal, (output) => onOutput(tab.name, output));
 	}
 
@@ -1360,7 +1449,9 @@ class HostedSession {
 			this.terminalOutputs = new Map();
 			this.browserLogs = new Map();
 			this.filesChanges = undefined;
-			this.filesState = { file: null, pointed: null };
+			// The open files belonged to the session the runtime left; their tabs go with them.
+			for (const file of this.filesState.open) this.panel = closeTab(this.panel, { kind: "file", path: file.path });
+			this.filesState = { open: [] };
 			this.files.moved();
 			this.snapshot = this.read();
 			this.stream = new Stream("session", id, () => this.snapshot);
@@ -1463,9 +1554,12 @@ class HostedSession {
 	private onEvent(event: AgentSessionEvent): void {
 		for (const change of this.mapper.map(event)) {
 			this.publish(change.kind === "queue" ? { kind: "queue", queue: this.queueState() } : change);
+			// A call that ended names what it read; the list grows by that one step.
+			const source = change.kind === "item_changed" ? itemSource(change.item) : null;
+			if (source) this.publish({ kind: "source", source });
 		}
 		this.subagents.map(event);
-		this.followMonitor(event);
+		this.followOverview(event);
 		// The SDK takes messages again once compaction_end is out (it clears its state before the event).
 		if (event.type === "compaction_end") this.sendHeld();
 		// The cron extension's tools schedule loops for the model.
@@ -1487,8 +1581,8 @@ class HostedSession {
 		if (event.type === "session_info_changed" && event.name) this.setTitle(event.name);
 	}
 
-	// Background commands, and context use and cost: what they change is what Monitor shows.
-	private followMonitor(event: AgentSessionEvent): void {
+	// Background commands, and context use and cost: what they change is what the overview card shows.
+	private followOverview(event: AgentSessionEvent): void {
 		switch (event.type) {
 			case "background_command_start":
 			case "background_command_end": {
@@ -1531,8 +1625,9 @@ class HostedSession {
 		const session = this.session;
 		const branch = session.sessionManager.getBranch();
 		this.subagents.read(branch);
+		const items = this.mapper.itemsFor(branch, session.getTurnFileChanges(), session.isStreaming);
 		return {
-			items: this.mapper.itemsFor(branch, session.getTurnFileChanges(), session.isStreaming),
+			items,
 			running: session.isStreaming,
 			activity: { kind: session.isCompacting ? "compacting" : "idle" },
 			queue: this.queueState(),
@@ -1551,12 +1646,26 @@ class HostedSession {
 			files: this.filesState,
 			goal: this.goal,
 			loops: this.loopsState(),
+			sources: sourcesOf(items),
 		};
 	}
 
 	private changeFiles(files: FilesState): void {
 		this.filesState = files;
 		this.publish({ kind: "files", files });
+	}
+
+	// Keeps a file among the open ones, at these lines; windows learn it before the panel names its tab.
+	private keepFile(path: string, lines: LineRange | null): string {
+		const file = { path: this.files.file(path).path, lines, seq: ++this.fileSeq };
+		this.changeFiles({ open: [...this.filesState.open.filter((open) => open.path !== file.path), file] });
+		return file.path;
+	}
+
+	// Trust boundary: a window names a tab of the strip, which must be one the panel has.
+	private requireTab(tab: PanelTab): void {
+		const key = tabKey(tab);
+		if (!this.panel.tabs.some((other) => tabKey(other) === key)) throw new Error(`The panel has no tab ${key}.`);
 	}
 
 	// The browser's state; a session without a browser has its dev servers only.

@@ -38,13 +38,11 @@ export interface DesktopToolsHost extends BrowserToolsHost {
 }
 
 const PANE_TEXT: Record<AgentPane, string> = {
-	monitor: "Monitor (the goal, the plan, subagents, background commands, context and cost)",
 	changes:
 		"Changes (the uncommitted changes as diffs, to review, comment on, stage and commit; show it after editing files)",
 	terminal: "Terminal (the session's terminal tabs; terminal_run shows it by itself)",
 	browser: "Browser (the session's browser tabs; browser_open shows it by itself)",
 	files: "Files (the session's folder and a read-only view of one file; give path, and line to point at a line)",
-	plan: "Plan (the latest plan and its steps)",
 };
 
 /** The desktop's own tools for every session. */

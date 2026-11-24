@@ -1,13 +1,14 @@
 // Session tools on the faux model: the session tree (filters, labels, moving with and without a branch summary, Esc
-// twice), goals (the bar's states, pause, resume, clear, Monitor's Goal) and loops (New loop with a clock fixed in the
+// twice), goals (the bar's states, pause, resume, clear, the overview card's Goal) and loops (New loop with a clock fixed in the
 // window, the extension's list, Clear all, and the question before closing a session with loops); see test-entry.ts
 // for what the faux model answers on a goal's turns and as the goal checker.
 import { expect, type Page, test } from "@playwright/test";
-import { launch, send, sidebar, startSession, transcript } from "./helpers.ts";
+import { launch, openOverview, overview, send, sidebar, startSession, transcript } from "./helpers.ts";
 
 const box = (page: Page) => page.getByRole("textbox", { name: "Message" });
 const entries = (page: Page) => page.getByRole("listbox", { name: "Entries" });
-const goalBar = (page: Page) => page.getByRole("region", { name: "Goal" }).first();
+// The overview card has a Goal region too, so the bar is named by its place over the message box.
+const goalBar = (page: Page) => page.locator(".goalbar");
 
 async function reply(page: Page, text: string) {
 	await expect(transcript(page).getByText(text, { exact: true })).toBeVisible({ timeout: 15_000 });
@@ -109,7 +110,7 @@ test("Esc twice on an empty box opens the tree, or the fork dialog when the sett
 	await second.close();
 });
 
-test("sets a goal, pauses, resumes and clears it, opens it from Monitor, and a finished goal completes", async () => {
+test("sets a goal, pauses, resumes and clears it, opens it from the overview card, and a finished goal completes", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "hello");
 	await reply(page, "Echo: hello");
@@ -129,8 +130,9 @@ test("sets a goal, pauses, resumes and clears it, opens it from Monitor, and a f
 	await goalBar(page).getByRole("button", { name: "Resume" }).click();
 	await expect(goalBar(page)).toContainText("◎ Active");
 
-	// Monitor's Goal opens the goal with its objective.
-	await page.getByRole("button", { name: "Open the goal" }).click();
+	// The overview card's Goal opens the goal with its objective.
+	await openOverview(page);
+	await overview(page).getByRole("button", { name: "Open the goal" }).click();
 	const edit = page.getByRole("dialog", { name: "Edit the goal" });
 	await expect(edit.getByRole("textbox", { name: "Objective" })).toHaveValue("Keep the folder listed");
 	await edit.getByRole("button", { name: "Cancel" }).click();
@@ -157,7 +159,8 @@ test("starts a loop from New loop, lists and clears loops, and asks before delet
 
 	// The window's clock is fixed, so the next run New loop names is known.
 	await page.clock.setFixedTime(new Date(2026, 10, 23, 10, 47, 30));
-	const loops = page.getByRole("region", { name: "Loops" });
+	await openOverview(page);
+	const loops = overview(page).getByRole("region", { name: "Background" });
 	await loops.getByRole("button", { name: "New loop…" }).click();
 	const dialog = page.getByRole("dialog", { name: "New loop" });
 	await dialog.getByRole("textbox", { name: "Prompt" }).fill("check the build");
