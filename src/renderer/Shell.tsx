@@ -1,6 +1,7 @@
 // The window frame: window bar on top, sidebar (or the settings navigation) and the inset main card below
 // it, or the first-run setup in their place until it is finished. It keeps the navigation history and the one menu
-// or dialog that is open, and provides the actions the pages call.
+// or dialog that is open, and provides the actions the pages call. The Extensions view is about the folder of the
+// session or new-session page the user works in.
 import {
 	Archive,
 	FolderMinus,
@@ -35,6 +36,7 @@ import { RenameDialog } from "./dialogs/RenameDialog.tsx";
 import { SessionInfoDialog } from "./dialogs/SessionInfoDialog.tsx";
 import { TrustDialog } from "./dialogs/TrustDialog.tsx";
 import { WorkspaceDialog } from "./dialogs/WorkspaceDialog.tsx";
+import { ExtensionsPage } from "./extensions/ExtensionsPage.tsx";
 import { useT } from "./i18n.tsx";
 import { ModelMenu, type ModelMenuTarget } from "./models/ModelMenu.tsx";
 import { Onboarding } from "./onboarding/Onboarding.tsx";
@@ -44,11 +46,9 @@ import { mention } from "./session/mentions.ts";
 import { SessionView } from "./session/SessionView.tsx";
 import { AppearancePage } from "./settings/AppearancePage.tsx";
 import { ArchivedPage } from "./settings/ArchivedPage.tsx";
-import { ExtensionsPage } from "./settings/ExtensionsPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { HooksPage } from "./settings/HooksPage.tsx";
 import { InstructionsPage } from "./settings/InstructionsPage.tsx";
-import { McpPage } from "./settings/McpPage.tsx";
 import { MemoryPage } from "./settings/MemoryPage.tsx";
 import { ModelsPage } from "./settings/ModelsPage.tsx";
 import { ModelThinkingDialog } from "./settings/ModelThinkingDialog.tsx";
@@ -106,30 +106,26 @@ function changeHistory(history: History, change: HistoryChange): History {
 
 /**
  * `sessionOnly` makes a window that shows one session, without the sidebar (a clicked notification's session while
- * no app window is open); `startPage` opens a main window at a settings page (Help › About Diffra with no window
- * open).
+ * no app window is open); `start` opens a main window at a settings page (Help › About Diffra with no window open)
+ * or the Extensions view.
  */
 export function Shell({
 	info,
 	windowState,
 	sessionOnly,
-	startPage,
+	start,
 }: {
 	info: AppInfo;
 	windowState: WindowState;
 	sessionOnly: string | null;
-	startPage: SettingsPage | null;
+	start: View | null;
 }) {
 	const t = useT();
 	const [sidebarOpen, setSidebarOpen] = useState(sessionOnly === null);
 	const [onboarding, setOnboarding] = useState(info.onboarding && sessionOnly === null);
 	const [history, dispatchHistory] = useReducer(changeHistory, {
 		entries: [
-			sessionOnly
-				? { kind: "session", sessionId: sessionOnly }
-				: startPage
-					? { kind: "settings", page: startPage }
-					: { kind: "home", workspaceId: null },
+			sessionOnly ? { kind: "session", sessionId: sessionOnly } : (start ?? { kind: "home", workspaceId: null }),
 		],
 		index: 0,
 	});
@@ -142,6 +138,18 @@ export function Shell({
 		[workspaces],
 	);
 	const view = history.entries[history.index] ?? { kind: "home", workspaceId: null };
+	// The view the user works in: the one on screen, or under Settings and Extensions the last one before them.
+	const work =
+		view.kind === "settings" || view.kind === "extensions"
+			? (history.entries
+					.slice(0, history.index)
+					.findLast((entry) => entry.kind !== "settings" && entry.kind !== "extensions") ?? {
+					kind: "home",
+					workspaceId: null,
+				})
+			: view;
+	// The workspace the new-session page starts in, which its picker may have changed.
+	const [homeWorkspace, setHomeWorkspace] = useState<string | null>(null);
 	const close = useCallback(() => setOverlay({ kind: "none" }), []);
 	// The view the actions see when they run, without making new actions for every page.
 	const shownView = useRef(view);
@@ -310,8 +318,9 @@ export function Shell({
 	const shown = view.kind === "session" || view.kind === "subagent" || view.kind === "tree" ? view.sessionId : null;
 	const session = workspaces?.sessions.find(({ id }) => id === shown);
 	// The pages' Project scope is about where the user came from: a session's folder, else a workspace's.
-	const origin = history.entries.slice(0, history.index).findLast((entry) => entry.kind !== "settings");
-	const project = workspaces && view.kind === "settings" ? settingsProject(originOf(origin), workspaces) : null;
+	const project = workspaces && view.kind === "settings" ? settingsProject(originOf(work, null), workspaces) : null;
+	// The Extensions view: the session's folder, else the folder the new-session page starts in.
+	const extensionsProject = workspaces ? settingsProject(originOf(work, homeWorkspace), workspaces) : null;
 	return (
 		<ActionsContext.Provider value={actions}>
 			<div className="app" lang={info.language}>
@@ -349,6 +358,15 @@ export function Shell({
 										project={project}
 										workspaces={workspaces}
 									/>
+								) : view.kind === "extensions" ? (
+									workspaces && (
+										<ExtensionsPage
+											key={JSON.stringify(view)}
+											project={extensionsProject}
+											tab={view.tab}
+											field={view.field}
+										/>
+									)
 								) : session && workspaces ? (
 									<SessionView
 										key={session.id}
@@ -362,6 +380,7 @@ export function Shell({
 										key={view.kind === "home" ? (view.workspaceId ?? "") : ""}
 										workspaces={listed}
 										workspaceId={view.kind === "home" ? view.workspaceId : null}
+										onWorkspace={setHomeWorkspace}
 									/>
 								)}
 							</main>
@@ -416,10 +435,6 @@ function SettingsPageView({
 			return workspaces && <WorktreesPage {...props} />;
 		case "instructions":
 			return workspaces && <InstructionsPage {...props} />;
-		case "extensions":
-			return workspaces && <ExtensionsPage {...props} />;
-		case "mcp":
-			return workspaces && <McpPage {...props} />;
 		case "hooks":
 			return workspaces && <HooksPage {...props} />;
 		case "about":
@@ -429,12 +444,12 @@ function SettingsPageView({
 	}
 }
 
-// What a view the user left for Settings says about the project there.
-function originOf(view: View | undefined): SettingsOrigin {
-	if (view?.kind === "session" || view?.kind === "subagent" || view?.kind === "tree") {
+// What the view the user works in says about the project there; `homeWorkspace` is where the new-session page starts.
+function originOf(view: View, homeWorkspace: string | null): SettingsOrigin {
+	if (view.kind === "session" || view.kind === "subagent" || view.kind === "tree") {
 		return { kind: "session", sessionId: view.sessionId };
 	}
-	return { kind: "workspace", workspaceId: view?.kind === "home" ? view.workspaceId : null };
+	return { kind: "workspace", workspaceId: view.kind === "home" ? (homeWorkspace ?? view.workspaceId) : null };
 }
 
 function OverlayView({

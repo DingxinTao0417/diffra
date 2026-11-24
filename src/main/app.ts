@@ -1,8 +1,8 @@
 // The main process: data folder, single instance, navigation rules, sessions, models and sign-in, git and gh for
 // the Changes pane, the sessions' terminal tabs, the browser's profile, the Files pane's editor and file manager,
-// the settings pages (with Extensions, MCP servers and Hooks), the app shell (tray, closing the last window, start
-// at login, the question before quitting, notifications), the first-run setup, problem reports, updates, IPC,
-// menu and windows.
+// the settings pages (with Hooks), the Extensions view, the app shell (tray,
+// closing the last window, start at login, the question before quitting, notifications), the first-run setup,
+// problem reports, updates, IPC, menu and windows.
 import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
@@ -421,6 +421,7 @@ function start(options: AppOptions): void {
 					const result = await tools("git", { cwd: folder, args: ["rev-parse", "--short", "HEAD"] });
 					return result.kind === "ok" ? result.stdout.trim() || null : null;
 				},
+				reload: (folder) => host.reloadResources(folder),
 			});
 			const workspacesStream = new Stream("workspaces", null, () => directory.snapshot());
 			const publish = () => {
@@ -1342,18 +1343,23 @@ function start(options: AppOptions): void {
 					return host.reloadResources(folder);
 				},
 				"mcp.read": ({ folder, sessionId }) => mcpView(folder, sessionId),
-				"mcp.save": ({ folder, scope, name, spec }) => {
+				// After a change to an mcp.json the sessions that read it load their resources again, which connects the
+				// servers as the file now says: a project's sessions for its file, every session for the user's.
+				"mcp.save": async ({ folder, scope, name, spec }) => {
 					saveMcpServer(mcpFile(scope, folder), name, spec);
+					await host.reloadResources(scope === "project" ? folder : null);
 					return null;
 				},
-				"mcp.remove": ({ folder, scope, name }) => {
+				"mcp.remove": async ({ folder, scope, name }) => {
 					removeMcpServer(mcpFile(scope, folder), name);
+					await host.reloadResources(scope === "project" ? folder : null);
 					return null;
 				},
 				// As the CLI's /mcp: "server" writes the file that defines the server (or the project's override of it),
 				// "project" a project override of a global server.
-				"mcp.setEnabled": ({ folder, name, enabled, where }) => {
+				"mcp.setEnabled": async ({ folder, name, enabled, where }) => {
 					const server = mcpServer(folder, name);
+					const inProject = where === "project" || server.override !== null || server.scope === "project";
 					if (where === "project") {
 						if (server.scope !== "global") throw new Error(`${name} is the project's own server.`);
 						patchMcpServer(mcpFile("project", folder), name, { enabled }, true);
@@ -1362,12 +1368,14 @@ function start(options: AppOptions): void {
 					} else {
 						patchMcpServer(server.file, name, { enabled }, false);
 					}
+					await host.reloadResources(inProject ? folder : null);
 					return null;
 				},
-				"mcp.setExposure": ({ folder, name, exposure }) => {
+				"mcp.setExposure": async ({ folder, name, exposure }) => {
 					const server = mcpServer(folder, name);
 					if (server.override) patchMcpServer(mcpFile("project", folder), name, { exposure }, true);
 					else patchMcpServer(server.file, name, { exposure }, false);
+					await host.reloadResources(server.override !== null || server.scope === "project" ? folder : null);
 					return null;
 				},
 				"mcp.log": ({ name }) => {

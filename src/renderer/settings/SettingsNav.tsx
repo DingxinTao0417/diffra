@@ -21,8 +21,6 @@ export const PAGE_LABELS: Record<SettingsPage, StringKey> = {
 	memory: "settings.memory",
 	worktrees: "settings.worktrees",
 	instructions: "settings.instructions",
-	extensions: "settings.extensions",
-	mcp: "extensions.mcp",
 	hooks: "settings.hooks",
 	about: "settings.about",
 	report: "settings.report",
@@ -55,7 +53,6 @@ const GROUPS: ReadonlyArray<{
 		label: "settings.groupCustomize",
 		pages: [
 			{ page: "instructions", label: "settings.instructions" },
-			{ page: "extensions", label: "settings.extensions" },
 			{ page: "hooks", label: "settings.hooks" },
 		],
 	},
@@ -110,8 +107,7 @@ export function SettingsNav({ page, onBack }: { page: SettingsPage; onBack: () =
 					<section key={group.label} className="col g4 snav-group" aria-label={t(group.label)}>
 						<div className="eyebrow">{t(group.label)}</div>
 						{pages.map((entry) => {
-							// MCP servers is a tab of Extensions.
-							const current = entry.page === page || (entry.page === "extensions" && page === "mcp");
+							const current = entry.page === page;
 							return (
 								<button
 									type="button"

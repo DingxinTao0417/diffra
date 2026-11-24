@@ -25,10 +25,13 @@ type Picker = { kind: "workspace"; anchor: PopoverAnchor } | { kind: "location";
 export function Home({
 	workspaces,
 	workspaceId,
+	onWorkspace,
 }: {
 	workspaces: Workspace[];
 	/** The workspace to start in; when null the project added last, or without projects the default workspace. */
 	workspaceId: string | null;
+	/** Hears the workspace the page starts in, as it changes: the Extensions view opened from here is about its folder. */
+	onWorkspace: (workspaceId: string) => void;
 }) {
 	const t = useT();
 	const actions = useActions();
@@ -51,6 +54,10 @@ export function Home({
 		workspaces.find(({ id }) => id === chosenId) ??
 		workspaces.find(({ isDefault }) => !isDefault) ??
 		workspaces.find(({ isDefault }) => isDefault);
+	const shownId = workspace?.id;
+	useEffect(() => {
+		if (shownId) onWorkspace(shownId);
+	}, [shownId, onWorkspace]);
 	// The workspace list is re-sent on every session change; git is read again only for another workspace.
 	const gitWorkspaceId = workspace && !workspace.missing ? workspace.id : null;
 	const gitFolder = workspace?.folder ?? null;

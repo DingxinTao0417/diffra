@@ -4,7 +4,7 @@
 import { type Static, type TSchema, Type } from "typebox";
 import type { Language } from "./ipc.ts";
 
-/** The settings pages, in the navigation's order (MCP servers is a tab of Extensions). */
+/** The settings pages, in the navigation's order; extensions and MCP servers are a view of their own. */
 export const SETTINGS_PAGES = [
 	"general",
 	"appearance",
@@ -16,8 +16,6 @@ export const SETTINGS_PAGES = [
 	"memory",
 	"worktrees",
 	"instructions",
-	"extensions",
-	"mcp",
 	"hooks",
 	"about",
 	"report",

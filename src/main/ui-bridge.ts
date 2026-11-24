@@ -3,7 +3,7 @@
 // session's decision area; this file maps each SDK request to what windows show, and each window's answer
 // back to what the SDK expects, refusing answers that do not fit the request. Statuses and widgets of text
 // lines go to the overview card; terminal-only UI (custom components, component widgets, header, footer, editor
-// components, terminal input) is ignored, as in RPC mode, and reported for Settings › Extensions' issues. How the user
+// components, terminal input) is ignored, as in RPC mode, and reported for the Extensions view's issues. How the user
 // answered an approval, and questions nobody answered in time, are reported for the conversation's record.
 import {
 	type ApprovalRequest,

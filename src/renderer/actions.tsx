@@ -5,6 +5,7 @@ import type { StartApproval } from "../shared/decisions.ts";
 import type { RunLocation, SessionSummary, Workspace } from "../shared/ipc.ts";
 import type { ModelRef, SignInMethod } from "../shared/models.ts";
 import type { SettingsPage } from "../shared/settings.ts";
+import type { ExtensionsTab } from "./extensions/ExtensionsPage.tsx";
 import type { ModelMenuTarget } from "./models/ModelMenu.tsx";
 import type { Outgoing } from "./session/attachments.ts";
 import type { PopoverAnchor } from "./ui/Popover.tsx";
@@ -18,7 +19,9 @@ export type View =
 	/** A session's tree, in its transcript's place. */
 	| { kind: "tree"; sessionId: string }
 	/** A settings page, scrolled to a field when a search result named one. */
-	| { kind: "settings"; page: SettingsPage; field?: string };
+	| { kind: "settings"; page: SettingsPage; field?: string }
+	/** The Extensions view at a tab, and at an item (`field`) when a link named one. */
+	| { kind: "extensions"; tab: ExtensionsTab; field?: string };
 
 /** A provider to sign in to right away, and how; a null method asks when the provider offers both. */
 export interface SignInStart {

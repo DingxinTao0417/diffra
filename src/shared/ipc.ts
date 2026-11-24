@@ -676,7 +676,7 @@ export const requestSchemas = {
 	"settings.worktrees": Type.Object({ folder: Id }),
 	/** Removes a worktree no session uses; git refuses one with changes. */
 	"settings.removeWorktree": Type.Object({ folder: Id, path: Id }),
-	/** What Settings › Extensions shows: the user's packages and resources, or with a folder the project's. */
+	/** What the Extensions view shows: the user's packages and resources, or with a folder the project's. */
 	"extensions.read": ProjectFolder,
 	/** Where a source would land and which settings file would declare it, shown before it runs. */
 	"extensions.plan": PackageRef,

@@ -480,6 +480,11 @@
 	max-height: 280px;
 	z-index: 20;
 }
+/* A command's name stays on one line; its description gives way and ends with an ellipsis. */
+.pop.complete .pop-i > .mono.b {
+	flex: none;
+	white-space: nowrap;
+}
 .attachments {
 	display: flex;
 	flex-wrap: wrap;

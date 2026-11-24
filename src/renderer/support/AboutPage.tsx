@@ -81,7 +81,7 @@ export function AboutPage({ field }: { field: string | undefined }) {
 					<button
 						type="button"
 						className="btn sm"
-						onClick={() => actions.navigate({ kind: "settings", page: "extensions" })}
+						onClick={() => actions.navigate({ kind: "extensions", tab: "packages", field: "packages" })}
 					>
 						{t("about.updatePackages")}
 					</button>

@@ -9,7 +9,7 @@
 // the review comments of its Changes pane, its terminal tabs, its browser tabs and dev servers, and its Files pane's
 // folder and file; sessions get the desktop's own tools (`show_pane`, the terminal and the browser tools) next to the
 // CLI's built-in extensions. What a session's extensions report (load errors, conflicts, errors in their handlers, UI
-// the desktop cannot host) and the MCP tools they registered are read here for the settings pages. The session tree
+// the desktop cannot host) and the MCP tools they registered are read here for the Extensions view. The session tree
 // (labels, moving to another point with a branch summary), the goal (`/goal`, followed through its status line) and
 // loops (`/loop`) go through what the SDK and the CLI's extensions offer hosts.
 import { existsSync } from "node:fs";
@@ -529,16 +529,22 @@ export class SessionHost {
 	}
 
 	/**
-	 * Loads the idle open sessions' resources again (`/reload`), of a folder or all of them, after packages, resource
-	 * switches or MCP servers changed; sessions that run or compact are left for later. Returns how many reloaded and
-	 * how many waited.
+	 * Loads the open sessions' resources again (`/reload`), of a folder or all of them, after packages, resource
+	 * switches or MCP servers changed. Idle sessions reload before this resolves; a session that runs or compacts
+	 * reloads once it settles. Returns how many reloaded and how many wait.
 	 */
 	async reloadResources(folder: string | null): Promise<{ reloaded: number; busy: number }> {
 		const inFolder = folder === null ? () => true : samePath(folder);
 		const sessions = [...this.sessions.values()].filter((hosted) => inFolder(hosted.session.sessionManager.getCwd()));
-		const idle = sessions.filter((hosted) => !hosted.session.isStreaming && !hosted.session.isCompacting);
-		await Promise.all(idle.map((hosted) => hosted.reload()));
-		return { reloaded: idle.length, busy: sessions.length - idle.length };
+		const busy = sessions.filter((hosted) => hosted.busy());
+		for (const hosted of busy) {
+			hosted.requestReload().catch((error: unknown) => {
+				console.error(`Session ${hosted.id} could not reload its resources`, error);
+			});
+		}
+		const idle = sessions.filter((hosted) => !busy.includes(hosted));
+		await Promise.all(idle.map((hosted) => hosted.requestReload()));
+		return { reloaded: idle.length, busy: busy.length };
 	}
 
 	/** Stops the current run and waits until the session is idle. */
@@ -964,6 +970,9 @@ class HostedSession {
 	private pendingObjective: string | null = null;
 	// Whether a loop was scheduled in the session this app run (`/loop`, `cron_create`, `loop_wakeup`) and not cleared.
 	private scheduled = false;
+	// A reload asked for and not yet started, and the loop that runs them one after another (requestReload).
+	private reloadWanted = false;
+	private reloading: Promise<void> | undefined;
 	// Messages sent while the context is being compacted, oldest first.
 	private readonly held: Array<{
 		text: string;
@@ -1161,8 +1170,40 @@ class HostedSession {
 		];
 	}
 
+	/** Whether a run or a compaction goes on: the SDK refuses to reload until it ends. */
+	busy(): boolean {
+		return this.session.isStreaming || this.session.isCompacting;
+	}
+
+	/**
+	 * Loads the resources again now, or once the session settles while it is busy. A request while a reload runs or
+	 * waits asks for one more after it, never a second one at the same time; the promise ends with the last one.
+	 */
+	requestReload(): Promise<void> {
+		this.reloadWanted = true;
+		this.reloading ??= this.reloadWhileWanted();
+		return this.reloading;
+	}
+
+	// The SDK resolves waitForIdle once runs, compactions, branch summaries and what waits for the run's end are over;
+	// a held message may start another run right after, so busy is asked again.
+	private async reloadWhileWanted(): Promise<void> {
+		try {
+			while (this.reloadWanted) {
+				if (this.busy()) {
+					await this.session.waitForIdle();
+					continue;
+				}
+				this.reloadWanted = false;
+				await this.reload();
+			}
+		} finally {
+			this.reloading = undefined;
+		}
+	}
+
 	/** Loads the session's resources again, as `/reload` does, and writes what that reported into the transcript. */
-	async reload(): Promise<void> {
+	private async reload(): Promise<void> {
 		this.problems = [];
 		await this.session.reload();
 		this.reportDiagnostics();
@@ -1499,6 +1540,8 @@ class HostedSession {
 	}
 
 	async dispose(): Promise<void> {
+		// A reload that waits for the run to end has nothing left to reload once the runtime stops it.
+		this.reloadWanted = false;
 		this.unsubscribe?.();
 		this.decisions.dismissAll();
 		this.side?.dispose();

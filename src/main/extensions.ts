@@ -1,9 +1,10 @@
-// Settings › Extensions: the packages, built-in extensions, skills and prompt templates the CLI's package manager
+// The Extensions view: the packages, built-in extensions, skills and prompt templates the CLI's package manager
 // resolves for a scope, as `diffra config` lists them (resolving installs nothing: a package that is not installed
 // shows as such and installs when a session starts), and the writes, all through the SDK: install, update and
 // remove with `DefaultPackageManager` (one at a time, followed on the `packages` stream), and every resource switch
-// with the settings setters `diffra config` uses, written the way it writes them. The issues come from the open
-// sessions, which load the extensions; this page never runs extension code.
+// with the settings setters `diffra config` uses, written the way it writes them. After a change the open sessions it
+// concerns load their resources again. The issues come from the open sessions, which load the extensions; this view
+// never runs extension code.
 import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
@@ -43,6 +44,11 @@ export interface ExtensionsOptions {
 	issues: (folder: string | null) => ExtensionIssue[];
 	/** A git checkout's commit, short; null when git cannot say. */
 	commit: (folder: string) => Promise<string | null>;
+	/**
+	 * Makes the open sessions a change concerns load their resources again: those in the folder after a change to a
+	 * project's settings, every one (null) after a change to the user's.
+	 */
+	reload: (folder: string | null) => Promise<unknown>;
 }
 
 const BUILTIN = "builtin:";
@@ -164,6 +170,7 @@ export class Extensions {
 			}
 		}
 		await saved(manager);
+		await this.reloadFor(scope, project);
 	}
 
 	/** Sets which files of a package load, in one write to the package's filter (the board's Choose resources). */
@@ -189,6 +196,7 @@ export class Extensions {
 		if (changes.length === 0) return;
 		writePackages(manager, scope, togglePackageFiles(packagesOf(manager, scope), changes));
 		await saved(manager);
+		await this.reloadFor(scope, project);
 	}
 
 	private open(project: ProjectContext | null): { manager: SettingsManager; packages: DefaultPackageManager } {
@@ -204,6 +212,10 @@ export class Extensions {
 			builtinExtensions: builtins,
 		});
 		return { manager, packages };
+	}
+
+	private reloadFor(scope: ResourceScope, project: ProjectContext | null): Promise<unknown> {
+		return this.options.reload(scope === "project" ? (project?.folder ?? null) : null);
 	}
 
 	private scopeFolder(scope: ResourceScope, project: ProjectContext | null): string {
@@ -233,7 +245,14 @@ export class Extensions {
 		});
 		this.setTask({ kind: "running", action, source, scope, message: null });
 		work(packages, results)
-			.then((done) => this.setTask({ kind: "done", action, source, scope, results: done }))
+			.then(async (done) => {
+				// The task is done once the open sessions have it, so `/` lists what it brought; a session that fails to
+				// reload does not undo the install.
+				await this.reloadFor(scope, project).catch((error: unknown) =>
+					console.error(`Sessions could not reload after the ${action} of ${source}`, error),
+				);
+				this.setTask({ kind: "done", action, source, scope, results: done });
+			})
 			.catch((error: unknown) =>
 				this.setTask({
 					kind: "failed",

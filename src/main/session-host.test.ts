@@ -1814,6 +1814,53 @@ describe("SessionHost extensions", () => {
 		expect(await host.reloadResources(join(root, "elsewhere"))).toEqual({ reloaded: 0, busy: 0 });
 		expect(host.mcpState(id).tools).toHaveLength(1);
 	});
+
+	it("reloads a session that runs once it settles, once for every change made meanwhile", async () => {
+		const { host } = start([fauxAssistantMessage(SLOW)], [], fauxProvider({ tokensPerSecond: 20 }));
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		const reload = vi.spyOn(host.agentSession(id), "reload");
+		host.prompt(id, "go");
+		await vi.waitFor(() => expect(view.current().running).toBe(true));
+		expect(await host.reloadResources(workspace.folder)).toEqual({ reloaded: 0, busy: 1 });
+		expect(await host.reloadResources(null)).toEqual({ reloaded: 0, busy: 1 });
+		expect(reload).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(view.current().running).toBe(false), { timeout: 20_000 });
+		await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+		expect(host.list()[0]?.state).toBe("idle");
+	});
+
+	it("reloads once more for changes made while a reload runs, never two at a time", async () => {
+		const { host } = start([]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const session = host.agentSession(id);
+		const original = session.reload.bind(session);
+		let running = 0;
+		let most = 0;
+		const reload = vi.spyOn(session, "reload").mockImplementation(async (options) => {
+			running += 1;
+			most = Math.max(most, running);
+			try {
+				await original(options);
+			} finally {
+				running -= 1;
+			}
+		});
+		const results = await Promise.all([
+			host.reloadResources(null),
+			host.reloadResources(workspace.folder),
+			host.reloadResources(null),
+		]);
+		expect(results).toEqual([
+			{ reloaded: 1, busy: 0 },
+			{ reloaded: 1, busy: 0 },
+			{ reloaded: 1, busy: 0 },
+		]);
+		expect(reload).toHaveBeenCalledTimes(2);
+		expect(most).toBe(1);
+		await host.reloadResources(null);
+		expect(reload).toHaveBeenCalledTimes(3);
+	});
 });
 
 describe("SessionHost session tools", () => {

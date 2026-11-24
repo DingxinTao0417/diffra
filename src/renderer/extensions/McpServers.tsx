@@ -1,60 +1,57 @@
-// Settings › Extensions › MCP servers: the servers of the user's and a trusted project's mcp.json with what the
-// page's session shows of each (the tools it registered; the SDK reports no connection or sign-in state yet: C40),
+// The Extensions view's MCP servers tab: the servers of the user's and a trusted project's mcp.json with what the
+// view's session shows of each (the tools it registered; the SDK reports no connection or sign-in state yet: C40),
 // add, edit and remove, Disable and Disable in this project, the exposure, Sign in, Reconnect and Sign out through the
-// MCP extension's own `/mcp` in that session, and each server's lines of mcp.log. After a change the sessions there
-// load their resources again, which connects the servers as the files now say.
+// MCP extension's own `/mcp` in that session, and each server's lines of mcp.log. After a change main reloads the
+// sessions there, which connects the servers as the files now say.
 import { useCallback, useEffect, useState } from "react";
 import { MCP_EXPOSURES, type McpServerInfo, type McpView } from "../../shared/extensions.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { Choice, Page, type PageProps, useFieldFocus, usePageData } from "./controls.tsx";
-import { ExtensionsTabs } from "./ExtensionsPage.tsx";
+import { Choice } from "../settings/controls.tsx";
+import { extensionsChanged } from "./changes.ts";
 import { McpServerDialog } from "./McpServerDialog.tsx";
 
 const POLL_MS = 2000;
 
-/** `field` names a server to show first, as ＋ › MCP servers in the composer opens the page at one. */
-export function McpPage({ project, field }: PageProps) {
+/**
+ * `folder` is the view's project, whose mcp.json and sessions the tab shows; `field` names a server to show first, as
+ * the sidebar and ＋ › MCP servers in the composer open the view at one.
+ */
+export function McpServers({
+	view,
+	folder,
+	field,
+	onReload,
+	onFail,
+}: {
+	view: McpView;
+	folder: string | null;
+	field: string | undefined;
+	onReload: () => void;
+	onFail: (failure: unknown) => void;
+}) {
 	const t = useT();
 	const actions = useActions();
-	const folder = project?.folder ?? null;
-	const load = useCallback(
-		() =>
-			Promise.all([
-				request("mcp.read", { folder, sessionId: project?.sessionId ?? null }),
-				request("extensions.read", { folder: null }),
-			]),
-		[folder, project],
-	);
-	const { data, error, reload, fail } = usePageData(load);
-	const [view, extensions] = data ?? [null, null];
-	useFieldFocus(field, data !== null);
 	const [selected, setSelected] = useState<string | null>(field ?? null);
 	const [dialog, setDialog] = useState<{ kind: "add" } | { kind: "edit"; server: McpServerInfo } | null>(null);
-	const server = view?.servers.find(({ name }) => name === selected) ?? view?.servers[0] ?? null;
-	// A session connects its servers in the background: while one shows none of an enabled server's tools yet, the page
+	const server = view.servers.find(({ name }) => name === selected) ?? view.servers[0] ?? null;
+	// A session connects its servers in the background: while one shows none of an enabled server's tools yet, the view
 	// reads again every few seconds.
-	const connecting = view?.servers.some((entry) => entry.enabled && entry.session?.kind === "none") ?? false;
+	const connecting = view.servers.some((entry) => entry.enabled && entry.session?.kind === "none");
 	useEffect(() => {
 		if (!connecting) return;
-		const timer = setInterval(reload, POLL_MS);
+		const timer = setInterval(onReload, POLL_MS);
 		return () => clearInterval(timer);
-	}, [connecting, reload]);
-	// A change to a project server reloads the project's sessions, to a global one every session, so they connect
-	// the servers as the files now say.
-	const changed = (scope: McpServerInfo["scope"]) =>
-		request("extensions.reloadSessions", { folder: scope === "project" ? folder : null })
-			.then(reload)
-			.catch(fail);
+	}, [connecting, onReload]);
 	return (
-		<Page error={error}>
+		<>
 			<div className="row wrap">
-				<h1 className="h1 grow">{t("settings.extensions")}</h1>
+				<span className="grow" />
 				<button
 					type="button"
 					className="btn sm"
-					onClick={() => request("settings.openFile", { folder, file: { kind: "mcp-log" } }).catch(fail)}
+					onClick={() => request("settings.openFile", { folder, file: { kind: "mcp-log" } }).catch(onFail)}
 				>
 					{t("mcp.viewLog")}
 				</button>
@@ -62,13 +59,7 @@ export function McpPage({ project, field }: PageProps) {
 					{t("mcp.add")}
 				</button>
 			</div>
-			<ExtensionsTabs
-				current="mcp"
-				skills={extensions?.skills.length ?? null}
-				prompts={extensions?.prompts.length ?? null}
-				servers={view?.servers.length ?? null}
-			/>
-			{view?.unreachable && (
+			{view.unreachable && (
 				<p className="note warn sm">
 					{t("mcp.unreachable")}{" "}
 					<button
@@ -80,15 +71,15 @@ export function McpPage({ project, field }: PageProps) {
 					</button>
 				</p>
 			)}
-			{view?.errors.map((message) => (
+			{view.errors.map((message) => (
 				<p key={message} className="note err sm mono">
 					{message}
 				</p>
 			))}
-			{view && view.servers.length === 0 && (
+			{view.servers.length === 0 && (
 				<p className="note">{t("mcp.none", { file: view.project?.trusted ? view.project.file : view.userFile })}</p>
 			)}
-			{view && server && (
+			{server && (
 				<div className="row top wrap g16">
 					<ul id="setting-mcp-servers" className="box list sm mcp-list" aria-label={t("mcp.servers")}>
 						{view.servers.map((entry) => (
@@ -111,12 +102,11 @@ export function McpPage({ project, field }: PageProps) {
 						view={view}
 						folder={folder}
 						onEdit={() => setDialog({ kind: "edit", server })}
-						onChanged={changed}
-						onFail={fail}
+						onFail={onFail}
 					/>
 				</div>
 			)}
-			{dialog && view && (
+			{dialog && (
 				<McpServerDialog
 					server={dialog.kind === "edit" ? dialog.server : null}
 					projectFile={view.project?.trusted ? view.project.file : null}
@@ -125,13 +115,13 @@ export function McpPage({ project, field }: PageProps) {
 						request("mcp.save", { folder, scope, name, spec }).then(() => {
 							setDialog(null);
 							setSelected(name);
-							return changed(scope);
+							extensionsChanged();
 						})
 					}
 					onClose={() => setDialog(null)}
 				/>
 			)}
-		</Page>
+		</>
 	);
 }
 
@@ -140,14 +130,12 @@ function ServerCard({
 	view,
 	folder,
 	onEdit,
-	onChanged,
 	onFail,
 }: {
 	server: McpServerInfo;
 	view: McpView;
 	folder: string | null;
 	onEdit: () => void;
-	onChanged: (scope: McpServerInfo["scope"]) => Promise<unknown>;
 	onFail: (failure: unknown) => void;
 }) {
 	const t = useT();
@@ -163,9 +151,7 @@ function ServerCard({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `state` is the reason to read again, not an input
 	useEffect(() => readLog(), [readLog, state]);
 	const enable = (enabled: boolean, where: "server" | "project") =>
-		request("mcp.setEnabled", { folder, name: server.name, enabled, where })
-			.then(() => onChanged(server.scope))
-			.catch(onFail);
+		request("mcp.setEnabled", { folder, name: server.name, enabled, where }).then(extensionsChanged).catch(onFail);
 	const command = (action: "login" | "logout" | "reconnect") => {
 		if (view.session) request("mcp.command", { sessionId: view.session.id, name: server.name, action }).catch(onFail);
 	};
@@ -201,7 +187,7 @@ function ServerCard({
 							className="btn sm danger"
 							onClick={() =>
 								request("mcp.remove", { folder, scope: server.scope, name: server.name })
-									.then(() => onChanged(server.scope))
+									.then(extensionsChanged)
 									.catch(onFail)
 							}
 						>
@@ -266,7 +252,7 @@ function ServerCard({
 						options={MCP_EXPOSURES.map((exposure) => ({ value: exposure, label: exposure }))}
 						onChange={(exposure) =>
 							request("mcp.setExposure", { folder, name: server.name, exposure })
-								.then(() => onChanged(server.scope))
+								.then(extensionsChanged)
 								.catch(onFail)
 						}
 					/>
@@ -299,7 +285,8 @@ function transportText(server: McpServerInfo): string {
 	return [server.spec.command, ...server.spec.args].join(" ");
 }
 
-function stateText(server: McpServerInfo, t: ReturnType<typeof useT>): string {
+/** What a session shows of a server: disabled, its tools, none yet, or no open session. */
+export function stateText(server: McpServerInfo, t: ReturnType<typeof useT>): string {
 	if (!server.enabled) return t("mcp.disabled");
 	if (server.session === null) return t("mcp.noSession");
 	if (server.session.kind === "tools") return toolCount(server.session.count, t);
@@ -311,6 +298,7 @@ export function toolCount(count: number, t: ReturnType<typeof useT>): string {
 	return count === 1 ? t("mcp.tool") : t("mcp.tools", { count: String(count) });
 }
 
+/** The server's dot: hollow while disabled, green with tools, yellow without, grey without a session. */
 function stateDot(server: McpServerInfo): string {
 	if (!server.enabled) return "hollow";
 	if (server.session?.kind === "tools") return "ok";

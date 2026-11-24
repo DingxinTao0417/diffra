@@ -1,10 +1,11 @@
-// Settings › Extensions: packages (install by the sources `diffra install` takes, after saying where they land and
-// that they run code; update, choose resources, remove), the built-in extensions, skills and prompt templates with
-// their switches, and the issues the open sessions report, for the User or the Project scope. Every write goes
-// through the SDK in main; an install runs in main and the page follows it on the `packages` stream. The tabs lead
-// to the skills, the prompt templates and the MCP servers tab (McpPage).
+// The Extensions view, opened from the sidebar: packages (install by the sources `diffra install` takes, after saying
+// where they land and that they run code; update, choose resources, remove), the built-in extensions, skills and
+// prompt templates with their switches, and the issues the open sessions report, all of the user's (a project's own
+// stay in its .diffra folder, managed there); and the MCP servers tab (McpServers). Every write goes through the SDK in main, which then reloads the open sessions
+// the change concerns; an install runs in main and the view follows it on the `packages` stream.
 import { useCallback, useEffect, useState } from "react";
 import {
+	type BuiltinExtension,
 	type ExtensionIssue,
 	type ExtensionPackage,
 	type ExtensionsView,
@@ -18,24 +19,18 @@ import {
 	type ResourceToggle,
 	type SkillInfo,
 } from "../../shared/extensions.ts";
+import type { SettingsProject } from "../../shared/settings-project.ts";
 import type { StringKey } from "../../shared/strings.ts";
-import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
+import { Page, type Scope, Toggle, useFieldFocus, usePageData } from "../settings/controls.tsx";
 import { usePackageTask } from "../streams.ts";
 import { ChooseResourcesDialog } from "./ChooseResourcesDialog.tsx";
-import {
-	Page,
-	type PageProps,
-	ProjectLine,
-	type Scope,
-	ScopeControl,
-	Toggle,
-	useFieldFocus,
-	usePageData,
-} from "./controls.tsx";
+import { extensionsChanged, useExtensionsChanged } from "./changes.ts";
+import { McpServers } from "./McpServers.tsx";
 
-type Tab = "packages" | "skills" | "prompts";
+/** The view's tabs: Packages also lists the built-in extensions, skills, prompt templates and issues. */
+export type ExtensionsTab = "packages" | "skills" | "prompts" | "mcp";
 
 /** The board's names of the CLI's built-in extensions, in its order; others show their own name. */
 const BUILTIN_LABELS: Record<string, StringKey> = {
@@ -58,27 +53,43 @@ const BUILTIN_LABELS: Record<string, StringKey> = {
 	"llama.cpp": "builtin.llama",
 };
 
-export function ExtensionsPage({ project, field }: PageProps) {
+/**
+ * `project` is the folder the user works in, whose session the MCP servers tab shows; `tab` and `field` open the view at
+ * an item a link names (a package or a built-in extension by its row, an MCP server by its name).
+ */
+export function ExtensionsPage({
+	project,
+	tab: startTab,
+	field,
+}: {
+	project: SettingsProject | null;
+	tab: ExtensionsTab;
+	field: string | undefined;
+}) {
 	const t = useT();
-	const [scope, setScope] = useState<Scope>("user");
-	const [tab, setTab] = useState<Tab>("packages");
-	const folder = scope === "project" ? (project?.folder ?? null) : null;
+	const [tab, setTab] = useState<ExtensionsTab>(startTab);
+	// The user's extensions only: a null folder is the User scope everywhere below.
+	const scope: Scope = "user";
+	const folder = null;
+	const projectFolder = project?.folder ?? null;
+	const sessionId = project?.sessionId ?? null;
 	const load = useCallback(
 		() =>
 			Promise.all([
 				request("extensions.read", { folder }),
-				request("mcp.read", { folder: project?.folder ?? null, sessionId: project?.sessionId ?? null }),
+				request("mcp.read", { folder: projectFolder, sessionId }),
 			]),
-		[folder, project],
+		[projectFolder, sessionId],
 	);
 	const { data, error, reload, fail } = usePageData(load);
 	const [view, mcp] = data ?? [null, null];
-	useFieldFocus(field, data !== null);
+	useFieldFocus(tab === "mcp" ? undefined : field, data !== null);
+	useExtensionsChanged(reload);
 	const task = usePackageTask();
 	const [updates, setUpdates] = useState<PackageUpdateInfo[]>([]);
 	const [reloaded, setReloaded] = useState<{ reloaded: number; busy: number } | null>(null);
 
-	// The table reads again once a task ends; the registry and the remotes are asked for updates once per scope.
+	// The table reads again once a task ends; the registry and the remotes are asked for updates once.
 	const ended = task && task.kind !== "running" && task.kind !== "idle" ? task : null;
 	useEffect(() => {
 		if (ended) reload();
@@ -87,29 +98,27 @@ export function ExtensionsPage({ project, field }: PageProps) {
 		request("extensions.checkUpdates", { folder })
 			.then(setUpdates)
 			.catch(() => setUpdates([]));
-	}, [folder]);
+	}, []);
 
 	const toggle = (change: ResourceToggle, itemScope: ResourceScope) =>
-		request("extensions.toggle", { change, scope: itemScope, folder }).then(reload).catch(fail);
+		request("extensions.toggle", { change, scope: itemScope, folder }).then(extensionsChanged).catch(fail);
 	const openFile = (kind: "skill" | "prompt", path: string) =>
 		request("settings.openFile", { folder, file: { kind, path } }).catch(fail);
 
 	return (
 		<Page error={error}>
 			<div className="row wrap g12">
-				<h1 className="h1 grow">{t("settings.extensions")}</h1>
-				<ScopeControl scope={scope} project={project} onChange={setScope} />
+				<h1 className="h1 grow">{t("extensions.title")}</h1>
 				<button
 					type="button"
 					className="btn sm"
 					onClick={() =>
-						request("extensions.reloadSessions", { folder }).then(setReloaded).then(reload).catch(fail)
+						request("extensions.reloadSessions", { folder }).then(setReloaded).then(extensionsChanged).catch(fail)
 					}
 				>
 					{t("extensions.reloadAll")}
 				</button>
 			</div>
-			{scope === "project" && project && <ProjectLine project={project} />}
 			{reloaded && (
 				<p className="note sm row">
 					<span className="grow">
@@ -127,6 +136,9 @@ export function ExtensionsPage({ project, field }: PageProps) {
 				servers={mcp?.servers.length ?? null}
 				onTab={setTab}
 			/>
+			{mcp && tab === "mcp" && (
+				<McpServers view={mcp} folder={projectFolder} field={field} onReload={reload} onFail={fail} />
+			)}
 			{view && tab === "packages" && (
 				<>
 					<div id="setting-packages">
@@ -138,7 +150,7 @@ export function ExtensionsPage({ project, field }: PageProps) {
 						task={task}
 						updates={updates}
 						onFail={fail}
-						onChanged={reload}
+						onChanged={extensionsChanged}
 					/>
 					<h2 className="h2" id="setting-builtin">
 						{t("extensions.builtin")}
@@ -146,21 +158,14 @@ export function ExtensionsPage({ project, field }: PageProps) {
 					<div className="box">
 						<div className="box-b builtin-grid">
 							{builtinOrder(view.builtins).map((builtin) => {
-								const label = BUILTIN_LABELS[builtin.name];
-								const name = label ? t(label) : builtin.name;
+								const name = builtinName(builtin, t);
 								return (
-									<span key={builtin.name} className="row sm">
+									<span key={builtin.name} id={`setting-builtin-${builtin.name}`} className="row sm">
 										<Toggle
 											label={name}
 											checked={builtin.enabled}
-											onChange={
-												scope === "project" && !view.project?.trusted
-													? undefined
-													: (enabled) =>
-															toggle(
-																{ kind: "extensions", path: `builtin:${builtin.name}`, enabled },
-																scope,
-															)
+											onChange={(enabled) =>
+												toggle({ kind: "extensions", path: `builtin:${builtin.name}`, enabled }, scope)
 											}
 										/>
 										<span className="grow">
@@ -172,11 +177,7 @@ export function ExtensionsPage({ project, field }: PageProps) {
 							})}
 						</div>
 					</div>
-					<p className="xs faint">
-						{t(scope === "project" ? "extensions.builtinProject" : "extensions.builtinUser", {
-							file: view.project?.file ?? view.userFile,
-						})}
-					</p>
+					<p className="xs faint">{t("extensions.builtinUser", { file: view.userFile })}</p>
 				</>
 			)}
 			{view && (tab === "packages" || tab === "skills") && (
@@ -200,22 +201,21 @@ export function ExtensionsPage({ project, field }: PageProps) {
 	);
 }
 
-/** The tabs of Extensions and its MCP servers page, with how many each lists. */
-export function ExtensionsTabs({
+/** The view's tabs, with how many each lists. */
+function ExtensionsTabs({
 	current,
 	skills,
 	prompts,
 	servers,
 	onTab,
 }: {
-	current: Tab | "mcp";
+	current: ExtensionsTab;
 	skills: number | null;
 	prompts: number | null;
 	servers: number | null;
-	onTab?: (tab: Tab) => void;
+	onTab: (tab: ExtensionsTab) => void;
 }) {
 	const t = useT();
-	const actions = useActions();
 	const count = (value: number | null) => (value === null ? "" : ` ${value}`);
 	const tabs = [
 		{ tab: "packages", label: t("extensions.packages") },
@@ -224,7 +224,7 @@ export function ExtensionsTabs({
 		{ tab: "mcp", label: `${t("extensions.mcp")}${count(servers)}` },
 	] as const;
 	return (
-		<div className="tabs" role="tablist" aria-label={t("settings.extensions")}>
+		<div className="tabs" role="tablist" aria-label={t("extensions.title")}>
 			{tabs.map((entry) => (
 				<button
 					type="button"
@@ -232,11 +232,7 @@ export function ExtensionsTabs({
 					role="tab"
 					aria-selected={current === entry.tab}
 					className={current === entry.tab ? "tab on" : "tab"}
-					onClick={() => {
-						if (entry.tab === "mcp") actions.navigate({ kind: "settings", page: "mcp" });
-						else if (onTab) onTab(entry.tab);
-						else actions.navigate({ kind: "settings", page: "extensions" });
-					}}
+					onClick={() => onTab(entry.tab)}
 				>
 					{entry.label}
 				</button>
@@ -358,6 +354,7 @@ function InstallBox({
 	);
 }
 
+/** What a finished install, update or removal did. */
 function TaskOutcome({ task, offline }: { task: Extract<PackageTask, { kind: "done" }>; offline: boolean }) {
 	const t = useT();
 	if (task.action === "install") return <>{t("extensions.installed", { source: task.source })}</>;
@@ -413,7 +410,7 @@ function PackagesTable({
 									(entry) => entry.source === pkg.source && entry.scope === pkg.scope,
 								);
 								return (
-									<tr key={`${pkg.scope}/${pkg.source}`}>
+									<tr key={`${pkg.scope}/${pkg.source}`} id={`setting-package-${pkg.scope}-${pkg.source}`}>
 										<td>
 											<div className="mono b">{pkg.source}</div>
 											<div className="xs faint">{packageLine(pkg, t)}</div>
@@ -545,7 +542,7 @@ function PackagesTable({
 	);
 }
 
-// "user · filtered", "project · local path", "not installed".
+/** "user · filtered", "project · local path", "not installed". */
 function packageLine(pkg: ExtensionPackage, t: ReturnType<typeof useT>): string {
 	return [
 		t(pkg.scope === "user" ? "extensions.user" : "extensions.project"),
@@ -557,8 +554,8 @@ function packageLine(pkg: ExtensionPackage, t: ReturnType<typeof useT>): string 
 		.join(" · ");
 }
 
-// "1 extension · 1 skill · 2 prompts", counting what loads.
-function provides(pkg: ExtensionPackage, t: ReturnType<typeof useT>): string {
+/** "1 extension · 1 skill · 2 prompts", counting what loads. */
+export function provides(pkg: ExtensionPackage, t: ReturnType<typeof useT>): string {
 	const parts = RESOURCE_KINDS.flatMap((kind) => {
 		const count = pkg.resources.filter((resource) => resource.kind === kind && resource.enabled).length;
 		if (count === 0) return [];
@@ -567,19 +564,26 @@ function provides(pkg: ExtensionPackage, t: ReturnType<typeof useT>): string {
 	return parts.join(" · ");
 }
 
-// The board's order (its labels' order), the others after them.
+/** A built-in extension's name as the board says it, else its own. */
+function builtinName(builtin: BuiltinExtension, t: ReturnType<typeof useT>): string {
+	const label = BUILTIN_LABELS[builtin.name];
+	return label ? t(label) : builtin.name;
+}
+
+/** The board's order (its labels' order), the others after them. */
 function builtinOrder(builtins: ExtensionsView["builtins"]): ExtensionsView["builtins"] {
 	const order = Object.keys(BUILTIN_LABELS);
 	const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length);
 	return [...builtins].sort((a, b) => rank(a.name) - rank(b.name));
 }
 
+/** Where a skill or template comes from: its package's source, else its scope. */
 function originLabel(origin: ResourceOrigin, t: ReturnType<typeof useT>): string {
 	if (origin.kind === "package") return origin.source;
 	return t(origin.scope === "user" ? "extensions.user" : "extensions.project");
 }
 
-// Whether the page can switch a resource of this scope: the project's only in a trusted project.
+/** Whether a resource of this scope can be switched: the project's only in a trusted project. */
 function switchable(view: ExtensionsView, scope: ResourceScope): boolean {
 	return scope === "user" || view.project?.trusted === true;
 }

@@ -127,7 +127,7 @@ export function SessionView({
 	const mcp = useMemo<McpServersSource>(
 		() => ({
 			read: () => request("mcp.read", { folder: summary.cwd, sessionId }),
-			manage: (server) => actions.navigate({ kind: "settings", page: "mcp", field: server ?? undefined }),
+			manage: (server) => actions.navigate({ kind: "extensions", tab: "mcp", field: server ?? undefined }),
 		}),
 		[summary.cwd, sessionId, actions],
 	);

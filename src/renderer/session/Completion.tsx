@@ -37,7 +37,8 @@ export function useCompletion(source: CompletionSource | null, edit: Edit) {
 	const [options, setOptions] = useState<Option[]>([]);
 	const [active, setActive] = useState(0);
 	const [dismissed, setDismissed] = useState<string | null>(null);
-	// The commands are asked for once per source, the first time `/` is typed.
+	// The commands are asked for each time the `/` list opens and kept while it stays open, so a session that reloaded
+	// its resources lists its new skills and templates without one request per key.
 	const commands = useRef<{ source: CompletionSource; list: Promise<CommandOption[]> } | null>(null);
 
 	const kind = trigger?.kind ?? null;
@@ -45,6 +46,7 @@ export function useCompletion(source: CompletionSource | null, edit: Edit) {
 
 	useEffect(() => {
 		setActive(0);
+		if (kind !== "command") commands.current = null;
 		if (!source || !kind) {
 			setOptions([]);
 			return;

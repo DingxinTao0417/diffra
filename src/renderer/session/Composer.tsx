@@ -21,8 +21,8 @@ import type { McpServerInfo, McpView } from "../../shared/extensions.ts";
 import type { QueueAction } from "../../shared/ipc.ts";
 import type { SessionQueue } from "../../shared/session.ts";
 import { MODE_KEYS } from "../decision/approval-text.ts";
+import { toolCount } from "../extensions/McpServers.tsx";
 import { useT } from "../i18n.tsx";
-import { toolCount } from "../settings/McpPage.tsx";
 import { useDesktopSettings } from "../streams.ts";
 import { Menu, type MenuEntry } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
@@ -40,7 +40,7 @@ export interface ModelControl {
 	image: boolean;
 }
 
-/** The session's MCP servers for ＋ › MCP servers, and Settings › MCP servers at one of them (or at none). */
+/** The session's MCP servers for ＋ › MCP servers, and the Extensions view's MCP tab at one of them (or at none). */
 export interface McpServersSource {
 	read: () => Promise<McpView>;
 	manage: (server: string | null) => void;

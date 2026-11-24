@@ -1,12 +1,13 @@
-// Settings › Extensions, MCP servers and Hooks end to end (S11b). Packages come from folders the test makes (a local
-// package loads where it is: no npm, no registry) and from an npm package the test places as installed; the app runs
-// offline, so Update checks nothing, as the CLI says. The MCP server is a small stdio server the test writes, run by
-// the Node that runs the tests; nothing reaches the network or a real server. Hooks run a harmless command in the
-// test's project folder. Open in editor goes to the test entry's recorder.
+// The Extensions view (the sidebar's Extensions row), MCP servers and Settings › Hooks end to end (S11b). Packages
+// come from folders the test makes (a local package loads where it is: no npm, no registry) and from an npm package the
+// test places as installed; the app runs offline, so Update checks nothing, as the CLI says. The MCP server is a small
+// stdio server the test writes, run by the Node that runs the tests; nothing reaches the network or a real server.
+// Hooks run a harmless command in the test's project folder. Open in editor and Show in Explorer go to the test entry's
+// recorders.
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { launch, openWorkspace, send, startedEditors, transcript } from "./helpers.ts";
+import { launch, openWorkspace, send, sidebar, startedEditors, transcript } from "./helpers.ts";
 
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 const nav = (page: Page) => page.getByRole("navigation", { name: "Settings" });
@@ -20,6 +21,15 @@ const write = (path: string, content: string) => {
 async function openPage(page: Page, name: string) {
 	if (!(await nav(page).isVisible())) await page.keyboard.press(`${mod}+Comma`);
 	await nav(page).getByRole("button", { name, exact: true }).click();
+}
+
+/** The sidebar's Extensions row, under New session. */
+const extensionsRow = (page: Page) => sidebar(page).getByRole("button", { name: "Extensions", exact: true });
+
+/** Opens the Extensions view with the sidebar's row, from wherever the user is (which names the project). */
+async function openExtensions(page: Page) {
+	await extensionsRow(page).click();
+	await expect(page.getByRole("heading", { name: "Extensions", level: 1 })).toBeVisible();
 }
 
 // A local package: an extension that replaces the editor component when a session starts (the desktop reports it),
@@ -64,9 +74,8 @@ test("Extensions: install a local package, choose its resources, update and remo
 	localPackage(folder);
 
 	await openWorkspace(page);
-	await openPage(page, "Extensions");
-	await expect(page.getByRole("heading", { name: "Extensions", level: 1 })).toBeVisible();
-	await expect(nav(page).getByRole("button", { name: "Extensions" })).toHaveAttribute("aria-current", "page");
+	await openExtensions(page);
+	await expect(extensionsRow(page)).toHaveAttribute("aria-current", "page");
 	const reviewRow = page.getByRole("row", { name: /^npm:@acme\/diffra-review/ });
 	await expect(reviewRow).toContainText("1.2.0");
 	await expect(reviewRow).toContainText("1 skill");
@@ -142,13 +151,15 @@ test("Extensions: install a local package, choose its resources, update and remo
 	await page.getByRole("tab", { name: "Packages" }).click();
 
 	// A session loads the package's extension, which asks for the editor component the desktop cannot host.
-	await nav(page).getByRole("button", { name: "Back to sessions" }).click();
+	await sidebar(page).getByRole("button", { name: "New session", exact: true }).click();
 	await send(page, "hello");
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
-	await openPage(page, "Extensions");
+	await openExtensions(page);
 	await expect(page.getByRole("list", { name: "Issues" })).toContainText("replaces the editor component");
 	await page.getByRole("button", { name: "Reload all" }).click();
-	await expect(page.getByText("Open sessions reloaded: 1. Still running, so reload them later: 0.")).toBeVisible();
+	await expect(
+		page.getByRole("main").getByText("Open sessions reloaded: 1. Still running, so they reload once they finish: 0."),
+	).toBeVisible();
 
 	// Remove: the declaration goes, the folder stays.
 	await row.getByRole("button", { name: `Remove ${source}` }).click();
@@ -200,7 +211,7 @@ test("MCP servers: add a local stdio server, see its tools and log, disable it i
 	await send(page, "hello");
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 
-	await openPage(page, "Extensions");
+	await openExtensions(page);
 	await page.getByRole("tab", { name: /^MCP servers/ }).click();
 	await expect(page.getByText(/No MCP servers yet/)).toBeVisible();
 	await page.getByRole("button", { name: "＋ Add server" }).click();
@@ -232,7 +243,9 @@ test("MCP servers: add a local stdio server, see its tools and log, disable it i
 	expect(json(join(project, ".diffra", "mcp.json"))).toEqual({ mcpServers: { "local-echo": { enabled: true } } });
 
 	// ＋ › MCP servers in the session's composer: the server with its tools, which opens it here.
-	await nav(page).getByRole("button", { name: "Back to sessions" }).click();
+	await sidebar(page)
+		.getByRole("button", { name: /^hello/ })
+		.click();
 	await page.getByRole("button", { name: "Add", exact: true }).click();
 	await page.getByRole("menuitem", { name: /MCP servers/ }).click();
 	const item = page.getByRole("menuitem", { name: /local-echo/ });
@@ -245,6 +258,82 @@ test("MCP servers: add a local stdio server, see its tools and log, disable it i
 	await card.getByRole("button", { name: "Remove" }).last().click();
 	await expect(page.getByText(/No MCP servers yet/)).toBeVisible();
 	expect(json(join(agent, "mcp.json"))).toEqual({ mcpServers: {} });
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("a package installed in the Extensions view reaches the open session's `/` at once, and leaves it when switched off", async () => {
+	const { page, dir, errors, close } = await launch({ settings: {} });
+	const folder = join(dir, "tools", "diffra-deploy");
+	localPackage(folder);
+	await openWorkspace(page);
+	await send(page, "hello");
+	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
+
+	// `/` lists the session's commands once before anything is installed.
+	const box = page.getByRole("textbox", { name: "Message", exact: true });
+	const completion = page.getByRole("listbox", { name: "Suggestions" });
+	await box.fill("/");
+	await expect(completion.getByRole("option", { name: /^\/compact/ })).toBeVisible();
+	await box.fill("");
+
+	// The sidebar's row opens the view, which installs; the open session loads it without a manual reload.
+	await openExtensions(page);
+	await page.getByRole("textbox", { name: "Package source" }).fill(folder);
+	await page.getByRole("button", { name: "Install", exact: true }).click();
+	await page.getByRole("button", { name: `Install ${folder}` }).click();
+	await expect(page.getByText(`Installed ${folder}.`)).toBeVisible();
+	await sidebar(page)
+		.getByRole("button", { name: /^hello/ })
+		.click();
+	await box.fill("/skill:rel");
+	await expect(completion.getByRole("option", { name: /^\/skill:release/ })).toBeVisible();
+	await box.fill("");
+	await send(page, "/skill:release now");
+	await expect(transcript(page).getByText(/Echo: .*Steps\./s)).toBeVisible();
+
+	// Switched off in the view, the skill leaves `/` of the same open session.
+	await openExtensions(page);
+	await page.getByRole("switch", { name: "Load skill release" }).click();
+	await expect(page.getByRole("switch", { name: "Load skill release" })).toHaveAttribute("aria-checked", "false");
+	await sidebar(page)
+		.getByRole("button", { name: /^hello/ })
+		.click();
+	await box.fill("/skill");
+	await expect(completion.getByRole("option", { name: /^\/skill:batch/ })).toBeVisible();
+	await expect(completion.getByRole("option", { name: /^\/skill:release/ })).toHaveCount(0);
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("Settings has no Extensions or MCP entry; About, Report and an old #settings=mcp open the Extensions view", async () => {
+	const { page, errors, close } = await launch({ settings: {} });
+	await openWorkspace(page);
+	await page.keyboard.press(`${mod}+Comma`);
+	await expect(nav(page).getByRole("button", { name: "General" })).toBeVisible();
+	await expect(nav(page).getByRole("button", { name: /Extensions|MCP/ })).toHaveCount(0);
+	await nav(page).getByRole("textbox", { name: "Search settings" }).fill("MCP");
+	await expect(nav(page).getByRole("region", { name: "Matching settings" })).toHaveCount(0);
+	await nav(page).getByRole("textbox", { name: "Search settings" }).fill("");
+
+	await nav(page).getByRole("button", { name: "About & updates" }).click();
+	await page.getByRole("button", { name: "Update packages" }).click();
+	await expect(page.getByRole("heading", { name: "Extensions", level: 1 })).toBeVisible();
+	await expect(nav(page)).toBeHidden();
+	await expect(sidebar(page)).toBeVisible();
+
+	await page.keyboard.press(`${mod}+Comma`);
+	await nav(page).getByRole("button", { name: "Report a problem" }).click();
+	await page.locator(".li", { hasText: "Extension errors" }).getByRole("button", { name: "View" }).click();
+	await expect(page.getByRole("heading", { name: "Extensions", level: 1 })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();
+
+	// A main window opened at the old address of the MCP servers page opens the view's tab.
+	await page.evaluate(() => {
+		window.location.hash = "settings=mcp";
+		window.location.reload();
+	});
+	await expect(page.getByRole("tab", { name: /^MCP servers/ })).toHaveAttribute("aria-selected", "true");
 	expect(errors).toEqual([]);
 	await close();
 });

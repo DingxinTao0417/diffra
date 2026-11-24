@@ -10,6 +10,8 @@ let root: string;
 let agentDir: string;
 let project: string;
 let issues: ExtensionIssue[];
+// The folders whose open sessions a change reloaded (null: every session), in order.
+let reloads: Array<string | null>;
 
 const write = (path: string, content: string) => {
 	mkdirSync(join(path, ".."), { recursive: true });
@@ -34,6 +36,9 @@ function service() {
 		builtins: ["mcp", "hooks"],
 		issues: () => issues,
 		commit: async () => null,
+		reload: async (folder) => {
+			reloads.push(folder);
+		},
 	});
 }
 
@@ -61,6 +66,7 @@ beforeEach(() => {
 	mkdirSync(project, { recursive: true });
 	write(join(agentDir, "settings.json"), "{}");
 	issues = [];
+	reloads = [];
 });
 
 afterEach(() => {
@@ -266,5 +272,73 @@ describe("Extensions resources", () => {
 		expect(first?.origin).toEqual({ kind: "folder", scope: "project" });
 		expect(view.issues).toEqual(issues);
 		expect(view.offline).toBe(false);
+	});
+});
+
+describe("Extensions reloads", () => {
+	it("reloads every session after a change to the user's settings and a project's after a change to its own", async () => {
+		write(join(agentDir, "skills", "notes", "SKILL.md"), "---\nname: notes\ndescription: Take notes\n---\nx\n");
+		const extensions = service();
+		const trusted = { folder: project, trusted: true, decided: true };
+		const notes = (await extensions.read(null)).skills[0];
+		if (!notes) throw new Error("No skill.");
+		await extensions.toggle({ kind: "skills", path: notes.resource, enabled: false }, "user", trusted);
+		expect(reloads).toEqual([null]);
+		await extensions.toggle({ kind: "extensions", path: "builtin:hooks", enabled: false }, "project", trusted);
+		expect(reloads).toEqual([null, project]);
+
+		// An install, an update and a removal reload before their task is done, so `/` lists what they brought.
+		const tasks: Array<[string, number]> = [];
+		const target: StreamTarget = {
+			id: 3,
+			send: (_channel, message) => tasks.push([(message as { event: PackageTask }).event.kind, reloads.length]),
+			once: () => {},
+		};
+		extensions.stream.subscribe(target);
+		const tools = join(root, "tools", "project-tools");
+		localPackage(tools);
+		await finished(extensions, () => extensions.install(tools, "project", trusted));
+		expect(reloads).toEqual([null, project, project]);
+		expect(tasks.at(-1)).toEqual(["done", 3]);
+		const folder = join(root, "tools", "diffra-deploy");
+		localPackage(folder);
+		await finished(extensions, () => extensions.install(folder, "user", null));
+		expect(reloads).toEqual([null, project, project, null]);
+		const pkg = (await extensions.read(null)).packages[0];
+		const skill = pkg?.resources.find((resource) => resource.kind === "skills");
+		if (!pkg || !skill) throw new Error("No package.");
+		await extensions.choose(pkg.source, "user", [{ kind: "skills", path: skill.path, enabled: false }], null);
+		expect(reloads).toHaveLength(5);
+		// Choosing what already loads writes nothing and reloads nothing.
+		await extensions.choose(pkg.source, "user", [{ kind: "skills", path: skill.path, enabled: false }], null);
+		expect(reloads).toHaveLength(5);
+		await finished(extensions, () => extensions.update(pkg.source, "user", null));
+		await finished(extensions, () => extensions.remove(pkg.source, "user", null));
+		expect(reloads).toEqual([null, project, project, null, null, null, null]);
+		// A removal that fails changed nothing to reload.
+		await finished(extensions, () => extensions.remove(pkg.source, "user", null));
+		expect(reloads).toHaveLength(7);
+		extensions.stream.unsubscribe(target.id);
+	});
+
+	it("finishes an install whose reload fails", async () => {
+		const extensions = new Extensions({
+			agentDir,
+			builtins: [],
+			issues: () => [],
+			commit: async () => null,
+			reload: async () => {
+				throw new Error("A session would not reload.");
+			},
+		});
+		const folder = join(root, "tools", "diffra-deploy");
+		localPackage(folder);
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		expect(await finished(extensions, () => extensions.install(folder, "user", null))).toMatchObject({
+			kind: "done",
+			action: "install",
+		});
+		expect(error).toHaveBeenCalledWith(expect.stringContaining("could not reload"), expect.any(Error));
+		error.mockRestore();
 	});
 });

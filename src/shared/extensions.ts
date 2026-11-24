@@ -1,8 +1,9 @@
-// What Settings › Extensions, its MCP servers tab and Hooks show: the packages and resources the CLI's package
-// manager resolves for a scope, the built-in extensions, skills and prompt templates, the issues sessions report,
-// the MCP servers of the user's and a project's mcp.json with what a session shows of them, and the hooks of both
-// settings files. Install, update, remove and every resource switch go through the SDK; the MCP files are edited as
-// the SDK's own helpers edit them (it has no lock on them and does not export the helpers: proposed C40).
+// What the Extensions view, its MCP servers tab and Settings › Hooks show: the
+// packages and resources the CLI's package manager resolves for a scope, the built-in extensions, skills and prompt
+// templates, the issues sessions report, the MCP servers of the user's and a project's mcp.json with what a session
+// shows of them, and the hooks of both settings files. Install, update, remove and every resource switch go through
+// the SDK; the MCP files are edited as the SDK's own helpers edit them (it has no lock on them and does not export the
+// helpers: proposed C40).
 import { type Static, Type } from "typebox";
 
 /** Where a package or a resource is declared: the user's settings or the project's `.diffra/settings.json`. */
@@ -91,7 +92,7 @@ export type ExtensionIssue =
 /** The extension UI calls the desktop does not host (design §5). */
 export type DesktopUnsupported = "custom" | "widget" | "header" | "footer" | "editor" | "terminal-input";
 
-/** What Settings › Extensions shows for a scope. */
+/** What the Extensions view shows for a scope. */
 export interface ExtensionsView {
 	scope: ResourceScope;
 	userFile: string;

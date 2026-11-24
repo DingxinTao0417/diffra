@@ -317,7 +317,7 @@ function ReportForm({ info, fail }: { info: ReportInfo; fail: (failure: unknown)
 							<button
 								type="button"
 								className="btn ghost sm"
-								onClick={() => actions.navigate({ kind: "settings", page: "extensions" })}
+								onClick={() => actions.navigate({ kind: "extensions", tab: "packages", field: "issues" })}
 							>
 								{t("report.view")}
 							</button>

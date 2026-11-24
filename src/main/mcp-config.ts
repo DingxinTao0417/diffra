@@ -1,4 +1,4 @@
-// The MCP servers of Settings › Extensions › MCP servers: the user's `<agent dir>/mcp.json` and a trusted project's
+// The MCP servers of the Extensions view's MCP servers tab: the user's `<agent dir>/mcp.json` and a trusted project's
 // `.diffra/mcp.json` read the way the SDK's loader reads them (a project entry replaces a global one; a project
 // entry with only `enabled`, `exposure` or `toolExposure` overrides the global server), and the edits the page
 // makes, written as the SDK's own helpers write them: the one entry changed, everything else and the file's

@@ -1,8 +1,8 @@
-// The sidebar: the wordmark, Search and New session on top; pinned sessions; the projects, each with its sessions
-// (pinned in the project first, then the newest) and, on hover, its menu, New session and a chevron; the Default
-// section with the sessions started without a folder; Settings at the bottom. How the lists are sorted and what is
-// collapsed is the window's view state (view-state.ts).
+// The sidebar: the wordmark, Search, New session and Extensions on top; pinned sessions; the projects, each with its
+// sessions (pinned in the project first, then the newest) and, on hover, its menu, New session and a chevron; the
+// Default section with the sessions started without a folder; Settings at the bottom. How the lists are sorted and what is collapsed is the window's view state (view-state.ts).
 import {
+	Blocks,
 	ChevronDown,
 	ChevronRight,
 	EllipsisVertical,
@@ -109,6 +109,15 @@ export function Sidebar({
 				>
 					<SquarePen size={16} strokeWidth={1.7} aria-hidden="true" />
 					{t("sidebar.newSession")}
+				</button>
+				<button
+					type="button"
+					className={view.kind === "extensions" ? "sess side-new on" : "sess side-new"}
+					aria-current={view.kind === "extensions" ? "page" : undefined}
+					onClick={() => actions.navigate({ kind: "extensions", tab: "packages" })}
+				>
+					<Blocks size={16} strokeWidth={1.7} aria-hidden="true" />
+					{t("sidebar.extensions")}
 				</button>
 			</div>
 			<div className="side-scroll">
