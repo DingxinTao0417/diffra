@@ -4,6 +4,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { PackageTask } from "../shared/extensions.ts";
 import type { AppCommand, DesktopSettings, StreamKey, StreamName, Streams, WorkspacesSnapshot } from "../shared/ipc.ts";
 import type { ModelsSnapshot, SignInState } from "../shared/models.ts";
+import type { ServersView } from "../shared/servers.ts";
 import {
 	applySessionEvent,
 	applySideTaskEvent,
@@ -102,6 +103,13 @@ const update = new StreamStore("update", null, (_state, event) => event);
 /** Where the app's own update stands; null until main has sent it. */
 export function useUpdate(): UpdateState | null {
 	return useSyncExternalStore(update.subscribe, update.getSnapshot);
+}
+
+const servers = new StreamStore("servers", null, (_state, event) => event);
+
+/** The SSH servers and WSL distros with their states and the questions their connections ask; null until sent. */
+export function useServers(): ServersView | null {
+	return useSyncExternalStore(servers.subscribe, servers.getSnapshot);
 }
 
 const sessions = new Map<string, StreamStore<"session">>();

@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
+import { ServerSpecSchema } from "../shared/servers.ts";
 import {
 	ACCENTS,
 	APPEARANCES,
@@ -90,6 +91,13 @@ const PanelLayout = Type.Optional(
 	}),
 );
 
+// An SSH server the user added: an ssh config alias or a host. WSL distros are found each time, never stored.
+const Server = Type.Object({
+	id: Type.String({ minLength: 1 }),
+	name: Type.String({ minLength: 1 }),
+	spec: ServerSpecSchema,
+});
+
 const StateSchema = Type.Object({
 	version: Type.Literal(STATE_VERSION),
 	settings: Settings,
@@ -98,6 +106,8 @@ const StateSchema = Type.Object({
 	workspaces: Type.Array(Workspace),
 	/** Desktop-only flags of sessions, by session id. */
 	sessions: Type.Record(Type.String(), SessionFlags),
+	/** SSH servers, in the order they were added; files from before them load without. */
+	servers: Type.Optional(Type.Array(Server)),
 });
 
 // Earlier versions are read as the current one: version 1 (S0) had no workspaces, version 2 (S1) no
@@ -114,6 +124,7 @@ export type DesktopState = Static<typeof StateSchema>;
 export type LanguageSetting = DesktopState["settings"]["language"];
 export type StoredWorkspace = DesktopState["workspaces"][number];
 export type StoredSessionFlags = DesktopState["sessions"][string];
+export type StoredServer = NonNullable<DesktopState["servers"]>[number];
 
 /** How the file looked when the store opened it. */
 export type StoreOpening =

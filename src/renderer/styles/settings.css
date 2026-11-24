@@ -415,3 +415,82 @@
 .tbl.hooks-table {
 	min-width: 700px;
 }
+
+/* Settings › SSH servers: the rows of servers and distros, the empty state, the Add dialog and the questions. */
+.srv-row {
+	align-items: flex-start;
+	flex-wrap: wrap;
+}
+.srv-main {
+	flex: 1 1 280px;
+	min-width: 0;
+	gap: 3px;
+}
+.srv-state {
+	align-items: center;
+	gap: 6px;
+}
+.srv-note {
+	overflow-wrap: anywhere;
+}
+.srv-actions {
+	flex: none;
+	gap: 6px;
+}
+.srv-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding: 36px 16px;
+	text-align: center;
+}
+.srv-empty p {
+	margin: 0;
+}
+.srv-empty-icon {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	margin-bottom: 6px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--surface);
+	color: var(--muted);
+}
+.srv-wsl-none {
+	align-items: flex-start;
+	gap: 4px;
+}
+.srv-config {
+	align-items: center;
+	padding: 10px 12px;
+}
+.srv-hosts {
+	min-width: 0;
+	min-height: 160px;
+	max-height: 320px;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+}
+.srv-host {
+	gap: 10px;
+	cursor: pointer;
+}
+.srv-hostport {
+	align-items: flex-start;
+}
+.srv-port {
+	width: 96px;
+	flex: none;
+}
+.srv-path {
+	display: block;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--surface2);
+	overflow-wrap: anywhere;
+	user-select: text;
+}

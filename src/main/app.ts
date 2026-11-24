@@ -2,10 +2,11 @@
 // the Changes pane, the sessions' terminal tabs, the browser's profile, the Files pane's editor and file manager,
 // the settings pages (with Hooks), the Extensions view, the app shell (tray,
 // closing the last window, start at login, the question before quitting, notifications), the first-run setup,
-// problem reports, updates, IPC, menu and windows.
+// problem reports, updates, the SSH servers and WSL distros, IPC, menu and windows.
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
-import { userInfo } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -78,6 +79,7 @@ import { ProblemReports, type ReportUploader } from "./problem-reports.ts";
 import { ProjectTrust } from "./project-trust.ts";
 import { type ConfirmQuit, QuitGuard, quitDialog } from "./quitting.ts";
 import { createDispatcher } from "./requests.ts";
+import { defaultAgent, Servers } from "./servers.ts";
 import { SessionCatalog } from "./session-catalog.ts";
 import { type RunEnd, SessionHost } from "./session-host.ts";
 import { previewImport, SessionDirectory } from "./sessions.ts";
@@ -86,6 +88,7 @@ import { SignIns } from "./sign-in.ts";
 import { DesktopStore } from "./store.ts";
 import { Stream } from "./streams.ts";
 import { readSubagentFiles } from "./subagent-files.ts";
+import { spawnPty } from "./terminal-service.ts";
 import { checkTools } from "./tool-check.ts";
 import { runTool, type ToolRunner } from "./tool-runner.ts";
 import { type CreateTray, createSystemTray, type TrayActions, trayTemplate } from "./tray.ts";
@@ -113,6 +116,7 @@ import {
 	updateWorkspace,
 	workspaceSites,
 } from "./workspaces.ts";
+import type { SpawnWsl } from "./wsl-machine.ts";
 
 /** The system dialogs main opens; the end-to-end entry answers them itself. */
 export interface AppDialogs {
@@ -122,6 +126,8 @@ export interface AppDialogs {
 	saveFile(window: BrowserWindow, defaultName: string): Promise<string | undefined>;
 	/** Asks for a session file to import. */
 	openSessionFile(window: BrowserWindow): Promise<string | undefined>;
+	/** Asks for an SSH private key file, starting in `folder` (`~/.ssh`). */
+	pickKeyFile(window: BrowserWindow, folder: string): Promise<string | undefined>;
 }
 
 export interface AppOptions {
@@ -167,6 +173,13 @@ export interface AppOptions {
 	updates?: UpdateClient;
 	/** Where problem reports go; the end-to-end entry records them, so no test uploads one. */
 	reports?: ReportUploader;
+	/**
+	 * The ssh agent servers sign in with when the ssh config names none; undefined finds the user's (defaultAgent).
+	 * The end-to-end entry passes null, so no test offers the user's keys to a test server.
+	 */
+	sshAgent?: string | null;
+	/** Starts wsl.exe on Windows; the end-to-end entry passes a fake, as a machine with WSL would list real distros. */
+	spawnWsl?: SpawnWsl;
 }
 
 /** Whether the system starts the app at login, and changing it. */
@@ -194,6 +207,8 @@ const LOGIN_SHELL_TIMEOUT_MS = 3000;
 const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 // An upload of a report gives up after this long.
 const REPORT_UPLOAD_TIMEOUT_MS = 120_000;
+// A question a server's connection asks waits this long for the user.
+const PROMPT_TIMEOUT_MS = 5 * 60 * 1000;
 // The setup's workspace step offers this many folders of the CLI's sessions, and About this many agent releases.
 const RECENT_FOLDERS = 5;
 const RELEASES_SHOWN = 6;
@@ -423,6 +438,20 @@ function start(options: AppOptions): void {
 				},
 				reload: (folder) => host.reloadResources(folder),
 			});
+			const servers = new Servers({
+				store,
+				sshDir: join(homedir(), ".ssh"),
+				home: homedir(),
+				agent: options.sshAgent === undefined ? defaultAgent(process.platform) : options.sshAgent,
+				spawnWsl:
+					platform === "win32"
+						? (options.spawnWsl ?? ((args) => spawn("wsl.exe", args, { windowsHide: true })))
+						: null,
+				spawnPty,
+				promptTimeoutMs: PROMPT_TIMEOUT_MS,
+				onChange: () => serversStream.publish(servers.view()),
+			});
+			const serversStream = new Stream("servers", null, () => servers.view());
 			const workspacesStream = new Stream("workspaces", null, () => directory.snapshot());
 			const publish = () => {
 				workspacesStream.publish(directory.snapshot());
@@ -538,6 +567,7 @@ function start(options: AppOptions): void {
 			stopSessionsBeforeQuit(host, () => {
 				tray.destroy();
 				updater.stop();
+				servers.dispose();
 			});
 			// Only the file this window picked may be imported.
 			const pickedImports = new WeakMap<BrowserWindow, string>();
@@ -1443,6 +1473,56 @@ function start(options: AppOptions): void {
 					reveal(resolveInside(requireWorkspace(store, workspaceId).folder, path).full);
 					return null;
 				},
+				"servers.refresh": () => servers.refresh(),
+				"servers.importable": () => servers.importable(),
+				"servers.add": ({ name, spec }) => ({ serverId: servers.add(name, spec) }),
+				"servers.import": ({ aliases }) => {
+					servers.importAliases(aliases);
+					return null;
+				},
+				"servers.update": ({ serverId, name, spec }) => {
+					servers.update(serverId, name, spec);
+					return null;
+				},
+				"servers.remove": ({ serverId }) => {
+					servers.remove(serverId);
+					return null;
+				},
+				"servers.test": ({ serverId }) => servers.test(serverId),
+				"servers.connect": async ({ serverId }) => {
+					await servers.connect(serverId);
+					return null;
+				},
+				"servers.disconnect": ({ serverId }) => {
+					servers.disconnect(serverId);
+					return null;
+				},
+				"servers.listDir": ({ serverId, path }) => servers.listDir(serverId, path),
+				"servers.openConfig": async ({ create }) => {
+					const file = servers.configFile;
+					if (!existsSync(file)) {
+						if (!create) return { kind: "missing", file };
+						// As ssh-keygen makes it: the folder private to the user, the file readable by the user only.
+						await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+						await writeFile(file, "", { mode: 0o600, flag: "wx" });
+					}
+					// The external editor when it is a GUI one; a terminal editor (nano, the default on macOS) needs a
+					// session's terminal, which Settings has none of, so the system's app for the file opens it then.
+					const launch = editorLaunch(cliSettings.editorCommand(null), file, null);
+					if (launch.kind === "gui") {
+						await openEditor(launch, dirname(file));
+					} else {
+						const error = await openPath(file);
+						if (error) throw new Error(error);
+					}
+					return { kind: "opened" };
+				},
+				"servers.answer": ({ promptId, answer }) => {
+					servers.answer(promptId, answer);
+					return null;
+				},
+				"servers.pickKey": async (_params, window) =>
+					(await dialogs.pickKeyFile(window, join(homedir(), ".ssh"))) ?? null,
 			});
 			ipcMain.handle(CHANNEL_REQUEST, (event, message: unknown) => {
 				const window = senderWindow(event);
@@ -1458,6 +1538,7 @@ function start(options: AppOptions): void {
 				if (stream === "settings") return settingsStream;
 				if (stream === "packages") return extensions.stream;
 				if (stream === "update") return updateStream;
+				if (stream === "servers") return serversStream;
 				if (stream === "session" && typeof key === "string") return host.stream(key);
 				if (stream === "signIn" && typeof key === "string") return signIns.stream(key);
 				if (stream === "side" && typeof key === "string") return host.sideStream(key);
@@ -1556,6 +1637,14 @@ const systemDialogs: AppDialogs = {
 		const result = await dialog.showOpenDialog(window, {
 			properties: ["openFile"],
 			filters: [{ name: "Session", extensions: ["jsonl"] }],
+		});
+		return result.canceled ? undefined : result.filePaths[0];
+	},
+	async pickKeyFile(window, folder) {
+		// Hidden files too: the key files sit in `.ssh`, which the dialog would otherwise hide on macOS.
+		const result = await dialog.showOpenDialog(window, {
+			defaultPath: folder,
+			properties: ["openFile", "showHiddenFiles"],
 		});
 		return result.canceled ? undefined : result.filePaths[0];
 	},

@@ -40,6 +40,17 @@ import {
 } from "./models.ts";
 import type { FolderChoice, ToolCheck } from "./onboarding.ts";
 import { BUILT_PANES, MAX_PANE_WIDTH, MIN_PANE_WIDTH } from "./panes.ts";
+import {
+	type ConfigOpening,
+	type ImportableHosts,
+	PromptAnswerSchema,
+	type RemoteFolder,
+	ServerNameSchema,
+	ServerSpecSchema,
+	type ServersView,
+	type ServerTest,
+	SSH_ALIAS,
+} from "./servers.ts";
 import type {
 	SessionEvent,
 	SessionSnapshot,
@@ -779,6 +790,35 @@ export const requestSchemas = {
 	}),
 	"search.query": Type.Object({ text: Type.String({ maxLength: 200 }), workspaceId: Type.Union([Id, Type.Null()]) }),
 	"file.reveal": Type.Object({ workspaceId: Id, path: Id }),
+	/** The servers and WSL's distros, looking for the distros again. */
+	"servers.refresh": Type.Object({}),
+	/** The ssh config's concrete aliases not added yet. */
+	"servers.importable": Type.Object({}),
+	"servers.add": Type.Object({ name: ServerNameSchema, spec: ServerSpecSchema }),
+	/** Adds aliases of the ssh config, each named after itself. */
+	"servers.import": Type.Object({
+		aliases: Type.Array(Type.String({ minLength: 1, maxLength: 255, pattern: SSH_ALIAS }), {
+			minItems: 1,
+			maxItems: 500,
+		}),
+	}),
+	"servers.update": Type.Object({ serverId: Id, name: ServerNameSchema, spec: ServerSpecSchema }),
+	"servers.remove": Type.Object({ serverId: Id }),
+	/** Connects a server or distro, runs `uname -a` and says what it found. */
+	"servers.test": Type.Object({ serverId: Id }),
+	"servers.connect": Type.Object({ serverId: Id }),
+	"servers.disconnect": Type.Object({ serverId: Id }),
+	/** A folder of a server or distro, or its home folder with null, for the folder picker. */
+	"servers.listDir": Type.Object({
+		serverId: Id,
+		path: Type.Union([Type.String({ minLength: 1, maxLength: 4096 }), Type.Null()]),
+	}),
+	/** Opens the ssh config in the external editor; with `create` it is made empty first when it is missing. */
+	"servers.openConfig": Type.Object({ create: Type.Boolean() }),
+	/** Answers a question a connection asks: a host key, a passphrase, a password, keyboard-interactive answers. */
+	"servers.answer": Type.Object({ promptId: Id, answer: PromptAnswerSchema }),
+	/** Asks for a private key file, starting in `~/.ssh`. */
+	"servers.pickKey": Type.Object({}),
 };
 
 export type RequestName = keyof typeof requestSchemas;
@@ -1211,6 +1251,20 @@ export interface RequestResults {
 	"providers.fetchModels": string[];
 	"search.query": SearchResults;
 	"file.reveal": null;
+	"servers.refresh": ServersView;
+	"servers.importable": ImportableHosts;
+	"servers.add": { serverId: string };
+	"servers.import": null;
+	"servers.update": null;
+	"servers.remove": null;
+	"servers.test": ServerTest;
+	"servers.connect": null;
+	"servers.disconnect": null;
+	"servers.listDir": RemoteFolder;
+	"servers.openConfig": ConfigOpening;
+	"servers.answer": null;
+	/** The chosen file, or null when the dialog was cancelled. */
+	"servers.pickKey": string | null;
 }
 
 export type RequestErrorCode = "unknown_request" | "bad_request" | "failed";
@@ -1261,6 +1315,8 @@ export interface Streams {
 	packages: { key: null; snapshot: PackageTask; event: PackageTask };
 	/** Where the app's own update stands; each event is its new state. */
 	update: { key: null; snapshot: UpdateState; event: UpdateState };
+	/** The SSH servers and WSL distros with their states and open questions; each event is the whole new view. */
+	servers: { key: null; snapshot: ServersView; event: ServersView };
 }
 
 export type StreamName = keyof Streams;

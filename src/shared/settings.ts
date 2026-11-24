@@ -17,6 +17,7 @@ export const SETTINGS_PAGES = [
 	"worktrees",
 	"instructions",
 	"hooks",
+	"servers",
 	"about",
 	"report",
 ] as const;

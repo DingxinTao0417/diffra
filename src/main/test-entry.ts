@@ -22,9 +22,11 @@
 // first-run setup. Sessions started without a folder run in `default-folder` next to the agent folder, in the test's
 // own folder: nothing is ever made in the user's documents.
 // electron-vite builds it only in e2e mode; it is never packaged.
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
 	type Api,
@@ -56,6 +58,7 @@ import type { Notice } from "./notifications.ts";
 import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
 import { runTool, type ToolResult, type ToolRun, type ToolRunner } from "./tool-runner.ts";
 import type { UpdateFound } from "./updater.ts";
+import type { WslProcess } from "./wsl-machine.ts";
 
 // Sessions write to the agent folder; the tests must never touch the user's real ~/.diffra.
 const agentDir = process.env.DIFFRA_CODING_AGENT_DIR;
@@ -902,6 +905,26 @@ const e2eDialogs: InlineExtension = {
 	},
 };
 
+// wsl.exe on a Windows without WSL, as this machine's fails: it prints, in UTF-16, that its class is not registered.
+class MissingWsl extends EventEmitter implements WslProcess {
+	readonly stdout = new PassThrough();
+	readonly stderr = new PassThrough();
+	readonly stdin = new PassThrough();
+
+	constructor() {
+		super();
+		setImmediate(() => {
+			this.stdout.end(
+				Buffer.from("Class not registered\r\nError code: Wsl/CallMsi/REGDB_E_CLASSNOTREG\r\n", "utf16le"),
+			);
+			this.stderr.end();
+			this.emit("close", 1);
+		});
+	}
+
+	kill(): void {}
+}
+
 startApp({
 	registerProviders: (runtime) => {
 		if (!process.env.DIFFRA_E2E_NO_MODELS) runtime.registerNativeProvider(faux);
@@ -914,6 +937,7 @@ startApp({
 			return folder ? join(folder, name) : undefined;
 		},
 		openSessionFile: async () => process.env.DIFFRA_E2E_IMPORT,
+		pickKeyFile: async () => process.env.DIFFRA_E2E_KEY_FILE,
 	},
 	trash: (path) => rm(path, { recursive: true, force: true }),
 	openExternal: (url) => opened.push(url),
@@ -978,6 +1002,9 @@ startApp({
 		},
 	},
 	terminalEnv: { HOME: terminalHome },
+	// No test offers the user's agent keys to a server; servers sign in with the test's own key files.
+	sshAgent: null,
+	spawnWsl: () => new MissingWsl(),
 	// Quoted with forward slashes, as bash and zsh take a path; PowerShell would print it, never run a gh.
 	ghSignIn: `'${fakeGhScript.replaceAll("\\", "/")}' auth login`,
 });

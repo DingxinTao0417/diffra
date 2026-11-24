@@ -41,6 +41,7 @@ import { useT } from "./i18n.tsx";
 import { ModelMenu, type ModelMenuTarget } from "./models/ModelMenu.tsx";
 import { Onboarding } from "./onboarding/Onboarding.tsx";
 import { request } from "./request.ts";
+import { ServerPrompts } from "./servers/ServerPrompt.tsx";
 import { Home } from "./session/Home.tsx";
 import { mention } from "./session/mentions.ts";
 import { SessionView } from "./session/SessionView.tsx";
@@ -53,6 +54,7 @@ import { MemoryPage } from "./settings/MemoryPage.tsx";
 import { ModelsPage } from "./settings/ModelsPage.tsx";
 import { ModelThinkingDialog } from "./settings/ModelThinkingDialog.tsx";
 import { PermissionsPage } from "./settings/PermissionsPage.tsx";
+import { ServersPage } from "./settings/ServersPage.tsx";
 import { SettingsNav } from "./settings/SettingsNav.tsx";
 import { SubagentsPage } from "./settings/SubagentsPage.tsx";
 import { TrustPage } from "./settings/TrustPage.tsx";
@@ -396,6 +398,7 @@ export function Shell({
 					</div>
 				)}
 				<OverlayView overlay={overlay} workspaces={listed} close={close} setOverlay={setOverlay} />
+				<ServerPrompts />
 			</div>
 		</ActionsContext.Provider>
 	);
@@ -437,6 +440,8 @@ function SettingsPageView({
 			return workspaces && <InstructionsPage {...props} />;
 		case "hooks":
 			return workspaces && <HooksPage {...props} />;
+		case "servers":
+			return <ServersPage />;
 		case "about":
 			return <AboutPage field={field} />;
 		case "report":

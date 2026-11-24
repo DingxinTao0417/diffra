@@ -42,6 +42,23 @@ describe("DesktopStore", () => {
 		expect(store.state.settings.transcriptDetail).toBeUndefined();
 	});
 
+	it("reads a file from before SSH servers without any, and keeps the servers once added", () => {
+		writeFileSync(file, JSON.stringify({ version: 3, settings: { language: "en" }, workspaces: [], sessions: {} }));
+		const store = DesktopStore.open(file);
+		expect(store.opening).toEqual({ kind: "loaded" });
+		expect(store.state.servers).toBeUndefined();
+		const servers = [
+			{ id: "s1", name: "prod", spec: { kind: "alias", alias: "prod" } },
+			{
+				id: "s2",
+				name: "box",
+				spec: { kind: "host", host: "10.0.0.2", port: 2222, user: null, identityFile: null },
+			},
+		] as const;
+		store.update((state) => ({ ...state, servers: [...servers] }));
+		expect(DesktopStore.open(file).state.servers).toEqual(servers);
+	});
+
 	it("keeps the settings pages' desktop settings, and a file without them reads them as unset", () => {
 		const store = DesktopStore.open(file);
 		store.update((state) => ({
