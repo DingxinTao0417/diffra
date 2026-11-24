@@ -1,5 +1,4 @@
 // How the panel names each pane kind, and the shortcut the canvas gives it.
-import type { Platform } from "../../shared/ipc.ts";
 import type { PaneKind } from "../../shared/panes.ts";
 import type { StringKey } from "../../shared/strings.ts";
 
@@ -17,7 +16,5 @@ export const PANE_INFO: Record<PaneKind, PaneInfo> = {
 	"side-task": { label: "pane.sideTask", shortcut: null },
 };
 
-/** A pane's shortcut as the ＋ menu shows it: "Ctrl Shift D", or "⌘ Shift D" on macOS. */
-export function shortcutText(shortcut: NonNullable<PaneInfo["shortcut"]>, platform: Platform): string {
-	return [platform === "darwin" ? "⌘" : "Ctrl", ...(shortcut.shift ? ["Shift"] : []), shortcut.key].join(" ");
-}
+/** The shell of a terminal the user opens: PowerShell on Windows, elsewhere the session's own shell. */
+export const USER_SHELL = window.diffra.platform === "win32" ? "powershell" : null;

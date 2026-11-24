@@ -670,7 +670,6 @@
 	"panel.popOut": "Open the panel in a new window",
 	"panel.maximize": "Maximize the panel",
 	"panel.restore": "Restore the panel",
-	"panel.terminalWith": "Terminal ({shell})",
 	"panel.empty": "No tab is open. Open one with Terminal, Browser, Files, Changes or Side task in the title bar, or with ＋ here.",
 	"pane.changes": "Changes",
 	"pane.terminal": "Terminal",

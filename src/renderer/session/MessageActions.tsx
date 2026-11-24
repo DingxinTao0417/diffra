@@ -1,5 +1,6 @@
-// The row under the reply a run ended with: copy the reply, fork a new session from here, and the time it
-// was written. Hooks that ran this turn are not listed: the SDK does not report them yet (docs/slices.md, C17).
+// The row under the reply a run ended with: icon buttons to copy the reply (a check for a moment after) and to fork
+// a new session from here, and the time it was written. Hooks that ran this turn are not listed: the SDK does not report them yet (docs/slices.md, C17).
+import { Check, Copy, GitFork } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
@@ -44,12 +45,28 @@ export const MessageActions = memo(function MessageActions({
 	return (
 		<div className="msgact">
 			{reply !== "" && (
-				<button type="button" className="btn ghost sm" aria-label={t("actions.copyLabel")} onClick={copy}>
-					{copied ? t("actions.copied") : t("actions.copy")}
+				<button
+					type="button"
+					className="btn ghost sm icon"
+					aria-label={t("actions.copyLabel")}
+					title={copied ? t("actions.copied") : t("actions.copy")}
+					onClick={copy}
+				>
+					{copied ? (
+						<Check className="ok" size={14} strokeWidth={2} aria-hidden="true" />
+					) : (
+						<Copy size={14} strokeWidth={1.7} aria-hidden="true" />
+					)}
 				</button>
 			)}
-			<button type="button" className="btn ghost sm" aria-label={t("actions.forkLabel")} onClick={fork}>
-				{t("actions.fork")}
+			<button
+				type="button"
+				className="btn ghost sm icon"
+				aria-label={t("actions.forkLabel")}
+				title={t("actions.fork")}
+				onClick={fork}
+			>
+				<GitFork size={14} strokeWidth={1.7} aria-hidden="true" />
 			</button>
 			<span className="sp" />
 			<span>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>

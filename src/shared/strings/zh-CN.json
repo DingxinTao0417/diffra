@@ -670,7 +670,6 @@
 	"panel.popOut": "在新窗口中打开面板",
 	"panel.maximize": "最大化面板",
 	"panel.restore": "还原面板",
-	"panel.terminalWith": "终端（{shell}）",
 	"panel.empty": "还没有打开标签页。用标题栏的终端、浏览器、文件、改动或旁路任务打开，或点这里的 ＋。",
 	"pane.changes": "改动",
 	"pane.terminal": "终端",

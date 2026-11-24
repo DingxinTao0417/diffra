@@ -28,6 +28,7 @@ import { GoalDialog } from "../dialogs/GoalDialog.tsx";
 import { useT } from "../i18n.tsx";
 import { modelControlText } from "../models/model-text.ts";
 import { Panel, type PanelCover, type PanelHost, usePaneShortcuts } from "../panel/Panel.tsx";
+import { USER_SHELL } from "../panel/panes.ts";
 import { focusNextTerminal } from "../panel/Terminal.tsx";
 import { request } from "../request.ts";
 import { useDesktopSettings, useSession } from "../streams.ts";
@@ -258,7 +259,7 @@ export function SessionView({
 			icon: SquareTerminal,
 			open: () => {
 				focusNextTerminal();
-				open(request("terminal.open", { sessionId, shell: null }));
+				open(request("terminal.open", { sessionId, shell: USER_SHELL }));
 			},
 		},
 		{ label: t("pane.browser"), icon: Globe, open: () => open(request("browser.newTab", { sessionId })) },

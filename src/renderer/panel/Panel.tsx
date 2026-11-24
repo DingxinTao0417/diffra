@@ -35,7 +35,6 @@ import {
 } from "../../shared/panes.ts";
 import type { SessionSnapshot } from "../../shared/session.ts";
 import type { StringKey } from "../../shared/strings.ts";
-import type { ShellChoice } from "../../shared/terminals.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { useDesktopSettings } from "../streams.ts";
@@ -45,7 +44,7 @@ import { BrowserPane, tabLabel } from "./Browser.tsx";
 import { ChangesPane } from "./Changes.tsx";
 import { useChangesView } from "./changes-view.ts";
 import { FilePane, FilesPane } from "./Files.tsx";
-import { PANE_INFO, shortcutText } from "./panes.ts";
+import { PANE_INFO, USER_SHELL } from "./panes.ts";
 import { SideTaskPane } from "./SideTask.tsx";
 import { focusNextTerminal, TerminalPane } from "./Terminal.tsx";
 
@@ -154,10 +153,13 @@ export function Panel({
 		};
 		const up = () => {
 			edge.removeEventListener("pointermove", move);
+			edge.removeEventListener("pointerup", move);
 			edge.removeEventListener("lostpointercapture", up);
 			keep(last);
 		};
 		edge.addEventListener("pointermove", move);
+		// Where the button is released counts too: the last move before it may not have been delivered.
+		edge.addEventListener("pointerup", move);
 		// Lost when the button is released, and when the system cancels the drag.
 		edge.addEventListener("lostpointercapture", up);
 	};
@@ -289,15 +291,7 @@ export function Panel({
 			) : (
 				<p className="pane-empty muted">{t("panel.empty")}</p>
 			)}
-			{menu && (
-				<TabMenu
-					sessionId={sessionId}
-					snapshot={snapshot}
-					anchor={menu}
-					onClose={() => setMenu(null)}
-					report={host.report}
-				/>
-			)}
+			{menu && <TabMenu sessionId={sessionId} anchor={menu} onClose={() => setMenu(null)} report={host.report} />}
 		</section>
 	);
 }
@@ -376,58 +370,23 @@ function tabLook(tab: PanelTab, snapshot: SessionSnapshot, t: Translate): TabLoo
 	}
 }
 
-// The menu under ＋: a new terminal with the session's shell or another one this machine has, a new browser tab,
-// and the single panes with their shortcuts, the open ones checked.
+// The menu under ＋: a new terminal, a new browser tab, and the single panes.
 function TabMenu({
 	sessionId,
-	snapshot,
 	anchor,
 	onClose,
 	report,
 }: {
 	sessionId: string;
-	snapshot: SessionSnapshot;
 	anchor: PopoverAnchor;
 	onClose: () => void;
 	report: (error: unknown) => void;
 }) {
 	const t = useT();
-	// The shells this machine has, the session's own first; null until main said.
-	const [shells, setShells] = useState<ShellChoice[] | null>(null);
-
-	useEffect(() => {
-		let current = true;
-		request("terminal.shells", { sessionId })
-			.then((found) => {
-				if (current) setShells(found);
-			})
-			.catch(report);
-		return () => {
-			current = false;
-		};
-	}, [sessionId, report]);
-
-	const hint = (pane: BuiltPane) => {
-		const shortcut = PANE_INFO[pane].shortcut;
-		return shortcut ? shortcutText(shortcut, window.diffra.platform) : undefined;
-	};
-	const terminal = (shell: ShellChoice | null): MenuEntry => ({
-		kind: "item",
-		icon: SquareTerminal,
-		label: shell ? t("panel.terminalWith", { shell: shell.name }) : t("pane.terminal"),
-		hint: shell ? undefined : hint("terminal"),
-		disabled: shells?.length === 0,
-		onSelect: () => {
-			focusNextTerminal();
-			request("terminal.open", { sessionId, shell: shell?.kind ?? null }).catch(report);
-		},
-	});
 	const single = (pane: "files" | "changes" | "side-task", icon: LucideIcon): MenuEntry => ({
 		kind: "item",
 		icon,
 		label: t(PANE_INFO[pane].label),
-		hint: hint(pane),
-		checked: snapshot.panel.tabs.some((tab) => tab.kind === pane),
 		onSelect: () => {
 			request("panel.open", { sessionId, pane }).catch(report);
 		},
@@ -438,13 +397,19 @@ function TabMenu({
 			label={t("panel.add")}
 			onClose={onClose}
 			entries={[
-				terminal(null),
-				...(shells ?? []).slice(1).map(terminal),
+				{
+					kind: "item",
+					icon: SquareTerminal,
+					label: t("pane.terminal"),
+					onSelect: () => {
+						focusNextTerminal();
+						request("terminal.open", { sessionId, shell: USER_SHELL }).catch(report);
+					},
+				},
 				{
 					kind: "item",
 					icon: Globe,
 					label: t("pane.browser"),
-					hint: hint("browser"),
 					onSelect: () => {
 						request("browser.newTab", { sessionId }).catch(report);
 					},

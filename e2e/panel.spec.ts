@@ -21,10 +21,9 @@ const addTab = async (page: Page, name: string | RegExp) => {
 };
 const addPane = async (page: Page, name: string | RegExp) => {
 	await panel(page).getByRole("button", { name: "Open a tab" }).click();
-	await page.getByRole("menu", { name: "Open a tab" }).getByRole("menuitemcheckbox", { name }).click();
+	await page.getByRole("menu", { name: "Open a tab" }).getByRole("menuitem", { name }).click();
 };
 const width = (locator: Locator) => locator.evaluate((element) => Math.round(element.getBoundingClientRect().width));
-const mod = process.platform === "darwin" ? "⌘" : "Ctrl";
 
 test("the title bar's buttons open the panel's tabs; Panel only hides and shows it, empty with a hint", async () => {
 	const { page, errors, close } = await launch();
@@ -194,30 +193,24 @@ test("one strip holds two terminals, two pages, two files and the single tabs: t
 	await close();
 });
 
-test("＋ lists every kind of tab: a terminal with each shell, a page, and the single tabs with their shortcuts", async () => {
+test("＋ lists every kind of tab, one entry each, aligned and without shortcut hints", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "hello");
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 	await openPane(page, "Files");
 	await panel(page).getByRole("button", { name: "Open a tab" }).click();
 	const menu = page.getByRole("menu", { name: "Open a tab" });
-	// A new terminal with the session's shell, then one entry for every other shell this machine has.
-	const terminals = menu.getByRole("menuitem", { name: /^Terminal/ });
-	await expect(terminals.first()).toContainText(`${mod} \``);
-	await expect(menu.getByRole("menuitem", { name: /^Browser/ })).toContainText(`${mod} Shift B`);
-	await expect(menu.getByRole("menuitemcheckbox")).toHaveText([/Files/, /Changes/, /Side task/]);
-	await expect(menu.getByRole("menuitemcheckbox", { name: /^Files/ })).toHaveAttribute("aria-checked", "true");
-	await expect(menu.getByRole("menuitemcheckbox", { name: /^Files/ })).toContainText(`${mod} Shift E`);
-	await expect(menu.getByRole("menuitemcheckbox", { name: /^Changes/ })).toHaveAttribute("aria-checked", "false");
-	await expect(menu.getByRole("menuitemcheckbox", { name: /^Changes/ })).toContainText(`${mod} Shift D`);
+	// One Terminal entry (PowerShell on Windows), and no entry is a check item: a check column would indent it.
+	await expect(menu.getByRole("menuitem")).toHaveText(["Terminal", "Browser", "Files", "Changes", "Side task"]);
+	await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(0);
 	await expect(menu.getByText("Plan")).toHaveCount(0);
 	await expect(menu.getByText("Monitor")).toHaveCount(0);
-	const shells = await terminals.count();
-	if (process.platform === "win32") expect(shells).toBeGreaterThan(1);
-	for (let index = 1; index < shells; index += 1) {
-		await expect(terminals.nth(index)).toHaveText(/^Terminal \(.+\)$/);
-	}
-	await menu.getByRole("menuitemcheckbox", { name: /^Side task/ }).click();
+	const lefts = await menu
+		.getByRole("menuitem")
+		.locator("svg")
+		.evaluateAll((icons) => icons.map((icon) => Math.round(icon.getBoundingClientRect().left)));
+	expect(new Set(lefts).size).toBe(1);
+	await menu.getByRole("menuitem", { name: /^Side task/ }).click();
 	await expect(selected(page)).toHaveText("Side task");
 	await addPane(page, /^Changes/);
 	await expect(selected(page)).toHaveText("Changes");
@@ -225,18 +218,11 @@ test("＋ lists every kind of tab: a terminal with each shell, a page, and the s
 	await expect(selected(page)).toHaveText("Files");
 	await addTab(page, /^Browser/);
 	await expect(selected(page)).toHaveText("New tab");
-	await addTab(page, `Terminal ${mod} \``);
+	await addTab(page, "Terminal");
 	await expect(selected(page)).toHaveText(/^\S+ 1$/);
-	// The session's shell took the keyboard: typing goes to it.
+	// The shell took the keyboard: typing goes to it.
 	await expect(pane(page, "Terminal").locator(".xterm-helper-textarea")).toBeFocused();
-	if (shells > 1) {
-		// Another shell opens in a tab of its own, named after its program.
-		const own = (await selected(page).textContent())?.replace(/ 1$/, "") ?? "";
-		await addTab(page, /^Terminal \(/);
-		await expect(selected(page)).toHaveText(/^\S+ 2$/);
-		await expect(selected(page)).not.toHaveText(`${own} 2`);
-	}
-	await expect(strip(page).getByRole("tab")).toHaveCount(shells > 1 ? 6 : 5);
+	await expect(strip(page).getByRole("tab")).toHaveCount(5);
 	expect(errors).toEqual([]);
 	await close();
 });
@@ -297,7 +283,7 @@ test("opens at half of the session's area, keeps the width it is dragged to, max
 	await expect(toggle).toHaveAttribute("aria-pressed", "true");
 	// The two stay in step: a tab opened in the popped-out panel is the session's.
 	await popped.getByRole("button", { name: "Open a tab" }).click();
-	await popped.getByRole("menuitemcheckbox", { name: /^Changes/ }).click();
+	await popped.getByRole("menuitem", { name: /^Changes/ }).click();
 	await expect(popped.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
 	await popped.getByRole("tab", { name: "Side task" }).click();
 	await expect(popped).toHaveTitle(/^Side task · /);
