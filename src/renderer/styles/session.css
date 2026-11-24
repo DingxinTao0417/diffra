@@ -885,17 +885,18 @@ button.ov-main:hover {
 	container-type: inline-size;
 }
 @container (min-width: 961px) {
+	/* Centered in the room left of the card (the 340px it takes): 1180px is the column's 840 and the card's 340. */
 	.session-main.ov-open .session-stage .tx,
 	.session-main.ov-open .session-stage .tx-rail {
 		max-width: min(840px, calc(100% - 340px));
-		margin-right: max(340px, calc((100% - 840px) / 2));
-		margin-left: auto;
+		margin-left: max(0px, calc((100% - 1180px) / 2));
+		margin-right: auto;
 	}
 	/* The same column measured across the whole width: the scrollbar's width is part of the box's padding. */
 	.session-main.ov-open > .composer {
 		max-width: min(calc(840px + var(--gutter, 0px)), calc(100% - 340px));
-		margin-right: max(340px, calc((100% - var(--gutter, 0px) - 840px) / 2));
-		margin-left: auto;
+		margin-left: max(0px, calc((100% - var(--gutter, 0px) - 1180px) / 2));
+		margin-right: auto;
 	}
 }
 @container (max-width: 960px) {
