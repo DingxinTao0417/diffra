@@ -3,6 +3,7 @@
 // keeps the open ones in the session snapshot, one queue per session, and maps them to and from the SDK's
 // requests and answers.
 import type { DiffLines } from "./diff.ts";
+import type { StringKey } from "./strings.ts";
 
 /** The SDK's approval modes: read-only planning, ask, allow edits, a classifier decides, allow everything. */
 export const APPROVAL_MODES = ["plan", "default", "auto-edit", "auto", "yolo"] as const;
@@ -56,6 +57,39 @@ export type Approval =
 			remember: ApprovalRemember | null;
 	  }
 	| { kind: "sandbox"; action: SandboxAction };
+
+/**
+ * What the user decided about a tool call's approval, for the quiet line under the call: what was asked (a command's
+ * first line, an edit's path, a tool's name) and the answer, or that nobody answered before it closed by itself.
+ */
+export interface ApprovalRecord {
+	subject: string;
+	answer:
+		| { kind: "once" }
+		| { kind: "always" }
+		| { kind: "deny"; note: string | null }
+		| { kind: "timed-out"; seconds: number };
+}
+
+/** The line an approval record reads as: "Allowed once: npm test", "Denied: rm -rf build · note: keep the cache". */
+export function approvalLine(
+	record: ApprovalRecord,
+	t: (key: StringKey, values?: Record<string, string>) => string,
+): string {
+	const subject = record.subject;
+	switch (record.answer.kind) {
+		case "once":
+			return t("approval.record.once", { subject });
+		case "always":
+			return t("approval.record.always", { subject });
+		case "deny":
+			return record.answer.note
+				? t("approval.record.deniedNote", { subject, note: record.answer.note })
+				: t("approval.record.denied", { subject });
+		case "timed-out":
+			return t("approval.record.timedOut", { subject, seconds: String(record.answer.seconds) });
+	}
+}
 
 export interface QuestionOption {
 	label: string;

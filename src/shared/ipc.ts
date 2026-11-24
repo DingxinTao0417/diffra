@@ -271,6 +271,8 @@ export const DecisionAnswerSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("select"), value: Type.String() }),
 	Type.Object({ kind: Type.Literal("confirm"), confirmed: Type.Boolean() }),
 	Type.Object({ kind: Type.Literal("text"), value: AnswerText }),
+	// Nobody answered the agent's questions within the countdown's seconds: main answers each with its recommended option.
+	Type.Object({ kind: Type.Literal("recommended"), seconds: Type.Integer({ minimum: 1, maximum: 3600 }) }),
 ]);
 export type DecisionAnswer = Static<typeof DecisionAnswerSchema>;
 
@@ -386,6 +388,31 @@ export const requestSchemas = {
 	"session.undoTurn": Type.Object({ sessionId: Id, turnId: Id }),
 	/** Opens a file a turn changed in the system's app for it. */
 	"session.openTurnFile": Type.Object({ sessionId: Id, turnId: Id, path: Id }),
+	/** Opens the file the SDK kept a step's whole output in (by the step's id) in the system's app for it. */
+	"session.openStepOutput": Type.Object({ sessionId: Id, stepId: Id }),
+	/** What undoing a turn would restore, what it cannot and why, and the commands it does not track; writes nothing. */
+	"session.undoPreview": Type.Object({ sessionId: Id, turnId: Id }),
+	/** An image of the conversation (a tool's or an attached one), by the id its item carries. */
+	"session.image": Type.Object({ sessionId: Id, imageId: Id }),
+	/** Puts an image of the conversation on the system clipboard. */
+	"session.copyImage": Type.Object({ sessionId: Id, imageId: Id }),
+	/** Saves an image of the conversation where the user picks in the system's save dialog. */
+	"session.saveImage": Type.Object({ sessionId: Id, imageId: Id }),
+	/**
+	 * Takes messages off the queue: one to edit in the box, to remove, or to steer the run with now (the SDK can take
+	 * one only while it is the only message waiting), or all of them back into the box. Resolves to the texts for the box.
+	 */
+	"session.queue": Type.Object({
+		sessionId: Id,
+		action: Type.Union([
+			Type.Object({
+				kind: Type.Union([Type.Literal("edit"), Type.Literal("remove"), Type.Literal("send-now")]),
+				steer: Type.Boolean(),
+				text: Type.String(),
+			}),
+			Type.Object({ kind: Type.Literal("take-all") }),
+		]),
+	}),
 	/** The user messages a session can be forked before, oldest first. */
 	"session.forkPoints": SessionId,
 	/** Forks a new session before a user message (its text goes back to the composer) or at a reply. */
@@ -742,6 +769,9 @@ export const requestSchemas = {
 export type RequestName = keyof typeof requestSchemas;
 export type RequestParams<N extends RequestName> = Static<(typeof requestSchemas)[N]>;
 
+/** What the message box takes off a session's queue (session.queue). */
+export type QueueAction = RequestParams<"session.queue">["action"];
+
 export interface AppInfo {
 	version: string;
 	platform: Platform;
@@ -897,6 +927,19 @@ export type UndoRefusal =
 export type UndoResult = { kind: "undone" } | { kind: "refused"; reason: UndoRefusal; paths: string[] };
 
 /**
+ * What undoing a turn would do, as far as the SDK can tell before it writes: each file the turn changed (relative to
+ * the session's folder) with why it cannot be restored (a later turn changed it, or it was too large to keep a
+ * version of; null when it can be), and the commands the turn ran, whose changes to files are not tracked. `refusal`
+ * says why nothing can be restored: the SDK undoes a turn's files all together or not at all. Whether a file changed
+ * on disk since is known only when the undo tries.
+ */
+export interface UndoPreview {
+	files: Array<{ path: string; kind: "added" | "modified" | "deleted"; blocked: "later-turn" | "no-version" | null }>;
+	commands: string[];
+	refusal: "blocked" | "running" | "already-undone" | null;
+}
+
+/**
  * What moving to another point of the tree did: the session moved (with a user message's text for the composer), it
  * was already there, or the branch summary was cancelled.
  */
@@ -1010,6 +1053,12 @@ export interface RequestResults {
 	"session.cancelActivity": null;
 	"session.undoTurn": UndoResult;
 	"session.openTurnFile": null;
+	"session.openStepOutput": null;
+	"session.undoPreview": UndoPreview;
+	"session.image": { mimeType: string; data: string };
+	"session.copyImage": null;
+	"session.saveImage": null;
+	"session.queue": string[];
 	"session.forkPoints": ForkPoint[];
 	/** The fork, and the text of the message it was forked before, for the composer. */
 	"session.fork": { sessionId: string; text: string | null };

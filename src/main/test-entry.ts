@@ -3,9 +3,10 @@
 // environment (DIFFRA_E2E_FOLDER for the folder picker, DIFFRA_E2E_SAVE_DIR for exports, DIFFRA_E2E_IMPORT for
 // the file to import), deletions that remove the files instead of filling the user's system trash, browser
 // links, opened files, files shown in the file manager, GUI editors, copied text and system notifications recorded
-// instead of shown, started or copied, and a test extension whose commands
+// instead of shown, started or copied (images too), and a test extension whose commands
 // ask what extensions can ask (/e2e-pick, /e2e-confirm, /e2e-input, /e2e-editor, /e2e-approval <case>,
-// /e2e-two, /e2e-later) and sets a status and a widget for the overview card (/e2e-status). DIFFRA_E2E_NO_MODELS
+// /e2e-two, /e2e-later) and sets a status and a widget for the overview card (/e2e-status), with a tool that returns
+// images (e2e_screens, as a browser's screenshots would come). DIFFRA_E2E_NO_MODELS
 // leaves the faux models out, for the "no models yet" state, and DIFFRA_E2E_SLOW_START slows sessions down as they start.
 // git runs for real (tests make their repositories and remotes in temporary folders); gh never does: a fake gh
 // answers sign-in status, `pr create`, `pr view` (a pull request with one failing check) and `pr merge`, and
@@ -26,24 +27,31 @@ import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+	type Api,
 	type AssistantMessage,
+	type AssistantMessageEventStream,
+	calculateCost,
+	createAssistantMessageEventStream,
 	type FauxModelDefinition,
 	fauxAssistantMessage,
 	fauxText,
 	fauxThinking,
 	fauxToolCall,
 	type JsonObject,
+	type Model,
 	type OAuthCredential,
 	type Provider,
 	type ProviderAuth,
 	type TranscriptContext,
 } from "@diffra-ai/ai";
-import type { ApprovalRequest, InlineExtension, ToolCallApproval } from "@diffra-ai/cli";
+import { type ApprovalRequest, defineTool, type InlineExtension, type ToolCallApproval } from "@diffra-ai/cli";
 import { app, type MenuItemConstructorOptions } from "electron";
+import { Type } from "typebox";
 import type { QuitQuestion } from "../shared/app-shell.ts";
 import type { ReportFile } from "../shared/support.ts";
 import { startApp } from "./app.ts";
 import { COMMIT_MESSAGE_PROMPT } from "./commit-message.ts";
+import { logoPng } from "./logo-png.ts";
 import type { Notice } from "./notifications.ts";
 import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
 import { runTool, type ToolResult, type ToolRun, type ToolRunner } from "./tool-runner.ts";
@@ -103,6 +111,40 @@ const QUESTIONS: JsonObject[] = [
 	},
 ];
 
+// The same questions, each with an option the agent recommends, so nobody answering lets the countdown take them.
+const RECOMMENDED_QUESTIONS: JsonObject[] = [
+	QUESTIONS[0] ?? {},
+	{
+		question: "Which output should the list command start with?",
+		header: "Output",
+		options: [{ label: "Table" }, { label: "JSON" }, { label: "Markdown" }],
+		recommended: 1,
+	},
+];
+
+// A diagram, math inline and as a block, and dollars in prose that are not math.
+const DIAGRAM = [
+	"How an approval goes:",
+	"",
+	"```mermaid",
+	"flowchart LR",
+	"  A[Tool call] --> B{Ask?}",
+	"  B -->|allow| C[Runs]",
+	"  B -->|deny| D[Blocked]",
+	"```",
+	"",
+	"Euler's identity is $e^{i\\pi} + 1 = 0$, and the sum of the first n numbers:",
+	"",
+	"$$",
+	"\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}",
+	"$$",
+	"",
+	"The plan costs $5 and $10 a month; `echo $HOME` prints your folder, and $HOME stays text in prose too.",
+].join("\n");
+
+// A diagram Mermaid cannot parse.
+const BAD_DIAGRAM = ["This one is broken:", "", "```mermaid", "flowchart LR", "  A -->", "```"].join("\n");
+
 // The tool calls "steps" makes in one message: one of each kind of step the transcript names.
 const STEPS: Array<[string, JsonObject]> = [
 	["read", { path: "hello.txt", offset: 1, limit: 1 }],
@@ -152,6 +194,43 @@ const CODE = [
 	"```",
 ].join("\n");
 
+// A block long enough to be folded, and text after it.
+const LONG_CODE = [
+	"The whole module:",
+	"",
+	"```ts",
+	...Array.from({ length: 45 }, (_, line) => `export const step${line + 1} = (input: number) => input + ${line + 1};`),
+	"```",
+	"",
+	"That is all of it.",
+].join("\n");
+
+// A table with more columns than the conversation is wide.
+const WIDE_TABLE = [
+	"Every setting at a glance:",
+	"",
+	`| ${Array.from({ length: 12 }, (_, column) => `Setting number ${column + 1}`).join(" | ")} |`,
+	`| ${Array.from({ length: 12 }, () => "---").join(" | ")} |`,
+	...Array.from(
+		{ length: 3 },
+		(_, row) => `| ${Array.from({ length: 12 }, (_, column) => `value ${row + 1}.${column + 1}`).join(" | ")} |`,
+	),
+].join("\n");
+
+// Several screens of text, a paragraph a line, streamed for a few seconds.
+const ESSAY = Array.from({ length: 70 }, (_, line) => `Paragraph ${line + 1} of the essay.`).join("\n\n");
+
+// A thought and a file long enough to watch the model think, and write a call's arguments, for about three seconds.
+const LONG_THOUGHT = Array.from({ length: 30 }, (_, line) => `Thought ${line + 1}: weigh it again.`).join("\n");
+const LONG_FILE = Array.from({ length: 40 }, (_, line) => `Line ${line + 1} of the notes.`).join("\n");
+
+// Prints more lines than the shell tool gives the model (2,000), so the SDK cuts the output and keeps all of it in a file.
+const BIG_OUTPUT = 'i=0; while [ $i -lt 3000 ]; do i=$((i+1)); echo "line $i"; done';
+
+// How a response asks the faux provider's pricing (see `priced`) for something a real provider can do.
+const NO_USAGE = "e2e-no-usage";
+const BILLED = "e2e-billed";
+
 // The summary a problem report carries when the user asks the model for one.
 const BUG_SUMMARY = [
 	"## What the user was doing",
@@ -194,15 +273,24 @@ let flakyCalls = 0;
  * shows a file in the Files pane, "browse <address>" opens a
  * page in the Browser pane ("browse-new" in a new tab, "browse-server <name>" a dev server), "page" reads it,
  * "click <ref>" and "type <ref> <text>" act on it, "shot", "console" and "network" read it, "think <topic>" thinks
- * before answering, "code" answers with code blocks, "flaky" fails once with an overload, "slow" streams for a
+ * before answering ("ponder <topic>" for about three seconds), "code" answers with code blocks ("long-code" with one
+ * long enough to fold, "table" with a wide table, "essay" with several screens of paragraphs), "write-long <file>"
+ * writes a file whose content takes about three seconds to arrive, "big-output" runs a command that prints 3,000
+ * lines (answered with "Printed."), "wait <text>" answers after two and a half
+ * seconds, "cut <text>" stops at the output limit, "usage none <text>" answers without reporting usage and "usage
+ * billed <text>" with a cost the provider reports, "flaky" fails once with an overload, "slow" streams for a
  * while, "fail" fails. A tool's result is answered with what it said (slowly when the message ends in
- * "slowly"), a message with images with how many it got. Explain's side request gets an explanation, unless the
+ * "slowly"), a message with images with how many it got. "screens <n>" calls a tool that returns n images, "diagram"
+ * answers with a Mermaid diagram, math and dollars in prose ("bad-diagram" with a diagram that does not parse), "ask
+ * recommended" asks questions that all have a recommended option, "edit-thrice <file>" edits the file three times
+ * and fails a fourth edit, and "turn-files <a> <b>" writes two files and runs a command in one turn. Explain's side
+ * request gets an explanation, unless the
  * call it explains is "run unexplainable", a compaction's request gets a summary, and a commit message draft
  * "feat: list done todos". A goal's turns run a command (their evidence) and answer for about two seconds; a goal whose
  * objective says "finish" proposes that it is complete, and the goal checker accepts every proposal. The reminders
  * plan mode adds after the conversation, and the prompt patches after it, are skipped.
  */
-function respond(context: TranscriptContext): AssistantMessage {
+function respond(context: TranscriptContext): AssistantMessage | Promise<AssistantMessage> {
 	const system = context.messages.find((message) => message.role === "system");
 	// The prompt the SDK patches when the tools change (a background command adds two) comes last too.
 	const last = context.messages.findLast(
@@ -229,6 +317,8 @@ function respond(context: TranscriptContext): AssistantMessage {
 		const result = text(last.content).trim();
 		const asked = context.messages.findLast((message) => message.role === "user");
 		if (asked && text(asked.content).trimEnd().endsWith(" slowly")) return fauxAssistantMessage(SLOW_ANSWER);
+		// Thousands of lines are not worth echoing.
+		if (asked && text(asked.content).startsWith("big-output")) return fauxAssistantMessage("Printed.");
 		if (asked && goalObjective(text(asked.content)) !== undefined) return fauxAssistantMessage(GOAL_ANSWER);
 		const turn = context.messages.slice(context.messages.findLastIndex((message) => message.role === "user") + 1);
 		if (turn.some((message) => message.role === "toolResult" && message.toolName === "todo_write")) {
@@ -251,6 +341,34 @@ function respond(context: TranscriptContext): AssistantMessage {
 		if (objective.includes("finish"))
 			return call("update_goal", { status: "complete", reason: "ls shows the files." });
 		return call("bash", { command: "echo goal step" });
+	}
+	const screens = /^screens (\d+)$/.exec(prompt);
+	if (screens?.[1]) return call("e2e_screens", { count: Number(screens[1]) });
+	if (prompt === "diagram") return fauxAssistantMessage(DIAGRAM);
+	if (prompt === "bad-diagram") return fauxAssistantMessage(BAD_DIAGRAM);
+	if (prompt.startsWith("ask recommended")) return call("ask_user_question", { questions: RECOMMENDED_QUESTIONS });
+	// Three edits of one file that go through and a fourth that fails, in one message: one row, then the failed one.
+	const thrice = /^edit-thrice (\S+)$/.exec(prompt);
+	if (thrice?.[1]) {
+		const path = thrice[1];
+		const change = (oldText: string, newText: string) =>
+			fauxToolCall("edit", { path, edits: [{ oldText, newText }] });
+		return fauxAssistantMessage(
+			[change("one", "ONE"), change("two", "TWO\nTWO"), change("three", "THREE"), change("nine", "NINE")],
+			{ stopReason: "toolUse" },
+		);
+	}
+	// Writes two files and runs a command in one turn, for undo's preview.
+	const twoFiles = /^turn-files (\S+) (\S+)$/.exec(prompt);
+	if (twoFiles?.[1] && twoFiles[2]) {
+		return fauxAssistantMessage(
+			[
+				fauxToolCall("write", { path: twoFiles[1], content: "first version\n" }),
+				fauxToolCall("write", { path: twoFiles[2], content: "first version\n" }),
+				fauxToolCall("bash", { command: "echo built > build.log" }),
+			],
+			{ stopReason: "toolUse" },
+		);
 	}
 	if (prompt === "steps") {
 		return fauxAssistantMessage(
@@ -304,7 +422,23 @@ function respond(context: TranscriptContext): AssistantMessage {
 			fauxText(`Thought about ${think[1]}.`),
 		]);
 	}
+	const ponder = /^ponder (.+)$/.exec(prompt);
+	if (ponder?.[1]) return fauxAssistantMessage([fauxThinking(LONG_THOUGHT), fauxText(`Pondered ${ponder[1]}.`)]);
 	if (prompt === "code") return fauxAssistantMessage(CODE);
+	if (prompt === "long-code") return fauxAssistantMessage(LONG_CODE);
+	if (prompt === "table") return fauxAssistantMessage(WIDE_TABLE);
+	if (prompt === "essay") return fauxAssistantMessage(ESSAY);
+	if (prompt === "big-output") return call("bash", { command: BIG_OUTPUT });
+	const writeLong = /^write-long (\S+)/.exec(prompt);
+	if (writeLong?.[1]) return call("write", { path: writeLong[1], content: LONG_FILE });
+	const wait = /^wait (.+)$/.exec(prompt);
+	if (wait?.[1]) return sleep(2500).then(() => fauxAssistantMessage(`Echo: ${wait[1]}`));
+	const cut = /^cut (.+)$/.exec(prompt);
+	if (cut?.[1]) return fauxAssistantMessage(`The first half of ${cut[1]}`, { stopReason: "length" });
+	const usage = /^usage (none|billed) (.+)$/.exec(prompt);
+	if (usage?.[2]) {
+		return fauxAssistantMessage(`Echo: ${usage[2]}`, { responseId: usage[1] === "none" ? NO_USAGE : BILLED });
+	}
 	if (prompt.startsWith("flaky")) {
 		flakyCalls += 1;
 		if (flakyCalls % 2 === 1)
@@ -339,10 +473,49 @@ function text(content: string | ReadonlyArray<{ type: string; text?: string }>):
 	return typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
 }
 
-/** A provider that answers like the faux model, with its own name, models and sign-in. */
+/** A provider that answers like the faux model, with its own name, models and sign-in, and prices like a real one. */
 function fake(id: string, name: string, models: FauxModelDefinition[], auth: ProviderAuth): Provider {
 	// At this speed the slow answer streams for about four seconds: time to steer, queue or stop it.
-	return fakeProvider(id, name, models, auth, respond, 80);
+	const provider = fakeProvider(id, name, models, auth, respond, 80);
+	return {
+		...provider,
+		stream: (model, context, options) => priced(provider.stream(model, context, options), model),
+		streamSimple: (model, context, options) => priced(provider.streamSimple(model, context, options), model),
+	};
+}
+
+/**
+ * The faux provider counts tokens but charges nothing. This passes its stream on with the final message priced as
+ * a real provider prices one: from the model's price list, with the thinking counted as reasoning; without any usage
+ * for a response marked NO_USAGE (a provider that reports none), and as the provider's own bill for one marked BILLED.
+ */
+function priced(inner: AssistantMessageEventStream, model: Model<Api>): AssistantMessageEventStream {
+	const outer = createAssistantMessageEventStream();
+	const bill = (message: AssistantMessage): AssistantMessage => {
+		const usage = structuredClone(message.usage);
+		if (message.responseId === NO_USAGE) {
+			Object.assign(usage, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 });
+			return { ...message, usage };
+		}
+		const thought = message.content.reduce(
+			(sum, block) => sum + (block.type === "thinking" ? Math.ceil(block.thinking.length / 4) : 0),
+			0,
+		);
+		if (thought > 0) usage.reasoning = thought;
+		calculateCost(model, usage);
+		if (message.responseId === BILLED) usage.cost.totalFromProvider = true;
+		return { ...message, usage };
+	};
+	const forward = async () => {
+		for await (const event of inner) {
+			if (event.type === "done") outer.push({ ...event, message: bill(event.message) });
+			else if (event.type === "error") outer.push({ ...event, error: bill(event.error) });
+			else outer.push(event);
+		}
+		outer.end();
+	};
+	forward().catch((error: unknown) => console.error("The priced stream failed", error));
+	return outer;
 }
 
 const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -357,7 +530,7 @@ const faux = fake(
 			name: "Faux Thinker",
 			reasoning: true,
 			input: ["text"],
-			cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 },
+			cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
 			contextWindow: 200_000,
 		},
 	],
@@ -457,6 +630,8 @@ const revealed: string[] = [];
 (globalThis as { diffraE2eRevealed?: string[] }).diffraE2eRevealed = revealed;
 const copied: string[] = [];
 (globalThis as { diffraE2eCopied?: string[] }).diffraE2eCopied = copied;
+const copiedImages: Array<{ mimeType: string; bytes: number }> = [];
+(globalThis as { diffraE2eCopiedImages?: typeof copiedImages }).diffraE2eCopiedImages = copiedImages;
 const editors: Array<{ program: string; args: string[]; target: string; cwd: string }> = [];
 (globalThis as { diffraE2eEditors?: typeof editors }).diffraE2eEditors = editors;
 
@@ -669,6 +844,24 @@ const e2eDialogs: InlineExtension = {
 				ctx.ui.setWidget("e2e-checks", ["Checks", ctx.ui.theme.fg("success", "✓ lint"), "○ e2e"]);
 			},
 		});
+		// Pictures as a browser's screenshots would come back: the logo at growing sizes.
+		diffra.registerTool(
+			defineTool({
+				name: "e2e_screens",
+				label: "Screens",
+				description: "Returns screenshots of the test app.",
+				parameters: Type.Object({ count: Type.Integer({ minimum: 1, maximum: 12 }) }),
+				annotations: { readOnlyHint: true },
+				async execute(_toolCallId, { count }) {
+					const images = Array.from({ length: count }, (_, index) => ({
+						type: "image" as const,
+						mimeType: "image/png",
+						data: logoPng(96 + index * 32, false).toString("base64"),
+					}));
+					return { content: [{ type: "text", text: `${count} screens` }, ...images], details: { count } };
+				},
+			}),
+		);
 		diffra.registerCommand("e2e-two", {
 			handler: async (_args, ctx) => {
 				const answers = await Promise.all([
@@ -703,6 +896,10 @@ startApp({
 	reveal: (path) => revealed.push(path),
 	defaultFolder: join(dirname(agentDir), "default-folder"),
 	copy: (text) => copied.push(text),
+	copyImage: async (image) => {
+		copiedImages.push({ mimeType: image.mimeType, bytes: image.data.length });
+		return true;
+	},
 	openEditor: async ({ program, args, target }, cwd) => {
 		editors.push({ program, args, target, cwd });
 	},

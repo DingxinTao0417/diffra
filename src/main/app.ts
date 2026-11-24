@@ -4,6 +4,7 @@
 // at login, the question before quitting, notifications), the first-run setup, problem reports, updates, IPC,
 // menu and windows.
 import { existsSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,12 +21,14 @@ import {
 import {
 	app,
 	BrowserWindow,
+	ClipboardItem,
 	clipboard,
 	dialog,
 	type IpcMainEvent,
 	type IpcMainInvokeEvent,
 	ipcMain,
 	Menu,
+	nativeImage,
 	nativeTheme,
 	session,
 	shell,
@@ -140,6 +143,8 @@ export interface AppOptions {
 	defaultFolder?: string;
 	/** Puts text on the system clipboard; the end-to-end entry records it, so tests leave the clipboard alone. */
 	copy?: (text: string) => void;
+	/** Puts an image on the system clipboard, false for a format it cannot read; recorded in e2e like `copy`. */
+	copyImage?: (image: { mimeType: string; data: Buffer }) => Promise<boolean>;
 	/** Starts a GUI editor for Open in editor, in a folder; the end-to-end entry records it instead of starting one. */
 	openEditor?: (launch: Extract<EditorLaunch, { kind: "gui" }>, cwd: string) => Promise<void>;
 	/** Extensions every session loads besides the CLI's built-in ones; the end-to-end entry adds a test extension. */
@@ -232,6 +237,7 @@ function start(options: AppOptions): void {
 	const openPath = options.openPath ?? ((path: string) => shell.openPath(path));
 	const reveal = options.reveal ?? ((path: string) => shell.showItemInFolder(path));
 	const copy = options.copy ?? ((text: string) => clipboard.writeText(text));
+	const copyImage = options.copyImage ?? systemCopyImage;
 	const openEditor = options.openEditor ?? startEditor;
 	const openIfWeb = (url: string) => {
 		if (url.startsWith("https://") || url.startsWith("http://")) openExternal(url);
@@ -499,6 +505,7 @@ function start(options: AppOptions): void {
 					codeFont: saved.codeFont ?? "jetbrains",
 					sendWhileRunning: saved.sendWhileRunning ?? "steer",
 					enterKey: saved.enterKey ?? "enter",
+					questionTimeout: saved.questionTimeout ?? "60",
 					density: cliSettings.outputPad() === 0 ? "compact" : "comfortable",
 				};
 			};
@@ -867,6 +874,28 @@ function start(options: AppOptions): void {
 					if (error) throw new Error(error);
 					return null;
 				},
+				"session.openStepOutput": async ({ sessionId, stepId }) => {
+					// The path is the one the SDK reported for the step, never one from the renderer.
+					const error = await openPath(host.stepOutput(sessionId, stepId));
+					if (error) throw new Error(error);
+					return null;
+				},
+				"session.undoPreview": ({ sessionId, turnId }) => host.undoPreview(sessionId, turnId),
+				"session.image": ({ sessionId, imageId }) => host.image(sessionId, imageId),
+				"session.copyImage": async ({ sessionId, imageId }) => {
+					const image = host.image(sessionId, imageId);
+					if (!(await copyImage({ mimeType: image.mimeType, data: Buffer.from(image.data, "base64") }))) {
+						throw new Error(t("image.copyUnsupported"));
+					}
+					return null;
+				},
+				"session.saveImage": async ({ sessionId, imageId }, window) => {
+					const image = host.image(sessionId, imageId);
+					const file = await dialogs.saveFile(window, `image.${imageExtension(image.mimeType)}`);
+					if (file) await writeFile(file, Buffer.from(image.data, "base64"));
+					return null;
+				},
+				"session.queue": ({ sessionId, action }) => host.takeQueue(sessionId, action),
 				"session.forkPoints": ({ sessionId }) => directory.forkPoints(sessionId),
 				"session.fork": ({ sessionId, entryId, position }) => directory.fork(sessionId, entryId, position),
 				"session.commands": ({ sessionId }) => host.commands(sessionId),
@@ -1465,6 +1494,27 @@ const systemLoginItem: LoginItem = {
 	get: () => app.getLoginItemSettings().openAtLogin,
 	set: (open) => app.setLoginItemSettings({ openAtLogin: open }),
 };
+
+// The clipboard gets a PNG of what Electron can decode: PNG and JPEG everywhere, more on macOS.
+async function systemCopyImage(image: { mimeType: string; data: Buffer }): Promise<boolean> {
+	const native = nativeImage.createFromBuffer(image.data);
+	if (native.isEmpty()) return false;
+	const png = new Blob([new Uint8Array(native.toPNG())], { type: "image/png" });
+	await clipboard.write([new ClipboardItem({ "image/png": png })]);
+	return true;
+}
+
+// The file extension a saved image gets by its type.
+function imageExtension(mimeType: string): string {
+	const extensions: Record<string, string> = {
+		"image/png": "png",
+		"image/jpeg": "jpg",
+		"image/gif": "gif",
+		"image/webp": "webp",
+		"image/svg+xml": "svg",
+	};
+	return extensions[mimeType] ?? "png";
+}
 
 const systemDialogs: AppDialogs = {
 	async pickFolder(window) {

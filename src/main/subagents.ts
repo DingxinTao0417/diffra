@@ -5,10 +5,10 @@
 // background agent's answer reaches the parent only as model-facing notification text, so neither shows here.
 // Each subagent's log has a stream windows subscribe to while the view is open.
 import type { AgentSession, AgentSessionEvent, SessionEntry } from "@diffra-ai/cli";
-import { itemKey, type SubagentLog, type TranscriptItem } from "../shared/session.ts";
+import { itemKey, type OutputCut, type SubagentLog, type TranscriptItem } from "../shared/session.ts";
 import { Stream } from "./streams.ts";
 import { AGENT_TOOL_NAME } from "./transcript-agents.ts";
-import { contentText, endStep, field, startStep, stringField, tail } from "./transcript-steps.ts";
+import { contentText, endStep, field, outputCut, startStep, stringField, tail } from "./transcript-steps.ts";
 
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
 type AgentMessage = AgentSession["messages"][number];
@@ -100,6 +100,9 @@ export class SubagentLogs {
 					step: startStep(event.toolName, event.args, this.cwd),
 					status: "running",
 					output: "",
+					cut: null,
+					images: [],
+					approval: null,
 					startedAt: Date.now(),
 					durationMs: null,
 				});
@@ -108,7 +111,10 @@ export class SubagentLogs {
 			case "tool_execution_update": {
 				const parent = this.parentOf(event.parentToolCallId);
 				const current = parent?.log.calls.find((call) => call.id === event.toolCallId);
-				if (parent && current) this.call(parent, { ...current, output: tail(contentText(event.partialResult)) });
+				if (parent && current) {
+					const text = contentText(event.partialResult);
+					this.call(parent, { ...current, output: tail(text), cut: nestedCut(event.partialResult, text) });
+				}
 				return;
 			}
 			case "tool_execution_end":
@@ -125,12 +131,14 @@ export class SubagentLogs {
 		const parent = this.parentOf(event.parentToolCallId);
 		const current = parent?.log.calls.find((call) => call.id === event.toolCallId);
 		if (parent && current) {
-			const output = tail(contentText(event.result));
+			const text = contentText(event.result);
+			const output = tail(text);
 			this.call(parent, {
 				...current,
 				step: endStep(current.step, field(event.result, "details"), output),
 				status: event.isError ? "failed" : "done",
 				output,
+				cut: nestedCut(event.result, text),
 				durationMs: Date.now() - current.startedAt,
 			});
 		}
@@ -185,10 +193,20 @@ export class SubagentLogs {
 				step: endStep(startStep(record.name, record.arguments, this.cwd), undefined, record.error ?? ""),
 				status: record.status === "ok" ? "done" : "failed",
 				output: record.error ?? "",
+				cut: null,
+				images: [],
+				approval: null,
 				startedAt: endedAt - (record.durationMs ?? 0),
 				durationMs: record.durationMs ?? null,
 			}));
 	}
+}
+
+// What a nested call's row leaves out of its output. Its whole output opens only from the session's own steps,
+// which main finds by their ids.
+function nestedCut(result: unknown, text: string): OutputCut | null {
+	const cut = outputCut(field(result, "details"), text);
+	return cut && (cut.tool || cut.characters > 0) ? { ...cut, full: false } : null;
 }
 
 // The task an `agent` call gave (trust boundary: tool arguments come from the model).

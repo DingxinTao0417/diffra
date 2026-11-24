@@ -26,11 +26,13 @@ import {
 } from "../shared/session.ts";
 import { translate } from "../shared/strings.ts";
 import { COMMIT_MESSAGE_PROMPT } from "./commit-message.ts";
+import { ImageStore } from "./image-store.ts";
 import { ModelSettings } from "./model-settings.ts";
 import { SessionHost } from "./session-host.ts";
 import type { StreamTarget } from "./streams.ts";
 import type { Pty, SpawnPty } from "./terminal-service.ts";
 import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
+import { TranscriptMapper } from "./transcript.ts";
 
 let root: string;
 let workspace: { id: string; folder: string };
@@ -118,9 +120,10 @@ function watch(target: SessionHost, id: string) {
 
 describe("SessionHost", () => {
 	it("runs a turn with a tool call, streams it to subscribers, and settles", async () => {
+		// Answers made when they are asked for, as a provider's are: the SDK times no answer older than its request.
 		const { host, changes } = start([
-			fauxAssistantMessage([fauxToolCall("read", { path: "hello.txt" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("The file says hello."),
+			() => fauxAssistantMessage([fauxToolCall("read", { path: "hello.txt" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage("The file says hello."),
 		]);
 		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
@@ -133,19 +136,59 @@ describe("SessionHost", () => {
 		const snapshot = view.current();
 		const reply = snapshot.items.at(-1);
 		expect(snapshot.items).toEqual([
-			{ kind: "user", id: expect.any(String), text: "read hello.txt", images: 0, files: [], skill: null },
+			{
+				kind: "user",
+				id: expect.any(String),
+				text: "read hello.txt",
+				images: [],
+				files: [],
+				skill: null,
+				at: expect.any(Number),
+			},
 			{
 				kind: "tool",
 				id: expect.any(String),
 				step: { kind: "read", path: "hello.txt", lines: null },
 				status: "done",
 				output: expect.stringContaining("hello from the file"),
+				cut: null,
+				images: [],
+				approval: null,
 				startedAt: expect.any(Number),
 				durationMs: expect.any(Number),
 			},
 			{ kind: "text", id: expect.any(String), text: "The file says hello." },
-			{ kind: "actions", id: expect.any(String), entryId: expect.any(String), at: expect.any(Number) },
+			{
+				kind: "actions",
+				id: expect.any(String),
+				entryId: expect.any(String),
+				at: expect.any(Number),
+				// Two requests to the one model; the faux model counts tokens and charges nothing.
+				usage: {
+					wallMs: expect.any(Number),
+					models: [{ provider: "faux", id: "faux-1", thinking: "off", requests: 2 }],
+					tokens: expect.objectContaining({ reasoning: null, cost: 0, costReported: false }),
+					modelMs: expect.any(Number),
+					toolMs: expect.any(Number),
+					firstTokenMs: expect.any(Number),
+				},
+			},
 		]);
+		// The same sums come from the session file, but for the first token's wait, which only a live run has.
+		const live = reply?.kind === "actions" ? reply.usage : undefined;
+		expect(live?.tokens?.total).toBeGreaterThan(0);
+		const again = new TranscriptMapper({
+			t: (key, values) => translate("en", key, values),
+			cwd: workspace.folder,
+			lastReply: () => undefined,
+			images: new ImageStore(1024, () => []),
+		}).itemsFor(host.agentSession(id).sessionManager.getBranch(), [], false);
+		const stored = again.at(-1);
+		expect(stored?.kind === "actions" ? stored.usage : undefined).toEqual({
+			...live,
+			wallMs: expect.any(Number),
+			firstTokenMs: null,
+		});
 		// The reply's row forks at the reply's entry on the branch.
 		const entry = host.forkPoints(id).length === 1 && reply?.kind === "actions" ? reply.entryId : "";
 		expect(entry).not.toBe("");
@@ -297,6 +340,21 @@ describe("SessionHost", () => {
 		expect(existsSync(join(workspace.folder, "three.txt"))).toBe(true);
 		expect(view.current().approval.mode).toBe("default");
 		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+		const records = (items: TranscriptItem[]) =>
+			items.flatMap((item) => (item.kind === "tool" ? [[item.id, item.approval]] : []));
+		const expected = [
+			["w1", { subject: "one.txt", answer: { kind: "once" } }],
+			["w2", { subject: "two.txt", answer: { kind: "always" } }],
+			["w3", null],
+		];
+		expect(records(view.current().items)).toEqual(expected);
+		const again = new TranscriptMapper({
+			t: (key, values) => translate("en", key, values),
+			cwd: workspace.folder,
+			lastReply: () => undefined,
+			images: new ImageStore(1024, () => []),
+		}).itemsFor(host.agentSession(id).sessionManager.getBranch(), [], false);
+		expect(records(again)).toEqual(expected);
 	}, 30_000);
 
 	it("tells the agent the user denied a call, with the user's note", async () => {
@@ -324,6 +382,9 @@ describe("SessionHost", () => {
 			step: { kind: "write", path: "x.txt" },
 			status: "failed",
 			output: expect.stringContaining("The user said: use y.txt"),
+			cut: null,
+			images: [],
+			approval: { subject: "x.txt", answer: { kind: "deny", note: "use y.txt" } },
 			startedAt: expect.any(Number),
 			durationMs: expect.any(Number),
 		});
@@ -416,7 +477,7 @@ describe("SessionHost", () => {
 		expect(view.current().items).toContainEqual(
 			expect.objectContaining({
 				kind: "questions",
-				status: { kind: "answered", answers: [{ kind: "options", labels: ["B"] }] },
+				status: { kind: "answered", answers: [{ kind: "options", labels: ["B"] }], timedOut: null },
 			}),
 		);
 
@@ -424,6 +485,92 @@ describe("SessionHost", () => {
 		host.setApprovalMode(id, "plan");
 		host.leavePlanMode(id);
 		expect(view.current().approval.mode).toBe("auto");
+	}, 30_000);
+
+	it("answers questions nobody answered with their recommended options, and the card says so after a reload", async () => {
+		const asked = {
+			questions: [
+				{ question: "Which?", header: "Pick", options: [{ label: "A" }, { label: "B" }], recommended: 1 },
+				{ question: "Where?", header: "Place", options: [{ label: "Here" }, { label: "There" }], recommended: 0 },
+			],
+		};
+		let told = "";
+		const { host } = start(
+			[
+				fauxAssistantMessage([fauxToolCall("ask_user_question", asked, { id: "q1" })], { stopReason: "toolUse" }),
+				(context) => {
+					const result = context.messages.findLast((message) => message.role === "toolResult");
+					told = result?.role === "toolResult" ? JSON.stringify(result.content) : "";
+					return fauxAssistantMessage("Going on.");
+				},
+			],
+			approvals,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "ask me");
+		const decision = await opened(view);
+		host.answerDecision(id, decision.id, { kind: "recommended", seconds: 60 });
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Going on." }), {
+			timeout: 10_000,
+		});
+		expect(told).toContain("B");
+		const card = {
+			kind: "questions",
+			id: "q1",
+			status: {
+				kind: "answered",
+				answers: [
+					{ kind: "options", labels: ["B"] },
+					{ kind: "options", labels: ["Here"] },
+				],
+				timedOut: 60,
+			},
+		};
+		expect(view.current().items).toContainEqual(expect.objectContaining(card));
+		const again = new TranscriptMapper({
+			t: (key, values) => translate("en", key, values),
+			cwd: workspace.folder,
+			lastReply: () => undefined,
+			images: new ImageStore(1024, () => []),
+		}).itemsFor(host.agentSession(id).sessionManager.getBranch(), [], false);
+		expect(again).toContainEqual(expect.objectContaining(card));
+	}, 30_000);
+
+	it("takes a lone queued message back to edit, removes it or steers with it, and takes several back only together", async () => {
+		const { host } = start(
+			[fauxAssistantMessage(SLOW), fauxAssistantMessage("Steered."), fauxAssistantMessage("After.")],
+			[],
+			fauxProvider({ tokensPerSecond: 60 }),
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "start");
+		await vi.waitFor(() => expect(view.current().running).toBe(true));
+		const waits = (...followUp: string[]) =>
+			vi.waitFor(() => expect(view.current().queue).toEqual({ steering: [], followUp }));
+		host.followUp(id, "draft");
+		await waits("draft");
+		expect(host.takeQueue(id, { kind: "edit", steer: false, text: "draft" })).toEqual(["draft"]);
+		expect(view.current().queue).toEqual({ steering: [], followUp: [] });
+		host.followUp(id, "never mind");
+		await waits("never mind");
+		expect(host.takeQueue(id, { kind: "remove", steer: false, text: "never mind" })).toEqual([]);
+		host.followUp(id, "one");
+		host.followUp(id, "two");
+		await waits("one", "two");
+		// The SDK clears its queue only whole: one of two cannot come off alone.
+		expect(() => host.takeQueue(id, { kind: "edit", steer: false, text: "one" })).toThrow("The queue changed");
+		expect(view.current().queue.followUp).toEqual(["one", "two"]);
+		expect(host.takeQueue(id, { kind: "take-all" })).toEqual(["one", "two"]);
+		host.followUp(id, "now please");
+		await waits("now please");
+		expect(() => host.takeQueue(id, { kind: "send-now", steer: false, text: "something else" })).toThrow();
+		expect(host.takeQueue(id, { kind: "send-now", steer: false, text: "now please" })).toEqual([]);
+		await vi.waitFor(() => expect(view.current().queue).toEqual({ steering: ["now please"], followUp: [] }));
+		await vi.waitFor(() => expect(host.list()[0]?.state).toBe("idle"), { timeout: 20_000 });
+		const users = shown(view.current()).filter((item) => item.kind === "user");
+		expect(users.map((item) => item.text)).toEqual(["start", "now please"]);
 	}, 30_000);
 
 	it("offers Full access only in a trusted project", async () => {
@@ -551,6 +698,16 @@ describe("SessionHost turns, compaction and messages", () => {
 		});
 		expect(readFileSync(file, "utf8")).toBe("farewell from the file");
 
+		expect(host.undoPreview(id, first.turnId)).toEqual({
+			files: [{ path: "hello.txt", kind: "modified", blocked: "later-turn" }],
+			commands: [],
+			refusal: "blocked",
+		});
+		expect(host.undoPreview(id, second.turnId)).toEqual({
+			files: [{ path: "hello.txt", kind: "modified", blocked: null }],
+			commands: [],
+			refusal: null,
+		});
 		expect(await host.undoTurn(id, first.turnId)).toEqual({
 			kind: "refused",
 			reason: "later-turn",
@@ -566,6 +723,7 @@ describe("SessionHost turns, compaction and messages", () => {
 		expect(await host.undoTurn(id, second.turnId)).toEqual({ kind: "undone" });
 		expect(await host.undoTurn(id, first.turnId)).toEqual({ kind: "undone" });
 		expect(readFileSync(file, "utf8")).toBe("hello from the file");
+		expect(host.undoPreview(id, first.turnId).refusal).toBe("already-undone");
 		expect(view.current().items.filter((item) => item.kind === "turn_files")).toMatchObject([
 			{ undone: true },
 			{ undone: true },
@@ -682,11 +840,43 @@ describe("SessionHost turns, compaction and messages", () => {
 			kind: "user",
 			id: expect.any(String),
 			text: "What is this?",
-			images: 1,
+			images: [{ id: expect.stringMatching(/^u:0:/), mimeType: "image/png", bytes: expect.any(Number) }],
 			files: ["dot.png"],
 			skill: null,
+			at: expect.any(Number),
 		});
+		const attached = view.current().items[0];
+		const imageId = attached?.kind === "user" ? (attached.images[0]?.id ?? "") : "";
+		expect(host.image(id, imageId)).toMatchObject({ mimeType: "image/png", data: expect.any(String) });
+		expect(() => host.image(id, "u:0:1")).toThrow("This image is no longer available.");
+		expect(JSON.stringify(view.events)).not.toContain(PIXEL);
 	});
+
+	it("names the images a tool returned on its step, and gives them by id, also from the session file", async () => {
+		writeFileSync(join(workspace.folder, "dot.png"), Buffer.from(PIXEL, "base64"));
+		const { host } = start([
+			fauxAssistantMessage([fauxToolCall("read", { path: "dot.png" }, { id: "r1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("A dot."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "look at dot.png");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "A dot." }), {
+			timeout: 10_000,
+		});
+		const step = view.current().items.find((item) => item.kind === "tool");
+		expect(step).toMatchObject({ id: "r1", images: [{ id: "t:0:r1", mimeType: "image/png" }] });
+		expect(host.image(id, "t:0:r1")).toMatchObject({ mimeType: "image/png" });
+		const file = host.list()[0]?.file;
+		if (!file) throw new Error("No session file.");
+		await host.close(id);
+		const reopened = await host.open(file, workspace.id);
+		const again = watch(host, reopened)
+			.current()
+			.items.find((item) => item.kind === "tool");
+		expect(again).toMatchObject({ id: "r1", images: [{ id: "t:0:r1", mimeType: "image/png" }] });
+		expect(host.image(reopened, "t:0:r1")).toMatchObject({ mimeType: "image/png" });
+	}, 30_000);
 
 	it("lists the session's commands: its extensions' commands and prompt templates", async () => {
 		mkdirSync(join(root, "agent", "prompts"), { recursive: true });
@@ -758,6 +948,33 @@ describe("SessionHost models", () => {
 		await expect(host.setModel(id, { provider: "faux", id: "nope" })).rejects.toThrow("No model faux/nope");
 	});
 
+	it("marks a model or thinking change in the conversation once it began, live as from the session file", async () => {
+		const host = startWithModels();
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		const notices = (snapshot: SessionSnapshot) =>
+			snapshot.items.flatMap((item) => (item.kind === "notice" ? [item.text] : []));
+		// Before the first message the session only gets the model it starts with.
+		await host.setModel(id, { provider: "faux", id: "faux-think" });
+		host.applyThinking(id, { provider: "faux", id: "faux-think" }, "high");
+		expect(view.current().items).toEqual([]);
+		host.prompt(id, "hello");
+		await vi.waitFor(() => expect(view.current().items.at(-1)).toMatchObject({ kind: "actions" }), {
+			timeout: 10_000,
+		});
+		host.applyThinking(id, { provider: "faux", id: "faux-think" }, "low");
+		// The level follows the model: one that does not think runs at Off.
+		await host.setModel(id, { provider: "faux", id: "faux-1" });
+		const changes = ["Thinking level: High → Low", "Model changed: faux-think → faux-1", "Thinking level: Low → Off"];
+		expect(notices(view.current())).toEqual(changes);
+		expect(view.current().items.at(-1)).toMatchObject({ kind: "notice", level: "info" });
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+		const file = host.list()[0]?.file;
+		if (!file) throw new Error("No session file.");
+		await host.close(id);
+		expect(notices(watch(host, await host.open(file, workspace.id)).initial)).toEqual(changes);
+	});
+
 	it("starts a session with the model picked for it", async () => {
 		const host = startWithModels();
 		const id = await host.create(workspace.id, workspace.folder, { provider: "faux", id: "faux-think" });
@@ -790,6 +1007,66 @@ describe("SessionHost models", () => {
 		await host.reloadSettings();
 		await host.setModel(id, { provider: "faux", id: "faux-think" });
 		expect(watch(host, id).current().thinking).toBe("low");
+	});
+});
+
+describe("SessionHost step output", () => {
+	it("gives the file the SDK kept a step's whole output in, by the step's id, and no other path", async () => {
+		// Where the SDK writes the output it cut (output-files.ts): the system's temporary folder.
+		const kept = join(tmpdir(), "diffra-bash-0123456789abcdef.log");
+		writeFileSync(kept, "all of it");
+		const truncation = { truncated: true, truncatedBy: "lines", totalLines: 3000, outputLines: 2000 };
+		const tools: InlineExtension = (diffra) => {
+			const register = (name: string, fullOutputPath: string) =>
+				diffra.registerTool({
+					name,
+					label: name,
+					description: "Prints a lot",
+					parameters: Type.Object({}),
+					execute: async () => ({
+						content: [{ type: "text", text: "the end" }],
+						details: { truncation, fullOutputPath },
+					}),
+				});
+			register("kept_output", kept);
+			// A result can name any path, and so can a session file from elsewhere.
+			register("forged_output", join(workspace.folder, "hello.txt"));
+		};
+		try {
+			const { host } = start(
+				[
+					fauxAssistantMessage(
+						[fauxToolCall("kept_output", {}, { id: "k1" }), fauxToolCall("forged_output", {}, { id: "f1" })],
+						{ stopReason: "toolUse" },
+					),
+					fauxAssistantMessage("Done."),
+				],
+				[tools],
+			);
+			const id = await host.create(workspace.id, workspace.folder);
+			const view = watch(host, id);
+			host.prompt(id, "print");
+			await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Done." }), {
+				timeout: 10_000,
+			});
+			const cut = { tool: { unit: "lines", hidden: 1000, total: 3000 }, characters: 0, full: true };
+			expect(view.current().items).toMatchObject([
+				{ kind: "user" },
+				{ kind: "tool", id: "k1", status: "done", cut },
+				{ kind: "tool", id: "f1", status: "done", cut },
+				{ kind: "text" },
+				{ kind: "actions" },
+			]);
+			// The snapshot says only that a file exists: no path crosses to a window.
+			expect(JSON.stringify(view.current())).not.toContain("0123456789abcdef");
+			expect(host.stepOutput(id, "k1")).toBe(kept);
+			expect(() => host.stepOutput(id, "f1")).toThrow("This step has no full output.");
+			expect(() => host.stepOutput(id, "nope")).toThrow("This step has no full output.");
+			rmSync(kept);
+			expect(() => host.stepOutput(id, "k1")).toThrow("The full output is no longer on disk.");
+		} finally {
+			rmSync(kept, { force: true });
+		}
 	});
 });
 

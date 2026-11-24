@@ -12,6 +12,7 @@
 // the desktop cannot host) and the MCP tools they registered are read here for the settings pages. The session tree
 // (labels, moving to another point with a branch summary), the goal (`/goal`, followed through its status line) and
 // loops (`/loop`) go through what the SDK and the CLI's extensions offer hosts.
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type AgentSession,
@@ -49,10 +50,12 @@ import type {
 	DecisionAnswer,
 	ForkPoint,
 	ImageAttachment,
+	QueueAction,
 	SessionDetails,
 	SessionState,
 	SlashCommand,
 	TreeNavigation,
+	UndoPreview,
 	UndoResult,
 } from "../shared/ipc.ts";
 import { type LoopSchedule, type LoopsState, loopMaxAgeDays, loopMessage, readLoopCommand } from "../shared/loops.ts";
@@ -72,6 +75,7 @@ import type { StringKey } from "../shared/strings.ts";
 import type { ShellChoice, ShellKind } from "../shared/terminals.ts";
 import type { BrowserService, BrowserSessionContext } from "./browser-service.ts";
 import { draftCommitMessage } from "./commit-message.ts";
+import { DECISION_ENTRY, type DecisionData } from "./decision-records.ts";
 import { DecisionQueue, type DecisionSpec } from "./decisions.ts";
 import { desktopTools } from "./desktop-tools.ts";
 import { DevServers } from "./dev-servers.ts";
@@ -79,6 +83,7 @@ import { EDITOR_TARGET_VARIABLE, type EditorLaunch, editorShellLine } from "./ed
 import { FileIndex } from "./file-index.ts";
 import { FileService } from "./file-service.ts";
 import type { ChangeForMessage, TreeStatus } from "./git-service.ts";
+import { type ImageData, ImageStore } from "./image-store.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
 import { closeTab, newPanel, openTab, popPanel, seeTab, showTab, syncTabs, togglePanel } from "./panel.ts";
@@ -94,8 +99,9 @@ import { SubagentLogs } from "./subagents.ts";
 import { type RunResult, type SpawnPty, spawnPty, TerminalService } from "./terminal-service.ts";
 import { findShells } from "./terminal-shells.ts";
 import { TranscriptMapper } from "./transcript.ts";
-import { shortPath } from "./transcript-steps.ts";
+import { isOutputFile, shortPath } from "./transcript-steps.ts";
 import { createDesktopUIContext } from "./ui-bridge.ts";
+import { undoPreview } from "./undo-preview.ts";
 
 export interface SessionHostOptions {
 	/** Looks up the strings main writes into transcripts, in the interface language. */
@@ -350,6 +356,37 @@ export class SessionHost {
 		return { kind: "refused", reason: result.reason, paths: result.paths.map((path) => shortPath(path, cwd)) };
 	}
 
+	/**
+	 * What undoing a turn would restore, what it cannot and why, and the commands whose changes it does not track,
+	 * as far as the SDK tells before anything is written.
+	 */
+	undoPreview(id: string, turnId: string): UndoPreview {
+		const session = this.require(id).session;
+		return undoPreview(
+			session.getTurnFileChanges(),
+			turnId,
+			session.sessionManager.getBranch(),
+			session.sessionManager.getCwd(),
+			session.isStreaming,
+		);
+	}
+
+	/** An image of a session's conversation, by the id its item carries. */
+	image(id: string, imageId: string): ImageData {
+		const image = this.require(id).images.get(imageId);
+		if (!image) throw new Error(this.options.t("image.gone"));
+		return image;
+	}
+
+	/**
+	 * Takes messages off a session's queue and returns the texts that go back into the box: one to edit, remove or
+	 * send now as steering, or all of them. The SDK clears its queue only as a whole, so one message comes off alone
+	 * only while it is the only one waiting.
+	 */
+	takeQueue(id: string, action: QueueAction): string[] {
+		return this.require(id).takeQueue(action);
+	}
+
 	/** The absolute path of a file a turn changed, given as the transcript shows it. */
 	turnFile(id: string, turnId: string, path: string): string {
 		const session = this.require(id).session;
@@ -360,6 +397,18 @@ export class SessionHost {
 			?.files.find((changed) => shortPath(changed.path, cwd) === path);
 		if (!file) throw new Error(`The turn changed no file ${path}.`);
 		return file.path;
+	}
+
+	/**
+	 * The file the SDK kept a step's whole output in, by the step's id, as the step's result named it. A session
+	 * file from elsewhere can name any path there, so only the SDK's own output files are given.
+	 */
+	stepOutput(id: string, stepId: string): string {
+		const file = this.require(id).fullOutput(stepId);
+		if (file === undefined || !isOutputFile(file)) throw new Error("This step has no full output.");
+		// The SDK writes them to the system's temporary folder, which the system clears.
+		if (!existsSync(file)) throw new Error(this.options.t("step.fullOutputGone"));
+		return file;
 	}
 
 	/** The files the latest turn that changed files (and was not undone) changed, as absolute paths. */
@@ -877,6 +926,8 @@ class HostedSession {
 	readonly browser: BrowserService | undefined;
 	subagents: SubagentLogs;
 	side: SideTask | undefined;
+	// The images of the session's conversation; another session the runtime moves to gets its own.
+	images: ImageStore;
 	private readonly workspaceId: string;
 	private readonly options: SessionHostOptions;
 	private readonly onMoved: (from: string, to: string) => void;
@@ -931,6 +982,7 @@ class HostedSession {
 		this.options = options;
 		this.onMoved = onMoved;
 		this.id = runtime.session.sessionId;
+		this.images = this.createImages();
 		this.mapper = this.createMapper();
 		this.subagents = new SubagentLogs(this.id, this.session.sessionManager.getCwd());
 		this.decisions = new DecisionQueue((change) => {
@@ -1051,6 +1103,7 @@ class HostedSession {
 				},
 				widget: (key, lines) => this.publish(this.displays.setWidget(key, lines)),
 				unsupported: (what, key) => this.addProblem({ kind: "desktop", what, key }),
+				decided: (decision) => this.decided(decision),
 			}),
 			mode: "desktop",
 			commandContextActions: {
@@ -1115,12 +1168,21 @@ class HostedSession {
 		this.reportDiagnostics();
 	}
 
-	/** Tells windows the session's model or thinking level when either changed. */
+	/**
+	 * Tells windows the session's model or thinking level when either changed. Once the conversation began, a line
+	 * in it says what changed, as the entries the SDK wrote do when the session is read from its file.
+	 */
 	publishModel(): void {
 		const { model, thinking } = this.modelState();
 		const shown = this.snapshot.model;
-		if (shown?.provider === model?.provider && shown?.id === model?.id && this.snapshot.thinking === thinking) return;
+		const before = this.snapshot.thinking;
+		const sameModel = shown?.provider === model?.provider && shown?.id === model?.id;
+		if (sameModel && before === thinking) return;
 		this.publish({ kind: "model", model, thinking });
+		if (this.snapshot.items.some((item) => item.kind === "user")) {
+			if (!sameModel && shown && model) this.publish(this.mapper.modelChange(shown, model));
+			if (before !== thinking) this.publish(this.mapper.thinkingChange(before, thinking));
+		}
 		this.publishUsage();
 	}
 
@@ -1241,9 +1303,14 @@ class HostedSession {
 		return this.mapper.fileOfPlan(planId);
 	}
 
+	/** The file the SDK kept a step's whole output in. */
+	fullOutput(stepId: string): string | undefined {
+		return this.mapper.fullOutput(stepId);
+	}
+
 	/** The side task, created (not started) when a window first follows it or asks it something. */
 	sideTask(): SideTask {
-		this.side ??= new SideTask(this.id, this.session, this.options.t);
+		this.side ??= new SideTask(this.id, this.session, this.options.t, this.images);
 		return this.side;
 	}
 
@@ -1372,6 +1439,27 @@ class HostedSession {
 			});
 	}
 
+	/** Takes messages off the queue and returns the texts that go back into the box (SessionHost.takeQueue). */
+	takeQueue(action: QueueAction): string[] {
+		const session = this.session;
+		if (action.kind === "take-all") {
+			const { steering, followUp } = session.clearQueue();
+			const held = this.held.splice(0).map((message) => message.text);
+			this.publish({ kind: "queue", queue: this.queueState() });
+			return [...steering, ...followUp, ...held];
+		}
+		const steering = session.getSteeringMessages();
+		const followUp = session.getFollowUpMessages();
+		const alone = steering.length + followUp.length === 1 && this.held.length === 0;
+		const waiting = steering[0] ?? followUp[0];
+		if (!alone || waiting !== action.text || (steering.length === 1) !== action.steer) {
+			throw new Error(this.options.t("queue.notAlone"));
+		}
+		session.clearQueue();
+		if (action.kind === "send-now") this.send(action.text, [], "steer");
+		return action.kind === "edit" ? [action.text] : [];
+	}
+
 	/** Moves the session to another point of its tree; a run that goes on stops first, as in the CLI. */
 	async navigateTree(entryId: string, summary: { instructions: string | null } | null): Promise<TreeNavigation> {
 		const session = this.session;
@@ -1443,6 +1531,7 @@ class HostedSession {
 			const previous = this.stream;
 			const from = this.id;
 			this.id = id;
+			this.images = this.createImages();
 			this.mapper = this.createMapper();
 			this.subagents = new SubagentLogs(id, this.session.sessionManager.getCwd());
 			this.comments = [];
@@ -1527,6 +1616,21 @@ class HostedSession {
 		this.publish(this.mapper.notice(level, text));
 	}
 
+	// What the user decided goes into the session file, so the line is there when the session opens again, and into
+	// the conversation now. A failed write loses the line for later only: the decision itself went through.
+	private decided(decision: DecisionData): void {
+		try {
+			this.session.sessionManager.appendCustomEntry(DECISION_ENTRY, decision);
+		} catch (error) {
+			console.error(`Session ${this.id} could not record a decision`, error);
+		}
+		for (const event of this.mapper.decided(decision)) this.publish(event);
+	}
+
+	private createImages(): ImageStore {
+		return new ImageStore(IMAGE_LIMIT, () => this.session.sessionManager.getEntries());
+	}
+
 	// The same problem twice is listed once; at most PROBLEM_LIMIT are kept.
 	private addProblem(problem: ExtensionIssue): void {
 		const key = JSON.stringify(problem);
@@ -1538,6 +1642,7 @@ class HostedSession {
 		return new TranscriptMapper({
 			t: this.options.t,
 			cwd: this.session.sessionManager.getCwd(),
+			images: this.images,
 			lastReply: () => {
 				const branch = this.session.sessionManager.getBranch();
 				for (let index = branch.length - 1; index >= 0; index -= 1) {
@@ -1630,6 +1735,8 @@ class HostedSession {
 			items,
 			running: session.isStreaming,
 			activity: { kind: session.isCompacting ? "compacting" : "idle" },
+			// The mapper starts over with the items; the run's next event says what it does.
+			runActivity: { kind: "none" },
 			queue: this.queueState(),
 			...this.modelState(),
 			decisions: this.decisions.list(),
@@ -1737,6 +1844,8 @@ class HostedSession {
 
 // Handler errors and unsupported UI calls one session keeps for the issues list.
 const PROBLEM_LIMIT = 20;
+// The images of a session's conversation kept in memory, in base64 characters; older ones are read again when asked.
+const IMAGE_LIMIT = 48 * 1024 * 1024;
 
 // The goals extension's status key, and the cron extension's tools that schedule loops.
 const GOAL_STATUS = "goal";

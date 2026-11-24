@@ -1,6 +1,7 @@
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { endStep, startStep } from "./transcript-steps.ts";
+import { callTarget, endStep, fullOutputPath, isOutputFile, outputCut, startStep } from "./transcript-steps.ts";
 
 const CWD = resolve("/work/project");
 
@@ -214,5 +215,84 @@ describe("endStep", () => {
 		const run = { kind: "terminal-run", tab: null, command: "npm run dev" } as const;
 		expect(endStep(run, { tab: "bash 2", end: "timeout" }, "")).toEqual({ ...run, tab: "bash 2" });
 		expect(endStep(run, undefined, "")).toEqual(run);
+	});
+});
+
+describe("outputCut", () => {
+	// What the SDK's tools put in their details when they cut their output (truncate.ts in the SDK).
+	const truncation = (fields: Record<string, number>) => ({
+		truncation: { truncated: true, truncatedBy: "lines", lastLinePartial: false, ...fields },
+	});
+
+	it("is nothing for an output the row shows in full", () => {
+		expect(outputCut(undefined, "short")).toBeNull();
+		expect(outputCut({ truncation: { truncated: false, totalLines: 3, outputLines: 3 } }, "a\nb\nc")).toBeNull();
+		expect(outputCut({ patch: "@@" }, "x".repeat(8000))).toBeNull();
+	});
+
+	it("says how many lines the tool left out, from the SDK's truncation details", () => {
+		const details = truncation({ totalLines: 12_345, outputLines: 2000, totalBytes: 90_000, outputBytes: 7000 });
+		expect(outputCut(details, "x".repeat(7000))).toEqual({
+			tool: { unit: "lines", hidden: 10_345, total: 12_345 },
+			characters: 0,
+			full: false,
+		});
+	});
+
+	it("says how many bytes of one over-long line the tool left out", () => {
+		const details = truncation({ totalLines: 1, outputLines: 1, totalBytes: 200_000, outputBytes: 51_200 });
+		expect(outputCut(details, "short")?.tool).toEqual({ unit: "bytes", hidden: 148_800, total: 200_000 });
+	});
+
+	it("says how many characters the row's own limit leaves out, and both cuts when both happened", () => {
+		expect(outputCut(undefined, "x".repeat(8001))).toEqual({ tool: null, characters: 1, full: false });
+		const details = {
+			...truncation({ totalLines: 3000, outputLines: 2000, totalBytes: 14_000, outputBytes: 9900 }),
+			fullOutputPath: join(tmpdir(), "diffra-bash-0123456789abcdef.log"),
+		};
+		expect(outputCut(details, "x".repeat(9900))).toEqual({
+			tool: { unit: "lines", hidden: 1000, total: 3000 },
+			characters: 1900,
+			full: true,
+		});
+	});
+
+	it("knows the SDK kept the whole output in a file even when it does not say how much it cut", () => {
+		expect(outputCut({ server: "db", tool: "query", fullOutputPath: "/tmp/x.txt" }, "rows")).toEqual({
+			tool: null,
+			characters: 0,
+			full: true,
+		});
+		expect(fullOutputPath({ fullOutputPath: "/tmp/x.txt" })).toBe("/tmp/x.txt");
+		expect(fullOutputPath({ fullOutputPath: 3 })).toBeUndefined();
+		expect(fullOutputPath(undefined)).toBeUndefined();
+	});
+});
+
+describe("isOutputFile", () => {
+	it("takes the SDK's output files in the system's temporary folder and nothing else", () => {
+		expect(isOutputFile(join(tmpdir(), "diffra-bash-0123456789abcdef.log"))).toBe(true);
+		expect(isOutputFile(join(tmpdir(), "diffra-mcp-0123456789abcdef.txt"))).toBe(true);
+		expect(isOutputFile(join(tmpdir(), "diffra-web-fetch-0123456789abcdef.txt"))).toBe(true);
+		// A session file from elsewhere can name any path as a step's full output.
+		expect(isOutputFile(join(tmpdir(), "diffra-bash-0123456789abcdef.exe"))).toBe(false);
+		expect(isOutputFile(join(tmpdir(), "notes.txt"))).toBe(false);
+		expect(isOutputFile(join(tmpdir(), "nested", "diffra-bash-0123456789abcdef.log"))).toBe(false);
+		expect(isOutputFile(join(CWD, "diffra-bash-0123456789abcdef.log"))).toBe(false);
+		expect(isOutputFile(join(tmpdir(), "..", "diffra-bash-0123456789abcdef.log"))).toBe(false);
+	});
+});
+
+describe("callTarget", () => {
+	it("names what a call works on as soon as the arguments written so far say", () => {
+		expect(callTarget({}, CWD)).toBe("");
+		expect(callTarget({ path: "" }, CWD)).toBe("");
+		expect(callTarget({ path: join(CWD, "src", "a") }, CWD)).toBe("src/a");
+		expect(callTarget({ path: join(CWD, "src", "a.ts"), content: "x".repeat(50_000) }, CWD)).toBe("src/a.ts");
+		expect(callTarget({ file_path: resolve("/other/b.ts") }, CWD)).toBe(resolve("/other/b.ts"));
+		expect(callTarget({ command: "npm test\n--watch" }, CWD)).toBe("npm test");
+		expect(callTarget({ pattern: "TODO" }, CWD)).toBe("TODO");
+		expect(callTarget({ count: 3 }, CWD)).toBe("");
+		expect(callTarget(undefined, CWD)).toBe("");
 	});
 });

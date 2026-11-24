@@ -27,12 +27,17 @@ export function startCard(id: string, toolName: string, args: unknown): CardItem
 	return undefined;
 }
 
-/** The card once its call returned `details`, or undefined when they do not say how it ended. */
-export function endCard(card: CardItem, details: unknown): CardItem | undefined {
+/**
+ * The card once its call returned `details`, or undefined when they do not say how it ended. `timedOut` is the
+ * countdown's seconds when questions were answered with their recommended options because nobody answered.
+ */
+export function endCard(card: CardItem, details: unknown, timedOut: number | null): CardItem | undefined {
 	if (card.kind === "questions") {
 		if (!questionsDetails.Check(details)) return undefined;
 		if (!details.answered) return { ...card, status: { kind: "dismissed" } };
-		return details.answers ? { ...card, status: { kind: "answered", answers: details.answers } } : undefined;
+		return details.answers
+			? { ...card, status: { kind: "answered", answers: details.answers, timedOut } }
+			: undefined;
 	}
 	if (!planDetails.Check(details)) return undefined;
 	return {

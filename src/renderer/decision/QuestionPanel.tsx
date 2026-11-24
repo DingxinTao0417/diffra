@@ -1,18 +1,31 @@
 // The agent's questions, one page each, in the message box's place. An option picks on click (or with its
 // number key) and moves on; a multi-select question collects options until Next. The user may answer in
-// their own words or have no preference; the last answer sends them all.
-import { type KeyboardEvent, useState } from "react";
+// their own words or have no preference; the last answer sends them all. The option the agent recommends is
+// marked. When every question has one, a countdown (Settings › General) answers with them unless the user takes
+// their time; it pauses while the panel has the focus or the pointer, and stops once the user starts answering.
+import { Timer } from "lucide-react";
+import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
 import type { Decision, QuestionAnswer } from "../../shared/decisions.ts";
 import { useT } from "../i18n.tsx";
+import { useDesktopSettings } from "../streams.ts";
 import type { DecisionProps } from "./DecisionArea.tsx";
 
 export function QuestionPanel({ decision, badges, answer }: DecisionProps<Extract<Decision, { kind: "questions" }>>) {
 	const t = useT();
+	const settings = useDesktopSettings();
 	const questions = decision.questions;
 	const [page, setPage] = useState(0);
 	const [answers, setAnswers] = useState<Array<QuestionAnswer | null>>(() => questions.map(() => null));
 	const [picked, setPicked] = useState<string[]>([]);
 	const [own, setOwn] = useState("");
+	// The countdown is armed while every question has a recommended option, the setting allows it and the user
+	// did not take their time.
+	const [patient, setPatient] = useState(false);
+	const timeout = settings?.questionTimeout ?? "off";
+	const seconds = timeout === "off" ? null : Number(timeout);
+	const started = answers.some((entry) => entry !== null) || picked.length > 0 || own.trim() !== "";
+	const armed = seconds !== null && !patient && !started && questions.every((entry) => entry.recommended !== null);
+	const left = useCountdown(armed ? seconds : null, () => answer({ kind: "recommended", seconds: seconds ?? 0 }));
 	const question = questions[page];
 
 	if (!question) return null;
@@ -47,7 +60,13 @@ export function QuestionPanel({ decision, badges, answer }: DecisionProps<Extrac
 		question.multiSelect ? picked.includes(label) : current?.kind === "options" && current.labels.includes(label);
 
 	return (
-		<section className="dock" aria-label={question.question}>
+		<section
+			ref={left.panel}
+			className="dock"
+			aria-label={question.question}
+			onPointerEnter={() => left.hover(true)}
+			onPointerLeave={() => left.hover(false)}
+		>
 			<div className="dock-h">
 				<span className="badge">{question.header}</span>
 				<span>{question.question}</span>
@@ -87,7 +106,8 @@ export function QuestionPanel({ decision, badges, answer }: DecisionProps<Extrac
 						key={option.label}
 						className={chosen(option.label) ? "aopt on" : "aopt"}
 						aria-pressed={chosen(option.label)}
-						data-autofocus={index === 0 ? true : undefined}
+						// While the countdown runs the focus stays outside, so that it runs until the user comes to the panel.
+						data-autofocus={index === 0 && !armed ? true : undefined}
 						onClick={() => choose(option.label)}
 					>
 						{question.multiSelect ? (
@@ -127,6 +147,19 @@ export function QuestionPanel({ decision, badges, answer }: DecisionProps<Extrac
 					</button>
 				</div>
 			</div>
+			{armed && left.seconds !== null && (
+				<div className="dock-f countdown">
+					<Timer size={13} strokeWidth={1.8} aria-hidden="true" />
+					<span className="xs grow" aria-live="off">
+						{left.paused
+							? t("questions.countdownPaused", { seconds: String(left.seconds) })
+							: t("questions.countdown", { seconds: String(left.seconds) })}
+					</span>
+					<button type="button" className="btn ghost sm" onClick={() => setPatient(true)}>
+						{t("questions.takeTime")}
+					</button>
+				</div>
+			)}
 			{question.multiSelect && (
 				<div className="dock-f">
 					<span className="xs faint grow">{t("questions.multi")}</span>
@@ -144,4 +177,69 @@ export function QuestionPanel({ decision, badges, answer }: DecisionProps<Extrac
 			)}
 		</section>
 	);
+}
+
+// The countdown ticks this often.
+const TICK_MS = 250;
+
+/**
+ * Counts `seconds` down while set and while the panel has neither the focus nor the pointer, then calls `done` once.
+ * Gives the panel's ref, what the pointer does over it, the whole seconds left (null while unset) and whether it waits.
+ */
+function useCountdown(
+	seconds: number | null,
+	done: () => void,
+): {
+	panel: RefObject<HTMLElement | null>;
+	hover: (over: boolean) => void;
+	seconds: number | null;
+	paused: boolean;
+} {
+	const panel = useRef<HTMLElement | null>(null);
+	const finish = useRef(done);
+	finish.current = done;
+	const [over, setOver] = useState(false);
+	const [focused, setFocused] = useState(false);
+	const [left, setLeft] = useState<number | null>(seconds === null ? null : seconds * 1000);
+	const paused = over || focused;
+
+	useEffect(() => setLeft(seconds === null ? null : seconds * 1000), [seconds]);
+
+	// Where the focus goes: the element focused, or, as focus leaves one, the element it goes to (none for the page).
+	useEffect(() => {
+		const inside = (target: EventTarget | null) => target instanceof Node && panel.current?.contains(target) === true;
+		const onFocusIn = (event: FocusEvent) => setFocused(inside(event.target));
+		const onFocusOut = (event: FocusEvent) => setFocused(inside(event.relatedTarget));
+		document.addEventListener("focusin", onFocusIn);
+		document.addEventListener("focusout", onFocusOut);
+		setFocused(inside(document.activeElement));
+		return () => {
+			document.removeEventListener("focusin", onFocusIn);
+			document.removeEventListener("focusout", onFocusOut);
+		};
+	}, []);
+
+	useEffect(() => {
+		if (seconds === null || paused) return;
+		let last = Date.now();
+		const timer = setInterval(() => {
+			const now = Date.now();
+			const elapsed = now - last;
+			last = now;
+			setLeft((current) => (current === null ? null : Math.max(0, current - elapsed)));
+		}, TICK_MS);
+		return () => clearInterval(timer);
+	}, [seconds, paused]);
+
+	const ended = left === 0 && seconds !== null;
+	useEffect(() => {
+		if (ended) finish.current();
+	}, [ended]);
+
+	return {
+		panel,
+		hover: setOver,
+		seconds: left === null ? null : Math.ceil(left / 1000),
+		paused,
+	};
 }

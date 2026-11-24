@@ -115,7 +115,7 @@ test("terminal_run asks in Ask mode and runs in a tab Diffra opens behind the pa
 	const terminalTab = tabs(page).getByRole("tab", { name: /^\S+ 1/ });
 	await expect(tabs(page).getByRole("tab", { name: "Side task" })).toHaveAttribute("aria-selected", "true");
 	await expect(terminalTab.getByRole("img", { name: "Started by Diffra" })).toBeVisible();
-	await transcript(page).getByRole("button", { name: "Ran 1 tool" }).click();
+	await transcript(page).getByRole("button", { name: "Ran 1 command" }).click();
 	await expect(transcript(page).getByRole("button", { name: /^Command\s*in \S+ 1\s*echo from-diffra/ })).toBeVisible();
 	await terminalTab.click();
 	const tab = tabs(page).getByRole("tab", { selected: true });

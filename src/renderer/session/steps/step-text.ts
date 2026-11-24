@@ -1,6 +1,7 @@
 // How a tool step reads in its row: a label ("Read", "Command") instead of the tool's name, the files it works
 // on as tags, the rest of its arguments as one faint line, and what its result adds: the lines an edit
-// changed, how a command ended, why a call failed.
+// changed, how a command ended, why a call failed, how long it took. And how a finished group of steps reads as
+// one line: what it did, counted by kind of work.
 import type { BrowserAction, TranscriptItem } from "../../../shared/session.ts";
 import type { StringKey } from "../../../shared/strings.ts";
 import { duration } from "../../time.ts";
@@ -59,8 +60,6 @@ export function stepText(tool: ToolItem, t: Translate): StepText {
 				text.warning = true;
 			} else if (step.outcome?.kind === "exit" && step.outcome.code !== 0) {
 				text.facts.push({ text: t("step.exit", { code: String(step.outcome.code) }), tone: "err" });
-			} else if (tool.status === "done" && tool.durationMs !== null) {
-				text.facts.push({ text: duration(tool.durationMs, t), tone: "faint" });
 			}
 			break;
 		case "search":
@@ -133,7 +132,79 @@ export function stepText(tool: ToolItem, t: Translate): StepText {
 	}
 	// A failed command says how it ended; other failed calls show the first line of their error.
 	if (tool.status === "failed" && step.kind !== "command") text.error = firstLine(tool.output) || null;
+	// A finished step says how long it took once that is a second; a command that ended well says so however quick
+	// it was, and one that ran out of time already names its limit.
+	const quickCommand = step.kind === "command" && tool.status === "done" && text.facts.length === 0;
+	if (tool.status !== "running" && tool.durationMs !== null && !text.warning) {
+		if (tool.durationMs >= 1000 || quickCommand)
+			text.facts.push({ text: duration(tool.durationMs, t), tone: "faint" });
+	}
 	return text;
+}
+
+/**
+ * What a finished group of steps did, by kind of work in the order each first occurred: "Read 3 files, searched 2
+ * times, ran 1 command, edited 2 files". Reading and editing count files, the others calls.
+ */
+export function groupSummary(tools: ToolItem[], t: Translate): string {
+	const counts = new Map<Work, Set<string>>();
+	for (const tool of tools) {
+		const { work, subject } = workOf(tool);
+		const subjects = counts.get(work) ?? new Set<string>();
+		subjects.add(subject);
+		counts.set(work, subjects);
+	}
+	const parts = [...counts].map(([work, subjects]) =>
+		subjects.size === 1 ? t(WORK_KEYS[work].one) : t(WORK_KEYS[work].many, { count: String(subjects.size) }),
+	);
+	const summary = parts.join(t("transcript.listSeparator"));
+	// The parts read as the middle of a sentence; the first one starts it.
+	return summary.charAt(0).toUpperCase() + summary.slice(1);
+}
+
+type Work = "read" | "search" | "command" | "edit" | "web" | "browser" | "mcp" | "other";
+
+const WORK_KEYS: Record<Work, { one: StringKey; many: StringKey }> = {
+	read: { one: "group.readOne", many: "group.read" },
+	search: { one: "group.searchOne", many: "group.search" },
+	command: { one: "group.commandOne", many: "group.command" },
+	edit: { one: "group.editOne", many: "group.edit" },
+	web: { one: "group.webOne", many: "group.web" },
+	browser: { one: "group.browserOne", many: "group.browser" },
+	mcp: { one: "group.mcpOne", many: "group.mcp" },
+	other: { one: "group.otherOne", many: "group.other" },
+};
+
+// The kind of work a step is, and what tells its work apart from another step's of that kind: the file for reading
+// and editing (the same file read twice is one file), the call itself for the rest.
+function workOf(tool: ToolItem): { work: Work; subject: string } {
+	const step = tool.step;
+	switch (step.kind) {
+		case "read":
+			return { work: "read", subject: step.path };
+		case "skill":
+			return { work: "read", subject: `skill:${step.name}` };
+		case "edit":
+		case "write":
+			return { work: "edit", subject: step.path };
+		case "search":
+		case "find":
+		case "list":
+			return { work: "search", subject: tool.id };
+		case "command":
+		case "terminal-run":
+			return { work: "command", subject: tool.id };
+		case "fetch":
+		case "web-search":
+			return { work: "web", subject: tool.id };
+		case "browser":
+		case "dev-server":
+			return { work: "browser", subject: tool.id };
+		case "mcp":
+			return { work: "mcp", subject: tool.id };
+		default:
+			return { work: "other", subject: tool.id };
+	}
 }
 
 /** A tool's label by its name, for a subagent's calls, which come with their name and a summary only. */

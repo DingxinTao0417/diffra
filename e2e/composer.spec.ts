@@ -70,7 +70,9 @@ test("＋ attaches files and starts a prompt template; images go to the model, w
 	await send(page, "what is this");
 	await expect(transcript(page).getByText("Echo: what is this · 1 image")).toBeVisible();
 	const message = transcript(page).locator(".umsg").last();
-	await expect(message.getByRole("img", { name: "Attached image" })).toBeVisible();
+	await expect(
+		message.getByRole("group", { name: "Attached images" }).getByRole("button", { name: "Open Image 1 of 1" }),
+	).toBeVisible();
 	await expect(message).toContainText("dot.png");
 	await expect(attachments(page)).toBeHidden();
 

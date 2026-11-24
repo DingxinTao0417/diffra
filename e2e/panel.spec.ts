@@ -315,7 +315,7 @@ test("Diffra opens a tab with show_pane: a dot until the user looks, behind the 
 	await expect(tab(page, "Files")).toHaveAttribute("aria-selected", "true");
 	await expect(tab(page, /^Changes/)).toHaveAttribute("aria-selected", "false");
 	await expect(tab(page, /^Changes/).getByRole("img", { name: "Opened by Diffra" })).toBeVisible();
-	await transcript(page).getByRole("button", { name: "Ran 1 tool" }).click();
+	await transcript(page).getByRole("button", { name: "Used 1 other tool" }).click();
 	await expect(transcript(page).getByRole("button", { name: /^Show pane/ })).toBeVisible();
 	await tab(page, /^Changes/).click();
 	await expect(tab(page, /^Changes/).getByRole("img", { name: "Opened by Diffra" })).toBeHidden();
@@ -348,7 +348,7 @@ test("opens a subagent in its view from its row and from the overview card, and 
 	await expect(title).toBeVisible();
 	const view = page.getByRole("log", { name: "Subagent transcript" });
 	await expect(view.getByText("Task from the parent session")).toBeVisible();
-	await view.getByRole("button", { name: "Ran 1 tool" }).click();
+	await view.getByRole("button", { name: "Read 1 file" }).click();
 	await expect(view.getByRole("button", { name: /^Read\s*hello\.txt/ })).toBeVisible();
 	await expect(view.getByText("The file says: hello from the file")).toBeVisible();
 	await expect(view.getByText(/^Read only: you can't message it/)).toBeVisible();

@@ -1,20 +1,26 @@
 // The transcript: user messages, the assistant's text, and its tool calls grouped into timeline groups. A
-// group is open while it is the live end of a run ("Working · 39s") and collapses to a one-line summary when
-// done. The detail level decides the rest: Normal shows thoughts as one line inside groups, Thinking shows
-// them as blocks of their own, and Verbose also opens every group and step. Subagents, the agent's questions
-// and plans, the files a turn edited, summaries and system lines stand between groups.
-import { memo, useState } from "react";
+// group is open while it is the live end of a run ("Working · 39s") and collapses to a one-line summary of what
+// it did when done; one with a failed step stays open at that step. The detail level decides the rest: Normal shows
+// thoughts as one line inside groups, Thinking shows them as blocks of their own, and Verbose also opens every
+// group and step. Subagents, the agent's questions and plans, the files a turn edited, summaries and system lines
+// stand between groups. While a run goes on and writes nothing, the last line says what it does. Images show as
+// thumbnails in the user's message and under a collapsed group's line, and consecutive edits of one file as one row.
+import { memo, useLayoutEffect, useState } from "react";
 import type { TranscriptDetail } from "../../shared/ipc.ts";
 import type { SessionSnapshot, TranscriptItem } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
 import { contextText } from "../models/model-text.ts";
-import { duration, useNow } from "../time.ts";
+import { clock, duration, useNow } from "../time.ts";
+import { CopyButton } from "../ui/CopyButton.tsx";
+import { ActivityLine } from "./ActivityLine.tsx";
 import { AgentRow } from "./AgentRow.tsx";
+import { ConversationImages, Thumbnails } from "./Images.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MessageActions } from "./MessageActions.tsx";
 import { PlanCard } from "./PlanCard.tsx";
 import { QuestionsCard } from "./QuestionsCard.tsx";
-import { StepRow, ThinkingBlock, ThoughtRow } from "./steps/StepRow.tsx";
+import { EditsRow, StepRow, ThinkingBlock, ThoughtRow } from "./steps/StepRow.tsx";
+import { groupSummary } from "./steps/step-text.ts";
 import { TurnFilesCard } from "./TurnFilesCard.tsx";
 
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
@@ -26,73 +32,99 @@ type Block =
 	/** The reply's text goes with its actions, for Copy. */
 	| { kind: "actions"; item: Extract<TranscriptItem, { kind: "actions" }>; reply: string };
 
+/** `onBlocks` hears how many blocks of content the transcript shows, as that changes. */
 export function Transcript({
 	sessionId,
 	snapshot,
 	detail,
+	onBlocks,
 }: {
 	sessionId: string;
 	snapshot: SessionSnapshot;
 	detail: TranscriptDetail;
+	onBlocks?: (count: number) => void;
 }) {
 	const t = useT();
-	const blocks = toBlocks(snapshot.items, detail);
+	const { blocks, content, runFrom } = toBlocks(snapshot.items, detail);
 	const live = (index: number) => snapshot.running && index === blocks.length - 1;
 	const ticking = snapshot.items.some(
 		(item) => (item.kind === "tool" || item.kind === "agent") && item.status === "running",
 	);
-	const now = useNow(ticking || snapshot.running);
+	const now = useNow(ticking || snapshot.running || snapshot.runActivity.kind !== "none");
 	const latestTurn = snapshot.items.findLast((item) => item.kind === "turn_files" && !item.undone)?.id;
+	useLayoutEffect(() => {
+		onBlocks?.(content);
+	}, [onBlocks, content]);
 	return (
-		<div className="tx" role="log" aria-label={t("transcript.label")}>
-			{blocks.map((block, index) => {
-				if (block.kind === "group") {
-					const running =
-						live(index) || block.steps.some((step) => step.kind === "tool" && step.status === "running");
-					// A group is named after its first step, which never changes.
-					return (
-						<StepGroup key={block.steps[0]?.id} steps={block.steps} live={running} detail={detail} now={now} />
-					);
-				}
-				if (block.kind === "actions") {
-					return (
-						<MessageActions key={block.item.id} sessionId={sessionId} item={block.item} reply={block.reply} />
-					);
-				}
-				const item = block.item;
-				switch (item.kind) {
-					case "plan":
-						return <PlanCard key={item.id} sessionId={sessionId} item={item} />;
-					case "questions":
-						return <QuestionsCard key={item.id} item={item} />;
-					case "thinking":
+		<ConversationImages.Provider value={sessionId}>
+			<div className="tx" role="log" aria-label={t("transcript.label")}>
+				{blocks.map((block, index) => {
+					if (block.kind === "group") {
+						const running =
+							live(index) || block.steps.some((step) => step.kind === "tool" && step.status === "running");
+						// A group is named after its first step, which never changes.
 						return (
-							<ThinkingBlock
-								key={item.id}
-								thought={item}
-								live={live(index) && item.durationMs === null}
-								opened={detail === "verbose"}
-							/>
+							<StepGroup key={block.steps[0]?.id} steps={block.steps} live={running} detail={detail} now={now} />
 						);
-					case "agent":
-						return <AgentRow key={item.id} sessionId={sessionId} agent={item} now={now} />;
-					case "turn_files":
+					}
+					if (block.kind === "actions") {
 						return (
-							<TurnFilesCard key={item.id} sessionId={sessionId} item={item} latest={item.id === latestTurn} />
+							<MessageActions key={block.item.id} sessionId={sessionId} item={block.item} reply={block.reply} />
 						);
-					default:
-						return <Item key={item.id} item={item} />;
-				}
-			})}
-		</div>
+					}
+					const item = block.item;
+					switch (item.kind) {
+						case "plan":
+							return <PlanCard key={item.id} sessionId={sessionId} item={item} />;
+						case "questions":
+							return <QuestionsCard key={item.id} item={item} />;
+						case "thinking":
+							return (
+								<ThinkingBlock
+									key={item.id}
+									thought={item}
+									live={live(index) && item.durationMs === null}
+									opened={detail === "verbose"}
+								/>
+							);
+						case "agent":
+							return <AgentRow key={item.id} sessionId={sessionId} agent={item} now={now} />;
+						case "turn_files":
+							return (
+								<TurnFilesCard
+									key={item.id}
+									sessionId={sessionId}
+									item={item}
+									latest={item.id === latestTurn}
+								/>
+							);
+						default:
+							// The text of the run that goes on may still grow.
+							return <Item key={item.id} item={item} growing={snapshot.running && index >= runFrom} />;
+					}
+				})}
+				<ActivityLine activity={snapshot.runActivity} detail={detail} now={now} />
+			</div>
+		</ConversationImages.Provider>
 	);
 }
 
 // Consecutive steps form one group; at the Normal level thoughts are steps too, and a group of thoughts
-// alone is left out. Everything else stands between groups.
-function toBlocks(items: TranscriptItem[], detail: TranscriptDetail): Block[] {
+// alone is left out. Everything else stands between groups. `content` counts the blocks but the rows under
+// replies, and `runFrom` is where the blocks after the last finished run begin; both come from the one pass.
+function toBlocks(
+	items: TranscriptItem[],
+	detail: TranscriptDetail,
+): { blocks: Block[]; content: number; runFrom: number } {
 	const blocks: Block[] = [];
 	let reply: string[] = [];
+	let rows = 0;
+	let runFrom = 0;
+	// A group is complete once something else follows it, or at the end.
+	const endGroup = () => {
+		const last = blocks.at(-1);
+		if (last?.kind === "group" && !last.steps.some((step) => step.kind === "tool")) blocks.pop();
+	};
 	for (const item of items) {
 		const last = blocks.at(-1);
 		if (item.kind === "tool" || (item.kind === "thinking" && detail === "normal")) {
@@ -100,26 +132,36 @@ function toBlocks(items: TranscriptItem[], detail: TranscriptDetail): Block[] {
 			else blocks.push({ kind: "group", steps: [item] });
 			continue;
 		}
+		endGroup();
 		if (item.kind === "user") reply = [];
 		if (item.kind === "text") reply.push(item.text);
-		if (item.kind === "actions") blocks.push({ kind: "actions", item, reply: reply.join("\n\n") });
-		else blocks.push({ kind: "item", item });
+		if (item.kind !== "actions") {
+			blocks.push({ kind: "item", item });
+			continue;
+		}
+		blocks.push({ kind: "actions", item, reply: reply.join("\n\n") });
+		rows += 1;
+		runFrom = blocks.length;
 	}
-	return blocks.filter((block) => block.kind !== "group" || block.steps.some((step) => step.kind === "tool"));
+	endGroup();
+	return { blocks, content: blocks.length - rows, runFrom };
 }
 
 // Unchanged items keep their identity across events, so only the item that changed renders again.
 const Item = memo(function Item({
 	item,
+	growing,
 }: {
 	item: Extract<TranscriptItem, { kind: "user" | "text" | "notice" | "summary" | "custom" }>;
+	growing: boolean;
 }) {
 	const t = useT();
 	switch (item.kind) {
 		case "user":
+			// `data-prompt` marks the user's messages for the line that pins the one the view is under.
 			if (item.skill !== null) {
 				return (
-					<div className="boxed row sm">
+					<div className="boxed row sm" data-prompt={item.id}>
 						<span className="badge b-acc">{t("transcript.skill")}</span>
 						<span className="b">{item.skill}</span>
 						<span className="muted grow">{item.text}</span>
@@ -127,28 +169,30 @@ const Item = memo(function Item({
 				);
 			}
 			return (
-				<div className="umsg">
-					{(item.images > 0 || item.files.length > 0) && (
-						<div className="row wrap umsg-files">
-							{Array.from({ length: item.images }, (_, index) => (
-								// Images have no names of their own in the message; their place is their identity.
-								// biome-ignore lint/suspicious/noArrayIndexKey: see above
-								<span key={index} className="thumb" role="img" aria-label={t("transcript.image")} />
-							))}
-							{item.files.map((file) => (
-								<span key={file} className="xs faint">
-									{file}
-								</span>
-							))}
-						</div>
-					)}
-					{item.text}
+				<div className="umsg-wrap" data-prompt={item.id}>
+					<div className="umsg">
+						{(item.images.length > 0 || item.files.length > 0) && (
+							<div className="row wrap umsg-files">
+								<Thumbnails images={item.images} label={t("image.attached")} />
+								{item.files.map((file) => (
+									<span key={file} className="xs faint">
+										{file}
+									</span>
+								))}
+							</div>
+						)}
+						{item.text}
+					</div>
+					<div className="umsg-act">
+						{item.text !== "" && <CopyButton text={item.text} label={t("actions.copyMessage")} />}
+						<span>{clock(item.at)}</span>
+					</div>
 				</div>
 			);
 		case "text":
 			return item.text.trim() === "" ? null : (
 				<div className="narr">
-					<Markdown text={item.text} />
+					<Markdown text={item.text} growing={growing} />
 				</div>
 			);
 		case "notice":
@@ -223,7 +267,39 @@ function SummaryFiles({ label, files }: { label: string; files: string[] }) {
 	);
 }
 
-/** Steps in a row as one group: open while live or at the Verbose level, a one-line summary when done. */
+/**
+ * Steps in a row as one group: open while live, at the Verbose level, or when one of its steps failed (that step
+ * open too); otherwise one line that says what the group did and, once that is a second, how long it took.
+ */
+type Row = { kind: "step"; step: Step } | { kind: "edits"; tools: ToolItem[] };
+
+// A group's rows: consecutive edits of one file that went through are one row; a failed edit keeps its own.
+function groupRows(steps: Step[]): Row[] {
+	const rows: Row[] = [];
+	for (const step of steps) {
+		const last = rows.at(-1);
+		const previous = last?.kind === "edits" ? last.tools[0] : last?.step;
+		if (step.kind === "tool" && mergesWith(step, previous)) {
+			if (last?.kind === "edits") last.tools.push(step);
+			else if (previous?.kind === "tool") rows[rows.length - 1] = { kind: "edits", tools: [previous, step] };
+			continue;
+		}
+		rows.push({ kind: "step", step });
+	}
+	return rows;
+}
+
+function mergesWith(step: ToolItem, previous: Step | undefined): boolean {
+	return (
+		previous?.kind === "tool" &&
+		step.step.kind === "edit" &&
+		previous.step.kind === "edit" &&
+		step.status === "done" &&
+		previous.status === "done" &&
+		step.step.path === previous.step.path
+	);
+}
+
 export function StepGroup({
 	steps,
 	live,
@@ -236,18 +312,22 @@ export function StepGroup({
 	now: number;
 }) {
 	const t = useT();
-	// null follows the default: open while live or at the Verbose level, closed when done.
-	const [open, setOpen] = useState<boolean | null>(null);
-	const expanded = open ?? (live || detail === "verbose");
 	const tools = steps.filter((step) => step.kind === "tool");
 	const failed = tools.filter((tool) => tool.status === "failed").length;
+	// null follows the default: open while live, at the Verbose level or with a failed step, closed when done.
+	const [open, setOpen] = useState<boolean | null>(null);
+	const expanded = open ?? (live || detail === "verbose" || failed > 0);
 	const started = Math.min(...tools.map((tool) => tool.startedAt));
 	const ended = Math.max(...tools.map((tool) => tool.startedAt + (tool.durationMs ?? 0)));
-	const ran = tools.length === 1 ? t("transcript.ranOne") : t("transcript.ranMany", { count: String(tools.length) });
-	const done = failed > 0 ? t("transcript.someFailed", { summary: ran, failed: String(failed) }) : ran;
+	const did = groupSummary(tools, t);
+	const done = failed > 0 ? t("transcript.someFailed", { summary: did, failed: String(failed) }) : did;
+	// The Verbose level gives every group's time, as it always did; the others leave out what rounds to nothing.
+	// Steps of a session file from before the SDK timed calls have no durations to add up.
+	const timed = detail === "verbose" || (ended - started >= 1000 && tools.some((tool) => tool.durationMs !== null));
+	const images = tools.flatMap((tool) => tool.images);
 	const summary = live
 		? t("transcript.workingFor", { time: duration(now - started, t) })
-		: detail === "verbose"
+		: timed
 			? t("transcript.took", { summary: done, time: duration(ended - started, t) })
 			: done;
 	return (
@@ -256,13 +336,24 @@ export function StepGroup({
 				<span aria-hidden="true">{expanded ? "⌄" : "›"}</span>
 				{summary}
 			</button>
+			{!expanded && images.length > 0 && (
+				<div className="tlg-thumbs">
+					<Thumbnails images={images} label={t("image.ofGroup")} />
+				</div>
+			)}
 			{expanded && (
 				<div className="tlg-b">
-					{steps.map((step) =>
-						step.kind === "tool" ? (
-							<StepRow key={step.id} tool={step} opened={detail === "verbose"} />
+					{groupRows(steps).map((row) =>
+						row.kind === "edits" ? (
+							<EditsRow key={row.tools[0]?.id} tools={row.tools} opened={detail === "verbose"} />
+						) : row.step.kind === "tool" ? (
+							<StepRow
+								key={row.step.id}
+								tool={row.step}
+								opened={detail === "verbose" || row.step.status === "failed"}
+							/>
 						) : (
-							<ThoughtRow key={step.id} thought={step} />
+							<ThoughtRow key={row.step.id} thought={row.step} />
 						),
 					)}
 				</div>

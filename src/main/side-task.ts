@@ -12,6 +12,7 @@ import {
 } from "@diffra-ai/cli";
 import { applySideTaskEvent, type SideTaskEvent, type SideTaskSnapshot } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
+import type { ImageStore } from "./image-store.ts";
 import { Stream } from "./streams.ts";
 import { TranscriptMapper } from "./transcript.ts";
 
@@ -28,6 +29,8 @@ export class SideTask {
 	readonly stream: Stream<"side">;
 	private readonly parent: AgentSession;
 	private readonly t: (key: StringKey, values?: Record<string, string>) => string;
+	// The images of what the side task read go with the session's, which windows ask for them.
+	private readonly images: ImageStore;
 	private snapshot: SideTaskSnapshot;
 	// The side session once the first question started it; replaced with a new one after Clear.
 	private session: Promise<AgentSession> | undefined;
@@ -38,9 +41,11 @@ export class SideTask {
 		sessionId: string,
 		parent: AgentSession,
 		t: (key: StringKey, values?: Record<string, string>) => string,
+		images: ImageStore,
 	) {
 		this.parent = parent;
 		this.t = t;
+		this.images = images;
 		this.snapshot = this.empty();
 		this.stream = new Stream("side", sessionId, () => this.snapshot);
 	}
@@ -130,6 +135,7 @@ export class SideTask {
 		const mapper = new TranscriptMapper({
 			t: this.t,
 			cwd,
+			images: this.images,
 			lastReply: () => {
 				const last = session.sessionManager.getLeafEntry();
 				return last?.type === "message" && last.message.role === "assistant"

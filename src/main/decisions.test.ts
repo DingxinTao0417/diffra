@@ -70,6 +70,27 @@ describe("DecisionQueue", () => {
 		expect(changes.at(-1)).toMatchObject({ kind: "decision_closed" });
 	});
 
+	it("tells the asker how a decision closed: answered, timed out, or dropped", async () => {
+		vi.useFakeTimers();
+		const { decisions } = queue();
+		const ends: unknown[] = [];
+		const spec = { ...select("Pick", ["a"]), ended: (end: unknown) => ends.push(end) };
+		const answered = decisions.ask(spec);
+		decisions.answer(decisions.list()[0]?.id ?? "", { kind: "select", value: "a" });
+		await answered;
+		const timed = decisions.ask(spec, { timeout: 2_400 });
+		vi.advanceTimersByTime(2_400);
+		await timed;
+		const dropped = decisions.ask(spec);
+		decisions.dismissAll();
+		await dropped;
+		expect(ends).toEqual([
+			{ kind: "answered", answer: { kind: "select", value: "a" } },
+			{ kind: "timed-out", seconds: 2 },
+			{ kind: "dropped" },
+		]);
+	});
+
 	it("closes when the caller's signal aborts, and never opens with an aborted one", async () => {
 		const { decisions, changes } = queue();
 		const controller = new AbortController();

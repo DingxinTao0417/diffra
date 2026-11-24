@@ -263,7 +263,7 @@ test("the panel has no Monitor and no Plan: a state file that kept their widths 
 	expect(Math.abs((await width(panel(page))) - half)).toBeLessThanOrEqual(1);
 	await panel(page).getByRole("button", { name: "Open a tab" }).click();
 	const menu = page.getByRole("menu", { name: "Open a tab" });
-	await expect(menu.getByRole("menuitemcheckbox")).toHaveText([/Files/, /Changes/, /Side task/]);
+	await expect(menu.getByRole("menuitem")).toHaveText(["Terminal", "Browser", "Files", "Changes", "Side task"]);
 	await expect(menu.getByText("Monitor")).toHaveCount(0);
 	await expect(menu.getByText("Plan")).toHaveCount(0);
 	await expect(toggle).toHaveAttribute("aria-pressed", "true");

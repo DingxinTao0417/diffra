@@ -9,6 +9,7 @@ import {
 	CLOSE_ACTIONS,
 	CODE_FONTS,
 	ENTER_KEYS,
+	QUESTION_TIMEOUTS,
 	SEND_WHILE_RUNNING,
 	UI_FONTS,
 } from "../shared/settings.ts";
@@ -30,6 +31,7 @@ const Settings = Type.Object({
 	sendWhileRunning: Type.Optional(Type.Enum([...SEND_WHILE_RUNNING])),
 	enterKey: Type.Optional(Type.Enum([...ENTER_KEYS])),
 	autoUpdate: Type.Optional(Type.Boolean()),
+	questionTimeout: Type.Optional(Type.Enum([...QUESTION_TIMEOUTS])),
 	/** First-run setup was finished or skipped; it never shows again. */
 	onboarded: Type.Optional(Type.Boolean()),
 });

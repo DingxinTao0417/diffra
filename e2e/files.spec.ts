@@ -131,7 +131,7 @@ test("opens a file at a line from a step's file, a path in a reply and show_pane
 	writeFileSync(join(dir, "outside.txt"), "not for the pane");
 	await startSession(page, "read src/todo.js");
 	await expect(transcript(page).getByText(/^The file says: export const line1 = 1;/)).toBeVisible();
-	await transcript(page).getByRole("button", { name: "Ran 1 tool" }).click();
+	await transcript(page).getByRole("button", { name: "Read 1 file" }).click();
 	// The step's row still opens in place; its file is a link of its own.
 	await expect(transcript(page).getByRole("button", { name: /^Read\s*todo\.js$/ })).toBeVisible();
 	await transcript(page).getByRole("button", { name: "todo.js", exact: true }).click();
@@ -180,7 +180,8 @@ test("opens a file at a line from a step's file, a path in a reply and show_pane
 	await send(page, "show-file ../outside.txt");
 	await expect(transcript(page).getByText(/^The tool failed: .*outside the session's folder/)).toBeVisible();
 	await send(page, "and `../outside.txt` too");
-	await transcript(page).getByRole("button", { name: "../outside.txt" }).click();
+	// The failed step's row is open above and names the path too; the link in the reply is the path alone.
+	await transcript(page).getByRole("button", { name: "../outside.txt", exact: true }).click();
 	await expect(page.getByRole("alert").filter({ hasText: "outside the session's folder" })).toBeVisible();
 	await expect(viewer(page).getByText("hello.txt", { exact: true })).toBeVisible();
 	expect(errors).toEqual([]);

@@ -1,13 +1,12 @@
-// The end of a turn that edited files: the files with the lines added and removed, "Undo this turn" (which
-// restores them as they were before it, or says why it can't), Review (the Changes pane, at the last turn for
+// The end of a turn that edited files: the files with the lines added and removed, "Undo this turn" (which first
+// says what it would restore and what it cannot, UndoDialog.tsx), Review (the Changes pane, at the last turn for
 // the latest turn's card), and a card for each document the turn created, which opens in the Files pane's viewer
 // (in the system's app when it is outside the session's folder).
 import { memo, useState } from "react";
 import { insideFolder } from "../../shared/files.ts";
-import type { UndoRefusal, UndoResult } from "../../shared/ipc.ts";
 import type { TranscriptItem, TurnFile } from "../../shared/session.ts";
-import type { StringKey } from "../../shared/strings.ts";
 import { useActions } from "../actions.tsx";
+import { UndoDialog } from "../dialogs/UndoDialog.tsx";
 import { useT } from "../i18n.tsx";
 import { openChanges } from "../panel/changes-view.ts";
 import { request } from "../request.ts";
@@ -37,15 +36,6 @@ const OUTPUT_EXTENSIONS = new Set([
 	"pptx",
 ]);
 
-const REFUSALS: Record<UndoRefusal, StringKey> = {
-	running: "turn.refused.running",
-	"not-found": "turn.refused.notFound",
-	"already-undone": "turn.refused.alreadyUndone",
-	"later-turn": "turn.refused.laterTurn",
-	"changed-on-disk": "turn.refused.changedOnDisk",
-	"not-undoable": "turn.refused.notUndoable",
-};
-
 /** `latest` is the card of the latest turn that changed files and was not undone. */
 export const TurnFilesCard = memo(function TurnFilesCard({
 	sessionId,
@@ -60,21 +50,11 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 	const actions = useActions();
 	const [all, setAll] = useState(false);
 	const [undoing, setUndoing] = useState(false);
-	const [refused, setRefused] = useState<Extract<UndoResult, { kind: "refused" }> | null>(null);
 	const added = item.files.reduce((sum, file) => sum + file.additions, 0);
 	const removed = item.files.reduce((sum, file) => sum + file.deletions, 0);
 	const folded = !all && item.files.length >= FOLDED_FROM;
 	const shown = folded ? item.files.slice(0, SHOWN_FILES) : item.files;
 	const outputs = item.undone ? [] : item.files.filter(isOutput);
-
-	const undo = () => {
-		setUndoing(true);
-		setRefused(null);
-		request("session.undoTurn", { sessionId, turnId: item.turnId })
-			.then((result) => setRefused(result.kind === "refused" ? result : null))
-			.catch(actions.report)
-			.finally(() => setUndoing(false));
-	};
 
 	return (
 		<>
@@ -97,7 +77,7 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 						<span className="badge">{t("turn.undone")}</span>
 					) : (
 						<>
-							<button type="button" className="btn ghost sm" disabled={undoing} onClick={undo}>
+							<button type="button" className="btn ghost sm" onClick={() => setUndoing(true)}>
 								{t("turn.undo")}
 							</button>
 							<button
@@ -114,11 +94,6 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 						</>
 					)}
 				</div>
-				{refused && !item.undone && (
-					<output className="note warn sm efc-note">
-						{t(REFUSALS[refused.reason], { files: refused.paths.join(", ") })}
-					</output>
-				)}
 				{shown.map((file) => (
 					<div key={file.path} className={item.undone ? "efc-i faint" : "efc-i"}>
 						<span className="mono grow ell" title={file.path}>
@@ -141,6 +116,7 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 			{outputs.map((file) => (
 				<OutputCard key={file.path} sessionId={sessionId} turnId={item.turnId} file={file} />
 			))}
+			{undoing && <UndoDialog sessionId={sessionId} turnId={item.turnId} onClose={() => setUndoing(false)} />}
 		</>
 	);
 });

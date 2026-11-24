@@ -1,13 +1,13 @@
 // What a window shows of a session: its transcript items, run state, queue, model and thinking level, the
-// decisions it waits for, its approval mode, what it is busy with besides runs (compacting, retrying), its
-// right panel, what the overview card shows (extension statuses and widgets, background commands, context and cost,
+// decisions it waits for, its approval mode, what it is busy with besides runs (compacting, retrying), what a run
+// does while it writes nothing into the conversation, its right panel, what the overview card shows (extension statuses and widgets, background commands, context and cost,
 // what the agent read), the review comments the Changes pane keeps until they are sent, the Terminal pane's tabs, the Browser pane's tabs
 // and dev servers, the files open in its panel, its goal and its loops.
 // Main keeps the snapshot a window starts from; main and renderer apply the same events with the same reducer.
 // A subagent's calls and a session's side task have streams of their own, with their own reducers here.
 import type { BrowserState } from "./browser.ts";
 import type { ReviewComment } from "./changes.ts";
-import type { ApprovalMode, ApprovalState, Decision, Question, QuestionAnswer } from "./decisions.ts";
+import type { ApprovalMode, ApprovalRecord, ApprovalState, Decision, Question, QuestionAnswer } from "./decisions.ts";
 import type { DiffLines } from "./diff.ts";
 import type { FilesState } from "./files.ts";
 import type { GoalState } from "./goal.ts";
@@ -22,11 +22,24 @@ export type ToolStatus = "running" | "done" | "failed";
 /** A system line's mark: a dot in the color of how something went. */
 export type NoticeLevel = "info" | "success" | "warning" | "error";
 
-/** Where the agent's questions stand: waiting for the user, answered, or dismissed without answers. */
+/**
+ * Where the agent's questions stand: waiting for the user, answered, or dismissed without answers. `timedOut` is the
+ * countdown's seconds when nobody answered and the recommended options were taken; null when the user answered.
+ */
 export type QuestionsStatus =
 	| { kind: "waiting" }
-	| { kind: "answered"; answers: QuestionAnswer[] }
+	| { kind: "answered"; answers: QuestionAnswer[]; timedOut: number | null }
 	| { kind: "dismissed" };
+
+/**
+ * An image in the conversation: one a tool returned or the user attached. Its bytes stay in main, which gives them
+ * by `id` (session.image); `bytes` is its size.
+ */
+export interface ImageRef {
+	id: string;
+	mimeType: string;
+	bytes: number;
+}
 
 /** Where a plan stands: waiting for approval, approved to run in a mode (as a goal or not), or kept planning. */
 export type PlanStatus =
@@ -78,6 +91,18 @@ export type ToolStep =
 	| { kind: "dev-server"; name: string; command: string | null; port: number | null }
 	| { kind: "other"; name: string; summary: string };
 
+/**
+ * What a step's row leaves out of its output, for the line above it. `tool` is what the tool cut before it answered
+ * (the SDK's truncation details): whole lines, or bytes of one over-long line. `characters` is how much of the
+ * tool's answer the row drops; it keeps the end. `full` says the SDK kept the whole output in a file, which main
+ * opens by the step's id.
+ */
+export interface OutputCut {
+	tool: { unit: "lines" | "bytes"; hidden: number; total: number } | null;
+	characters: number;
+	full: boolean;
+}
+
 /** One task of the agent's task list, as its first line. */
 export interface Task {
 	text: string;
@@ -97,6 +122,48 @@ export interface AgentCall {
 	status: ToolStatus;
 }
 
+/** A model that answered in a run: how often, and the thinking level it was asked for (null when the SDK does not say). */
+export interface RunModel {
+	provider: string;
+	id: string;
+	thinking: ThinkingLevel | null;
+	requests: number;
+}
+
+/** The tokens and the cost of a run, summed over its requests. */
+export interface RunTokens {
+	/** Prompt tokens neither read from the cache nor written to it. */
+	input: number;
+	cacheRead: number;
+	cacheWrite: number;
+	output: number;
+	/** The part of `output` that was reasoning; null when no request reported it. */
+	reasoning: number | null;
+	total: number;
+	/** In USD. */
+	cost: number;
+	/** Whether the provider reported every request's cost; false when any is an estimate from the price list. */
+	costReported: boolean;
+}
+
+/**
+ * What a run used, from the user's message to its end, added up from its assistant messages as they ended. A sum
+ * that would be partial is null: `tokens` when a request reported no usage, `modelMs` when a request has no
+ * duration, `wallMs` when a session file does not say when the run ended.
+ */
+export interface RunUsage {
+	wallMs: number | null;
+	/** The models that answered, the one that answered last at the end. */
+	models: RunModel[];
+	tokens: RunTokens | null;
+	/** How long the model took for its answers. */
+	modelMs: number | null;
+	/** How long the run's tool calls took, added up. */
+	toolMs: number;
+	/** From the first request to its first token; known for runs this app run streamed. */
+	firstTokenMs: number | null;
+}
+
 /** A file one turn changed; the path is relative to the session's folder when it is inside it. */
 export interface TurnFile {
 	path: string;
@@ -114,8 +181,11 @@ export interface TurnFile {
  * `turn_files` closes a turn that edited files, `actions` the reply a run ended with (copy, fork from here).
  */
 export type TranscriptItem =
-	/** `files` names the files attached to it; `skill` the skill it invoked, with `text` as the skill's arguments. */
-	| { kind: "user"; id: string; text: string; images: number; files: string[]; skill: string | null }
+	/**
+	 * `files` names the files attached to it; `skill` the skill it invoked, with `text` as the skill's arguments;
+	 * `at` is when it was sent.
+	 */
+	| { kind: "user"; id: string; text: string; images: ImageRef[]; files: string[]; skill: string | null; at: number }
 	| { kind: "text"; id: string; text: string }
 	/** `durationMs` is known for thinking that streamed in this app run. */
 	| { kind: "thinking"; id: string; text: string; durationMs: number | null }
@@ -125,6 +195,12 @@ export type TranscriptItem =
 			step: ToolStep;
 			status: ToolStatus;
 			output: string;
+			/** What `output` leaves out; null when it is all of it. */
+			cut: OutputCut | null;
+			/** The images the tool returned with its output. */
+			images: ImageRef[];
+			/** What the user decided when the call needed their approval; null when it needed none. */
+			approval: ApprovalRecord | null;
 			/** Milliseconds since the epoch. */
 			startedAt: number;
 			durationMs: number | null;
@@ -143,8 +219,8 @@ export type TranscriptItem =
 	/** `file` is the plan file the SDK saved, known for plans this app run asked to approve. */
 	| { kind: "plan"; id: string; plan: string; status: PlanStatus; file: string | null }
 	| { kind: "turn_files"; id: string; turnId: string; files: TurnFile[]; undone: boolean }
-	/** The session entry of the reply, which "fork from here" forks at, and when it was written. */
-	| { kind: "actions"; id: string; entryId: string; at: number }
+	/** The session entry of the reply, which "fork from here" forks at, when it was written, and what the run used. */
+	| { kind: "actions"; id: string; entryId: string; at: number; usage: RunUsage }
 	/** `read` and `modified` are the files the summarized messages read and changed. */
 	| {
 			kind: "summary";
@@ -170,6 +246,18 @@ export type SessionActivity =
 	| { kind: "compacting" }
 	/** `at` is when the next attempt starts, in milliseconds since the epoch. */
 	| { kind: "retrying"; attempt: number; maxAttempts: number; at: number; error: string };
+
+/**
+ * What a run does while it writes nothing into the conversation: it waits for the model's first token, the model
+ * thinks, the model writes a tool call's arguments (the tool's name, and what it works on once the arguments say),
+ * or the context is compacted. `since` is when the quiet stretch began, in milliseconds since the epoch.
+ */
+export type RunActivity =
+	| { kind: "none" }
+	| { kind: "waiting"; since: number }
+	| { kind: "thinking"; since: number }
+	| { kind: "writing"; since: number; tool: string; target: string }
+	| { kind: "compacting"; since: number };
 
 /** A shell command the session started in the background, as the overview card lists it. */
 export interface BackgroundCommandSummary {
@@ -245,6 +333,7 @@ export interface SessionSnapshot {
 	items: TranscriptItem[];
 	running: boolean;
 	activity: SessionActivity;
+	runActivity: RunActivity;
 	queue: SessionQueue;
 	model: ModelSummary | null;
 	thinking: ThinkingLevel;
@@ -274,7 +363,8 @@ export interface SessionSnapshot {
 }
 
 /**
- * A change to a session's snapshot. `text_delta` streams into a text or thinking item. `reset` replaces the
+ * A change to a session's snapshot. `text_delta` streams into a text or thinking item. `run_activity` replaces what
+ * the run does while it writes nothing. `reset` replaces the
  * snapshot, after the SDK replaced the session in place; `moved` says the runtime now runs another session,
  * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command;
  * `comments` is the new list of review comments, `terminals` the Terminal pane's new tabs, `browser` the Browser
@@ -287,6 +377,7 @@ export type SessionEvent =
 	| { kind: "text_delta"; id: string; delta: string }
 	| { kind: "run"; running: boolean }
 	| { kind: "activity"; activity: SessionActivity }
+	| { kind: "run_activity"; activity: RunActivity }
 	| { kind: "queue"; queue: SessionQueue }
 	| { kind: "model"; model: ModelSummary | null; thinking: ThinkingLevel }
 	| { kind: "decision_open"; decision: Decision }
@@ -321,6 +412,8 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return { ...snapshot, running: event.running };
 		case "activity":
 			return { ...snapshot, activity: event.activity };
+		case "run_activity":
+			return { ...snapshot, runActivity: event.activity };
 		case "queue":
 			return { ...snapshot, queue: event.queue };
 		case "model":

@@ -3,7 +3,8 @@
 // session's decision area; this file maps each SDK request to what windows show, and each window's answer
 // back to what the SDK expects, refusing answers that do not fit the request. Statuses and widgets of text
 // lines go to the overview card; terminal-only UI (custom components, component widgets, header, footer, editor
-// components, terminal input) is ignored, as in RPC mode, and reported for Settings › Extensions' issues.
+// components, terminal input) is ignored, as in RPC mode, and reported for Settings › Extensions' issues. How the user
+// answered an approval, and questions nobody answered in time, are reported for the conversation's record.
 import {
 	type ApprovalRequest,
 	type ExtensionUIContext,
@@ -15,10 +16,18 @@ import {
 	type ToolCallApproval,
 	theme,
 } from "@diffra-ai/cli";
-import type { Approval, ApprovalCause, ApprovalRemember, ApprovalSubject, Question } from "../shared/decisions.ts";
+import type {
+	Approval,
+	ApprovalCause,
+	ApprovalRemember,
+	ApprovalSubject,
+	Question,
+	QuestionAnswer,
+} from "../shared/decisions.ts";
 import { parseUnifiedDiff } from "../shared/diff.ts";
 import type { DesktopUnsupported } from "../shared/extensions.ts";
 import type { NoticeLevel } from "../shared/session.ts";
+import { approvalRecord, type DecisionData } from "./decision-records.ts";
 import type { DecisionSpec, GivenAnswer } from "./decisions.ts";
 import { TERMINAL_RUN_TOOL_NAME } from "./desktop-tools.ts";
 
@@ -35,6 +44,8 @@ export interface UIBridgeTarget {
 	widget(key: string, lines: readonly string[] | undefined): void;
 	/** An extension asked for terminal-only UI; `key` names a component widget. */
 	unsupported(what: DesktopUnsupported, key: string | null): void;
+	/** The user answered an approval (or it closed by itself), or nobody answered questions before their countdown ended. */
+	decided(record: DecisionData): void;
 }
 
 /** Returns the UI context for one hosted session. */
@@ -74,8 +85,8 @@ export function createDesktopUIContext(target: UIBridgeTarget): ExtensionUIConte
 				{ request: { kind: "editor", title, text: prefill ?? "" }, dismissed: undefined, settle: text },
 				undefined,
 			),
-		approve: (request, opts) => target.ask(approvalSpec(request), opts),
-		askQuestions: (request, opts) => target.ask(questionsSpec(request), opts),
+		approve: (request, opts) => target.ask(approvalSpec(request, target), opts),
+		askQuestions: (request, opts) => target.ask(questionsSpec(request, target), opts),
 		approvePlan: (request, opts) => target.ask(planSpec(request, target.trusted()), opts),
 		notify: (message, type) => target.notify(message, type ?? "info"),
 		onTerminalInput: () => {
@@ -133,7 +144,7 @@ function misfit(answer: GivenAnswer): Error {
 	return new Error(`This answer (${answer.kind}) does not fit the decision.`);
 }
 
-function approvalSpec(request: ApprovalRequest): DecisionSpec<SdkApprovalAnswer | undefined> {
+function approvalSpec(request: ApprovalRequest, target: UIBridgeTarget): DecisionSpec<SdkApprovalAnswer | undefined> {
 	const approval = toApproval(request);
 	const always = approval.kind === "tool-call" && approval.remember !== null;
 	return {
@@ -146,6 +157,20 @@ function approvalSpec(request: ApprovalRequest): DecisionSpec<SdkApprovalAnswer 
 			return feedback ? { kind: "deny", feedback } : { kind: "deny" };
 		},
 		explain: request.kind === "tool-call" ? (options) => request.explain(options) : undefined,
+		// A stopped run or a session that went away decided nothing.
+		ended: (end) => {
+			if (end.kind === "dropped") return;
+			const record = approvalRecord(
+				approval,
+				end.kind === "answered" ? end.answer : null,
+				end.kind === "timed-out" ? end.seconds : 0,
+			);
+			target.decided(
+				request.kind === "tool-call"
+					? { kind: "approval", callId: request.toolCallId, record }
+					: { kind: "sandbox", record },
+			);
+		},
 	};
 }
 
@@ -196,7 +221,10 @@ function toRemember(remember: ToolCallApproval["remember"]): ApprovalRemember | 
 	return remember;
 }
 
-function questionsSpec(request: QuestionsRequest): DecisionSpec<SdkQuestionAnswer[] | undefined> {
+function questionsSpec(
+	request: QuestionsRequest,
+	target: UIBridgeTarget,
+): DecisionSpec<SdkQuestionAnswer[] | undefined> {
 	const questions = request.questions.map(
 		(question): Question => ({
 			question: question.question,
@@ -210,6 +238,11 @@ function questionsSpec(request: QuestionsRequest): DecisionSpec<SdkQuestionAnswe
 		request: { kind: "questions", questions },
 		dismissed: undefined,
 		settle: (answer) => {
+			if (answer.kind === "recommended") {
+				const recommended = recommendedAnswers(questions);
+				if (!recommended) throw misfit(answer);
+				return recommended;
+			}
 			if (answer.kind !== "questions" || answer.answers.length !== questions.length) throw misfit(answer);
 			return answer.answers.map((given, index): SdkQuestionAnswer => {
 				if (given.kind === "no-preference") return given;
@@ -226,7 +259,23 @@ function questionsSpec(request: QuestionsRequest): DecisionSpec<SdkQuestionAnswe
 				return given;
 			});
 		},
+		ended: (end) => {
+			if (end.kind === "answered" && end.answer.kind === "recommended") {
+				target.decided({ kind: "questions", callId: request.toolCallId, seconds: end.answer.seconds });
+			}
+		},
 	};
+}
+
+/** Each question answered with the option the agent recommends; undefined when one has none. */
+export function recommendedAnswers(questions: Question[]): QuestionAnswer[] | undefined {
+	const answers: QuestionAnswer[] = [];
+	for (const question of questions) {
+		const option = question.recommended === null ? undefined : question.options[question.recommended];
+		if (!option) return undefined;
+		answers.push({ kind: "options", labels: [option.label] });
+	}
+	return answers;
 }
 
 function planSpec(request: PlanApprovalRequest, trusted: boolean): DecisionSpec<PlanApprovalAnswer | undefined> {

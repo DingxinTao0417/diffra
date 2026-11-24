@@ -119,13 +119,24 @@ describe("paletteSession", () => {
 });
 
 describe("latestEdit", () => {
-	const user = (id: string): TranscriptItem => ({ kind: "user", id, text: "go", images: 0, files: [], skill: null });
+	const user = (id: string): TranscriptItem => ({
+		kind: "user",
+		id,
+		text: "go",
+		images: [],
+		files: [],
+		skill: null,
+		at: 0,
+	});
 	const edit = (id: string, path: string, status: "done" | "failed" = "done"): TranscriptItem => ({
 		kind: "tool",
 		id,
 		step: { kind: "edit", path, change: null },
 		status,
 		output: "",
+		cut: null,
+		images: [],
+		approval: null,
 		startedAt: 0,
 		durationMs: 1,
 	});

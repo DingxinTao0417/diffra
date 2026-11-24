@@ -1,7 +1,8 @@
 // The decisions one session waits for, oldest first. Each request extensions make through the UI bridge
 // opens a decision that windows see in the session stream; the first answer from any window settles it and
 // closes it everywhere. A decision also closes with its default answer when it times out or its caller's
-// signal aborts it (the run stopped), and all of them close when the session's runtime goes away.
+// signal aborts it (the run stopped), and all of them close when the session's runtime goes away. Whoever asked
+// hears how it closed, for the record the conversation keeps of approvals.
 import type { Decision, DecisionRequest } from "../shared/decisions.ts";
 import type { DecisionAnswer } from "../shared/ipc.ts";
 
@@ -17,7 +18,18 @@ export interface DecisionSpec<T> {
 	settle(answer: GivenAnswer): T;
 	/** Explains an approval's tool call; only tool-call approvals have it. */
 	explain?: (options: { language: string; signal: AbortSignal }) => Promise<string>;
+	/** Hears how the decision closed, once it did. */
+	ended?: (end: DecisionEnd) => void;
 }
+
+/**
+ * How a decision closed: a window answered it (Esc's dismiss too), nobody did before it timed out after `seconds`,
+ * or its caller's signal or the session dropped it.
+ */
+export type DecisionEnd =
+	| { kind: "answered"; answer: DecisionAnswer }
+	| { kind: "timed-out"; seconds: number }
+	| { kind: "dropped" };
 
 /** What a decision changed, as session events. */
 export type DecisionChange = { kind: "decision_open"; decision: Decision } | { kind: "decision_closed"; id: string };
@@ -54,22 +66,29 @@ export class DecisionQueue {
 		return new Promise<T>((resolve) => {
 			// Aborted when the decision closes, so an explanation still on its way stops too.
 			const closing = new AbortController();
-			const finish = (result: T) => {
+			const finish = (result: T, end: DecisionEnd) => {
 				if (!this.open.delete(id)) return;
 				clearTimeout(timer);
 				signal?.removeEventListener("abort", close);
 				closing.abort();
 				this.onChange({ kind: "decision_closed", id });
+				spec.ended?.(end);
 				resolve(result);
 			};
-			const close = () => finish(spec.dismissed);
-			const timer = timeout ? setTimeout(close, timeout) : undefined;
+			const close = () => finish(spec.dismissed, { kind: "dropped" });
+			const timer = timeout
+				? setTimeout(
+						() => finish(spec.dismissed, { kind: "timed-out", seconds: Math.round(timeout / 1000) }),
+						timeout,
+					)
+				: undefined;
 			signal?.addEventListener("abort", close, { once: true });
 			const explain = spec.explain;
 			this.open.set(id, {
 				decision,
 				// settle() throws before anything closes when the answer does not fit.
-				answer: (answer) => finish(answer.kind === "dismiss" ? spec.dismissed : spec.settle(answer)),
+				answer: (answer) =>
+					finish(answer.kind === "dismiss" ? spec.dismissed : spec.settle(answer), { kind: "answered", answer }),
 				close,
 				explain: explain && ((language) => explain({ language, signal: closing.signal })),
 			});

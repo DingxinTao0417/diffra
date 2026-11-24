@@ -1,5 +1,6 @@
 // Short times: how long ago for session rows (now, 12m, 3h, 2d, 1mo, 1y), how long something took for
-// transcript rows (0.8s, 39s, 1m 4s, 1h 5m), and a clock that ticks while something on screen counts.
+// transcript rows (0.8s, 39s, 1m 4s, 1h 5m), the time of day a message was written, and a clock that ticks while
+// something on screen counts.
 import { useEffect, useState } from "react";
 import type { StringKey } from "../shared/strings.ts";
 
@@ -32,6 +33,11 @@ export function duration(ms: number, t: (key: StringKey, values?: Record<string,
 		hours: String(Math.floor(seconds / 3600)),
 		minutes: String(Math.floor((seconds % 3600) / 60)),
 	});
+}
+
+/** The time of day of `time`, in hours and minutes as the system writes them. */
+export function clock(time: number): string {
+	return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 /** The current time, in milliseconds since the epoch, again every second while `ticking`. */

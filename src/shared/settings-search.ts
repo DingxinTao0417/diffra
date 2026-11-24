@@ -21,6 +21,7 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
 	{ page: "general", id: "send", label: "general.sendWhileRunning", help: "general.sendWhileRunningHelp" },
 	{ page: "general", id: "queue", label: "general.queue", help: "general.queueHelp" },
 	{ page: "general", id: "enter", label: "general.enter" },
+	{ page: "general", id: "questions", label: "general.questions", help: "general.questionsHelp" },
 	{ page: "general", id: "escape", label: "general.escape", help: "general.escapeHelp" },
 	{ page: "general", id: "editor", label: "general.editor", help: "general.editorHelp" },
 	{ page: "general", id: "tools", label: "general.defaultTools", help: "general.defaultToolsHelp" },

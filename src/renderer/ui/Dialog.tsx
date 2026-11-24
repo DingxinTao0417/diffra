@@ -12,6 +12,7 @@ export function Dialog({
 	subtitle,
 	footer,
 	wide,
+	large,
 	onClose,
 	children,
 }: {
@@ -21,6 +22,8 @@ export function Dialog({
 	subtitle?: ReactNode;
 	footer?: ReactNode;
 	wide?: boolean;
+	/** As wide and tall as the window allows, for an image. */
+	large?: boolean;
 	onClose: () => void;
 	children?: ReactNode;
 }) {
@@ -73,7 +76,7 @@ export function Dialog({
 		<div ref={scrim} className="scrim">
 			<div
 				ref={box}
-				className="dialog"
+				className={large ? "dialog large" : "dialog"}
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby={titleId}

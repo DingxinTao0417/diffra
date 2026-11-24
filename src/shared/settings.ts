@@ -176,6 +176,9 @@ export const SEND_WHILE_RUNNING = ["steer", "follow-up"] as const;
 export type SendWhileRunning = (typeof SEND_WHILE_RUNNING)[number];
 export const ENTER_KEYS = ["enter", "mod-enter"] as const;
 export type EnterKey = (typeof ENTER_KEYS)[number];
+/** How long the agent's questions wait, when each has a recommended option, before those are taken; seconds or off. */
+export const QUESTION_TIMEOUTS = ["off", "30", "60", "300"] as const;
+export type QuestionTimeout = (typeof QUESTION_TIMEOUTS)[number];
 
 /** A change to one of the desktop's own settings, kept in desktop-state.json. */
 export const DesktopChangeSchema = Type.Union([
@@ -189,6 +192,7 @@ export const DesktopChangeSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("sendWhileRunning"), value: Type.Enum([...SEND_WHILE_RUNNING]) }),
 	Type.Object({ kind: Type.Literal("enterKey"), value: Type.Enum([...ENTER_KEYS]) }),
 	Type.Object({ kind: Type.Literal("autoUpdate"), value: Type.Boolean() }),
+	Type.Object({ kind: Type.Literal("questionTimeout"), value: Type.Enum([...QUESTION_TIMEOUTS]) }),
 ]);
 export type DesktopChange = Static<typeof DesktopChangeSchema>;
 
@@ -205,6 +209,7 @@ export interface DesktopLook {
 	codeFont: CodeFont;
 	sendWhileRunning: SendWhileRunning;
 	enterKey: EnterKey;
+	questionTimeout: QuestionTimeout;
 	/** The CLI's `outputPad`: compact transcripts when 0. */
 	density: "comfortable" | "compact";
 	/** Check the release feed for updates at start and every few hours. */

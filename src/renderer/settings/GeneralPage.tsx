@@ -1,5 +1,6 @@
 // Settings › General: the desktop's own settings (language, closing the last window, start at login, notifications,
-// the default folder, transcript detail, sending while Diffra works, the Enter key) with the tray menu's preview, and
+// the default folder, transcript detail, sending while Diffra works, the Enter key, how long the agent's questions
+// wait before their recommended options are taken) with the tray menu's preview, and
 // the CLI's settings the board lists, in the user's scope or the project's. The CLI's settings change through the
 // SDK's setters; those it has none for show read-only, dimmed.
 import { type ReactNode, useCallback, useState } from "react";
@@ -8,6 +9,8 @@ import {
 	type DesktopChange,
 	DOUBLE_ESCAPE_ACTIONS,
 	MERMAID_MODES,
+	QUESTION_TIMEOUTS,
+	type QuestionTimeout,
 	type SharedChange,
 	type SharedKey,
 	type SharedSettingsView,
@@ -41,6 +44,12 @@ const DETAIL_KEYS: Record<TranscriptDetail, StringKey> = {
 	normal: "general.detailNormal",
 	thinking: "general.detailThinking",
 	verbose: "general.detailVerbose",
+};
+const QUESTION_TIMEOUT_KEYS: Record<QuestionTimeout, StringKey> = {
+	off: "general.questionsOff",
+	"30": "general.questions30",
+	"60": "general.questions60",
+	"300": "general.questions300",
 };
 const ESCAPE_KEYS: Record<(typeof DOUBLE_ESCAPE_ACTIONS)[number], StringKey> = {
 	tree: "general.escapeTree",
@@ -286,6 +295,16 @@ function GeneralRows({
 								{ value: "mod-enter", label: t("general.modEnterSends", { key: mod }) },
 							]}
 							onChange={(value) => setDesktop({ kind: "enterKey", value })}
+						/>
+					</SettingRow>
+				)}
+				{user && (
+					<SettingRow id="questions" label={t("general.questions")} help={t("general.questionsHelp")}>
+						<Choice
+							label={t("general.questions")}
+							value={desktop.questionTimeout}
+							options={options(QUESTION_TIMEOUTS, QUESTION_TIMEOUT_KEYS)}
+							onChange={(value) => setDesktop({ kind: "questionTimeout", value })}
 						/>
 					</SettingRow>
 				)}

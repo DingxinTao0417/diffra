@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ModelSummary } from "./models.ts";
-import { applySessionEvent, type SessionSnapshot, type TranscriptItem } from "./session.ts";
+import { applySessionEvent, type ImageRef, type SessionSnapshot, type TranscriptItem } from "./session.ts";
 
 const empty: SessionSnapshot = {
 	items: [],
 	running: false,
 	activity: { kind: "idle" },
+	runActivity: { kind: "none" },
 	queue: { steering: [], followUp: [] },
 	model: null,
 	thinking: "off",
@@ -49,6 +50,9 @@ describe("applySessionEvent", () => {
 			step: { kind: "read", path: "a.txt", lines: null },
 			status: "running",
 			output: "",
+			cut: null,
+			images: [] as ImageRef[],
+			approval: null,
 			startedAt: 0,
 			durationMs: null,
 		} as const;
@@ -58,7 +62,15 @@ describe("applySessionEvent", () => {
 	});
 
 	it("never changes the snapshot it is given, and keeps unchanged items as they were", () => {
-		const first: TranscriptItem = { kind: "user", id: "u1", text: "hi", images: 0, files: [], skill: null };
+		const first: TranscriptItem = {
+			kind: "user",
+			id: "u1",
+			text: "hi",
+			images: [],
+			files: [],
+			skill: null,
+			at: 0,
+		};
 		const before = applySessionEvent(empty, { kind: "item_added", item: first });
 		const after = applySessionEvent(before, { kind: "item_added", item: { kind: "text", id: "a2.0", text: "" } });
 		expect(before.items).toHaveLength(1);

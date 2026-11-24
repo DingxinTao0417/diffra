@@ -1,11 +1,13 @@
 // The message box: Enter or the arrow button sends (or Ctrl Enter, as Settings › General says); while a run goes on it steers the run
-// and Alt with it queues for after it (or the other way round, as the settings say), and Stop ends it. Messages waiting to steer or follow show above the box, and an approval or an extension's
+// and Alt with it queues for after it (or the other way round, as the settings say), and Stop ends it. Messages waiting to steer or follow show above the box
+// (a lone one can go back into the box to edit, be removed, or steer the run now; several go back into the box together, as the SDK
+// takes its queue back only whole), and an approval or an extension's
 // question docks above it while the box waits. ＋ attaches files (also Ctrl U, a paste or a drop anywhere on
 // the window; while files are dragged over it the box shows a drop zone) and, in a session, switches plan mode (also Shift Tab), starts a goal, a skill or a prompt template,
 // and lists the session's MCP servers with what the session shows of them; `/` and `@` complete commands and files. Attached images get a warning when the model can't read
 // them. The approval control picks the tier; the model control opens the model menu, also with Ctrl L.
 
-import { ArrowUp, ChevronDown, FileUp, Plus, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, CornerDownLeft, FileUp, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import {
 	type ClipboardEvent,
 	type KeyboardEvent,
@@ -16,6 +18,7 @@ import {
 	useState,
 } from "react";
 import type { McpServerInfo, McpView } from "../../shared/extensions.ts";
+import type { QueueAction } from "../../shared/ipc.ts";
 import type { SessionQueue } from "../../shared/session.ts";
 import { MODE_KEYS } from "../decision/approval-text.ts";
 import { useT } from "../i18n.tsx";
@@ -49,6 +52,7 @@ export function Composer({
 	disabled,
 	starting,
 	queue,
+	takeQueue = null,
 	model,
 	approval,
 	where = null,
@@ -71,6 +75,8 @@ export function Composer({
 	/** The session is being created or opened: typing works, sending waits. */
 	starting: boolean;
 	queue: SessionQueue | null;
+	/** Takes messages off the queue; resolves to the texts that go back into the box. */
+	takeQueue?: ((action: QueueAction) => Promise<string[]>) | null;
 	model: ModelControl | null;
 	/** The session's approval mode; null on the new-session page, where the default mode applies. */
 	approval: ApprovalControls | null;
@@ -305,6 +311,16 @@ export function Composer({
 			.catch((error: unknown) => console.error("Listing the MCP servers failed", error));
 	};
 	const insert = (command: string) => edit({ text: `/${command} ${text}`, caret: command.length + 2 });
+	// Messages taken off the queue go back into the box before what is typed there.
+	const take = (action: QueueAction) => {
+		takeQueue?.(action)
+			.then((texts) => {
+				if (texts.length === 0) return;
+				const next = [...texts, text].filter((part) => part.trim() !== "").join("\n\n");
+				edit({ text: next, caret: next.length });
+			})
+			.catch((error: unknown) => console.error("Taking messages off the queue failed", error));
+	};
 
 	const queued = queue
 		? [
@@ -324,10 +340,52 @@ export function Composer({
 							<span className={entry.steer ? "badge b-acc" : "badge"}>
 								{entry.steer ? t("composer.steering") : t("composer.queued")}
 							</span>
-							<span className="ell">{entry.text}</span>
+							<span className="ell grow">{entry.text}</span>
+							{takeQueue && queued.length === 1 && (
+								<span className="queue-act">
+									<button
+										type="button"
+										className="btn ghost sm icon"
+										aria-label={t("composer.queueEdit")}
+										title={t("composer.queueEdit")}
+										onClick={() => take({ kind: "edit", steer: entry.steer, text: entry.text })}
+									>
+										<Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
+									</button>
+									{!entry.steer && (
+										<button
+											type="button"
+											className="btn ghost sm icon"
+											aria-label={t("composer.queueSendNow")}
+											title={t("composer.queueSendNow")}
+											onClick={() => take({ kind: "send-now", steer: false, text: entry.text })}
+										>
+											<CornerDownLeft size={13} strokeWidth={1.8} aria-hidden="true" />
+										</button>
+									)}
+									<button
+										type="button"
+										className="btn ghost sm icon"
+										aria-label={t("composer.queueRemove")}
+										title={t("composer.queueRemove")}
+										onClick={() => take({ kind: "remove", steer: entry.steer, text: entry.text })}
+									>
+										<Trash2 size={13} strokeWidth={1.8} aria-hidden="true" />
+									</button>
+								</span>
+							)}
 						</li>
 					))}
 				</ul>
+			)}
+			{takeQueue && queued.length > 1 && (
+				<div className="queue-foot">
+					<span className="xs faint grow">{t("composer.queueTogether")}</span>
+					<button type="button" className="btn ghost sm" onClick={() => take({ kind: "take-all" })}>
+						<Pencil size={13} strokeWidth={1.8} aria-hidden="true" />
+						{t("composer.queueTakeAll")}
+					</button>
+				</div>
 			)}
 			{dock}
 			{!replaced && goal}

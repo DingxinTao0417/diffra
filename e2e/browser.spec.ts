@@ -244,7 +244,7 @@ test("Diffra opens a local page, reads it, types and clicks; the banner offers T
 	await send(page, "click e2");
 	await expect(toolResult(page, `Clicked button “Save”. The page is now “Saved Ada” (${url}).`)).toBeVisible();
 	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveText("Saved Ada");
-	await transcript(page).getByRole("button", { name: "Ran 1 tool" }).last().click();
+	await transcript(page).getByRole("button", { name: "Used the browser 1 time" }).last().click();
 	await expect(transcript(page).getByRole("button", { name: /^Browser\s*click “Save”/ })).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
@@ -296,7 +296,7 @@ test("stops at a local sign-in page and never types into its password or code fi
 	const { app, page, errors, close } = await launch();
 	await startSession(page, `browse 127.0.0.1:${site.port}/login`);
 	// The run ends at the sign-in page: no answer follows the tool's result.
-	await transcript(page).getByRole("button", { name: "Ran 1 tool" }).click();
+	await transcript(page).getByRole("button", { name: "Used the browser 1 time" }).click();
 	const step = transcript(page).getByRole("button", { name: /^Browser\s*open 127\.0\.0\.1/ });
 	await expect(step).toBeVisible();
 	await expect(page.locator(".cbar .btn.danger")).toBeHidden();
@@ -422,7 +422,7 @@ test("runs dev servers from .diffra/launch.json: start, open, stop, a failure wi
 			`The dev server web answers on port ${port}. Opened http://localhost:${port}/ in tab b3: “Dev page”.`,
 		),
 	).toBeVisible({ timeout: 60_000 });
-	await transcript(page).getByRole("button", { name: "Ran 1 tool" }).last().click();
+	await transcript(page).getByRole("button", { name: "Used the browser 1 time" }).last().click();
 	await expect(
 		transcript(page).getByRole("button", {
 			name: new RegExp(`^Dev server\\s*web\\s*node server\\.cjs · ready on :${port}`),

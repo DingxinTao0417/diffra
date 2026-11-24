@@ -1,7 +1,8 @@
 import type { ToolCallApproval } from "@diffra-ai/cli";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Decision } from "../shared/decisions.ts";
 import type { DecisionAnswer } from "../shared/ipc.ts";
+import type { DecisionData } from "./decision-records.ts";
 import { DecisionQueue } from "./decisions.ts";
 import { createDesktopUIContext } from "./ui-bridge.ts";
 
@@ -9,6 +10,7 @@ function bridge(trusted = true) {
 	const decisions = new DecisionQueue(() => {});
 	const notices: string[] = [];
 	const shown: string[] = [];
+	const decided: DecisionData[] = [];
 	const ui = createDesktopUIContext({
 		ask: (spec, options) => decisions.ask(spec, options),
 		notify: (message, level) => notices.push(`${level}: ${message}`),
@@ -16,6 +18,7 @@ function bridge(trusted = true) {
 		status: (key, text) => shown.push(`status ${key}: ${text ?? "-"}`),
 		widget: (key, lines) => shown.push(`widget ${key}: ${lines?.join("|") ?? "-"}`),
 		unsupported: (what, key) => shown.push(`unsupported ${what}${key ? ` ${key}` : ""}`),
+		decided: (record) => decided.push(record),
 	});
 	const open = (): Decision => {
 		const decision = decisions.list()[0];
@@ -23,7 +26,7 @@ function bridge(trusted = true) {
 		return decision;
 	};
 	const answer = (given: DecisionAnswer) => decisions.answer(open().id, given);
-	return { ui, decisions, notices, shown, open, answer };
+	return { ui, decisions, notices, shown, decided, open, answer };
 }
 
 function toolCall(fields: Partial<ToolCallApproval>): ToolCallApproval {
@@ -250,8 +253,115 @@ describe("questions", () => {
 			{ kind: "select", value: "No" },
 		];
 		for (const misfit of misfits) expect(() => answer(misfit)).toThrow("does not fit");
+		// Not every question has a recommended option: the countdown's answer does not fit.
+		expect(() => answer({ kind: "recommended", seconds: 60 })).toThrow("does not fit");
 		answer({ kind: "dismiss" });
 		await expect(pending).resolves.toBeUndefined();
+	});
+
+	it("answers each question with its recommended option when nobody answered, and says so for the card", async () => {
+		const { ui, answer, decided } = bridge();
+		const recommended = [
+			{ ...questions[0], recommended: 1 },
+			{ ...questions[1], recommended: 0 },
+		].map((question) => ({ question: "", header: "", options: [], multiSelect: false, ...question }));
+		const pending = ui.askQuestions?.({ toolCallId: "q-2", questions: recommended });
+		answer({ kind: "recommended", seconds: 60 });
+		await expect(pending).resolves.toEqual([
+			{ kind: "options", labels: ["Before the text"] },
+			{ kind: "options", labels: ["JSON"] },
+		]);
+		expect(decided).toEqual([{ kind: "questions", callId: "q-2", seconds: 60 }]);
+	});
+
+	it("records nothing when the user answered the questions", async () => {
+		const { ui, answer, decided } = bridge();
+		const pending = ui.askQuestions?.({ toolCallId: "q-1", questions });
+		answer({ kind: "dismiss" });
+		await pending;
+		expect(decided).toEqual([]);
+	});
+});
+
+describe("approval records", () => {
+	it("records what the user answered: once, always, a denial with its note, Esc as a denial", async () => {
+		const { ui, answer, decided } = bridge();
+		const answers: DecisionAnswer[] = [
+			{ kind: "approval", answer: { kind: "once" } },
+			{ kind: "approval", answer: { kind: "always" } },
+			{ kind: "approval", answer: { kind: "deny", feedback: "  keep the cache " } },
+			{ kind: "dismiss" },
+		];
+		for (const given of answers) {
+			const pending = ui.approve?.(toolCall({ subject: { kind: "command", command: "rm -rf build\necho done" } }));
+			answer(given);
+			await pending;
+		}
+		const record = (answer: unknown) => ({
+			kind: "approval",
+			callId: "call-1",
+			record: { subject: "rm -rf build", answer },
+		});
+		expect(decided).toEqual([
+			record({ kind: "once" }),
+			record({ kind: "always" }),
+			record({ kind: "deny", note: "keep the cache" }),
+			record({ kind: "deny", note: null }),
+		]);
+	});
+
+	it("names an edit by its path and another tool by its name, and a sandbox approval without a call", async () => {
+		const { ui, answer, decided } = bridge();
+		const edit = ui.approve?.(
+			toolCall({
+				toolName: "write",
+				subject: { kind: "edit", path: "src/a.ts", diff: undefined },
+				remember: undefined,
+			}),
+		);
+		answer({ kind: "approval", answer: { kind: "once" } });
+		await edit;
+		const tool = ui.approve?.(
+			toolCall({ toolName: "mcp__db__query", subject: { kind: "tool" }, remember: undefined }),
+		);
+		answer({ kind: "approval", answer: { kind: "once" } });
+		await tool;
+		const sandbox = ui.approve?.({
+			kind: "sandbox",
+			title: "The sandbox blocked this command",
+			action: { kind: "command", command: "npm publish" },
+		});
+		answer({ kind: "approval", answer: { kind: "once" } });
+		await sandbox;
+		expect(decided.map((entry) => (entry.kind === "questions" ? null : entry.record.subject))).toEqual([
+			"src/a.ts",
+			"mcp__db__query",
+			"npm publish",
+		]);
+		expect(decided[2]).toEqual({ kind: "sandbox", record: { subject: "npm publish", answer: { kind: "once" } } });
+	});
+
+	it("records an approval that closed by itself, and nothing for one the stopped run dropped", async () => {
+		vi.useFakeTimers();
+		try {
+			const { ui, decided } = bridge();
+			const timed = ui.approve?.(toolCall({}), { timeout: 30_000 });
+			vi.advanceTimersByTime(30_000);
+			await expect(timed).resolves.toBeUndefined();
+			const controller = new AbortController();
+			const dropped = ui.approve?.(toolCall({}), { signal: controller.signal });
+			controller.abort();
+			await dropped;
+			expect(decided).toEqual([
+				{
+					kind: "approval",
+					callId: "call-1",
+					record: { subject: "npm test && git status", answer: { kind: "timed-out", seconds: 30 } },
+				},
+			]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

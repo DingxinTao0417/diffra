@@ -1,13 +1,14 @@
 // One session: its title bar (the session menu, and icon buttons: Terminal and Browser open a new tab of theirs in
 // the right panel, Files, Changes and Side task show their tab, then the overview card and Panel, which shows or
-// hides the right panel with its tabs as they are), the transcript (kept scrolled to the end
-// while the user is there) with the overview card floating over it, and the composer, with the decision area:
+// hides the right panel with its tabs as they are), the conversation (Conversation.tsx: the transcript in its
+// scroll box) with the overview card floating over it, and the composer, with the decision area:
 // approvals dock above the composer, questions and plans take its place, and the goal bar sits over the box. A
 // subagent's view or the session's tree (Ctrl Shift T, or Esc twice on an empty box as the CLI's setting says)
 // takes the transcript's place. The right panel sits next to them, or over them while its Maximize is on, unless it
 // was popped out into its own window.
 // Diffra Desktop's own `/` commands run here; every other message goes to the session. File links in the transcript
-// and the panel open the session's Files pane, and the Files pane's Mention writes into the composer.
+// and the panel open the session's Files pane, a step's Open full output asks main for the file the SDK kept, and
+// the Files pane's Mention writes into the composer.
 import {
 	Folder,
 	GitCompare,
@@ -20,7 +21,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FileReference } from "../../shared/files.ts";
-import type { SessionSummary, Workspace } from "../../shared/ipc.ts";
+import type { QueueAction, SessionSummary, Workspace } from "../../shared/ipc.ts";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
 import { DecisionArea } from "../decision/DecisionArea.tsx";
@@ -37,6 +38,7 @@ import type { ApprovalControls } from "./ApprovalControl.tsx";
 import type { Outgoing } from "./attachments.ts";
 import type { CompletionSource } from "./Completion.tsx";
 import { Composer, type McpServersSource } from "./Composer.tsx";
+import { Conversation, type ConversationHandle } from "./Conversation.tsx";
 import { DESKTOP_COMMANDS, desktopCommand } from "./commands.ts";
 import { takeDraft } from "./drafts.ts";
 import { FileLinks } from "./file-links.ts";
@@ -45,11 +47,8 @@ import { mention, useMentions } from "./mentions.ts";
 import { Overview, useOverviewOpen } from "./Overview.tsx";
 import { SessionStatus } from "./SessionStatus.tsx";
 import { SubagentTitle, SubagentView } from "./SubagentView.tsx";
-import { Transcript } from "./Transcript.tsx";
+import { StepOutputs } from "./step-outputs.ts";
 import { TreeTitle, TreeView } from "./Tree.tsx";
-
-// How close to the end counts as "at the end": new output then keeps the view there.
-const FOLLOW_DISTANCE = 80;
 
 /** `agentId` shows one of the session's subagents in the transcript's place, `tree` the session's tree. */
 export function SessionView({
@@ -67,8 +66,7 @@ export function SessionView({
 	const actions = useActions();
 	const snapshot = useSession(summary.id);
 	const settings = useDesktopSettings();
-	const scroller = useRef<HTMLDivElement>(null);
-	const following = useRef(true);
+	const conversation = useRef<ConversationHandle>(null);
 	// What the box holds, so it comes back after a subagent's view took the transcript's place.
 	const typed = useRef<string | null>(null);
 	typed.current ??= takeDraft(summary.id);
@@ -113,23 +111,6 @@ export function SessionView({
 		if (movedTo) actions.navigate({ kind: "session", sessionId: movedTo });
 	}, [movedTo, actions]);
 
-	useLayoutEffect(() => {
-		const element = scroller.current;
-		if (element && following.current && snapshot) element.scrollTop = element.scrollHeight;
-	}, [snapshot]);
-
-	// The decision area changes the composer's height (a question's next page, a note row): the transcript
-	// above it keeps showing its end.
-	useEffect(() => {
-		const element = scroller.current;
-		if (!element) return;
-		const observer = new ResizeObserver(() => {
-			if (following.current) element.scrollTop = element.scrollHeight;
-		});
-		observer.observe(element);
-		return () => observer.disconnect();
-	}, []);
-
 	const completion = useMemo<CompletionSource>(
 		() => ({
 			commands: async () => [
@@ -161,6 +142,12 @@ export function SessionView({
 	const openFile = useCallback(
 		(reference: FileReference) => {
 			request("files.open", { sessionId, path: reference.path, lines: reference.lines }).catch(actions.report);
+		},
+		[sessionId, actions],
+	);
+	const openOutput = useCallback(
+		(stepId: string) => {
+			request("session.openStepOutput", { sessionId, stepId }).catch(actions.report);
 		},
 		[sessionId, actions],
 	);
@@ -203,13 +190,19 @@ export function SessionView({
 		return true;
 	};
 	const send = (name: "session.prompt" | "session.followUp") => (message: Outgoing) => {
-		following.current = true;
+		conversation.current?.follow();
 		if (runCommand(message)) return;
 		request(name, { sessionId, ...message }).catch((error: unknown) => console.error(error));
 	};
 	const stop = () => {
 		request("session.abort", { sessionId }).catch((error: unknown) => console.error(error));
 	};
+	// A refusal (the queue changed meanwhile) shows in the window; nothing goes back into the box then.
+	const takeQueue = (action: QueueAction) =>
+		request("session.queue", { sessionId, action }).catch((error: unknown) => {
+			actions.report(error);
+			return [];
+		});
 	// Esc twice on an empty box does what the CLI's `doubleEscapeAction` setting says: the tree, a fork, or nothing.
 	const doubleEscape = () => {
 		request("session.doubleEscape", { sessionId })
@@ -370,17 +363,14 @@ export function SessionView({
 						) : (
 							<>
 								<div className="session-stage">
-									<div
-										className="session-scroll"
-										ref={scroller}
-										onScroll={(event) => {
-											const element = event.currentTarget;
-											following.current =
-												element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_DISTANCE;
-										}}
-									>
-										{snapshot && <Transcript sessionId={sessionId} snapshot={snapshot} detail={detail} />}
-									</div>
+									<StepOutputs.Provider value={openOutput}>
+										<Conversation
+											ref={conversation}
+											sessionId={sessionId}
+											snapshot={snapshot}
+											detail={detail}
+										/>
+									</StepOutputs.Provider>
 									{overview && snapshot && (
 										<Overview
 											ref={overviewCard}
@@ -401,6 +391,7 @@ export function SessionView({
 									disabled={snapshot === null}
 									starting={snapshot === null}
 									queue={snapshot?.queue ?? null}
+									takeQueue={takeQueue}
 									model={modelControl}
 									approval={approval}
 									dock={area ?? null}

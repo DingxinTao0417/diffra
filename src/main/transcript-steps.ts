@@ -1,11 +1,13 @@
 // The step a tool call is in the transcript: what it works on, read from its arguments and its result, so its
-// row reads "Read sdk.ts:1-120" or "Command npm test · exit 1" instead of the tool's name and raw arguments.
+// row reads "Read sdk.ts:1-120" or "Command npm test · exit 1" instead of the tool's name and raw arguments; what
+// its row leaves out of the output, and the file the SDK kept the whole output in.
 // Tool arguments come from the model and results from the tool, both typed loosely by the SDK: every field is
 // checked before it is used.
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, relative } from "node:path";
 import { formatReadLineRange } from "@diffra-ai/cli";
 import { parseUnifiedDiff } from "../shared/diff.ts";
-import type { BrowserAction, CommandOutcome, EditDiff, Task, ToolStep } from "../shared/session.ts";
+import type { BrowserAction, CommandOutcome, EditDiff, OutputCut, Task, ToolStep } from "../shared/session.ts";
 import {
 	BROWSER_CLICK_TOOL_NAME,
 	BROWSER_CONSOLE_TOOL_NAME,
@@ -16,6 +18,7 @@ import {
 	BROWSER_TYPE_TOOL_NAME,
 } from "./browser-tools.ts";
 import { TERMINAL_READ_LINES, TERMINAL_READ_TOOL_NAME, TERMINAL_RUN_TOOL_NAME } from "./desktop-tools.ts";
+import { samePath } from "./paths.ts";
 
 /** The step a call to `name` with `args` starts as; paths inside `cwd` become relative to it. */
 export function startStep(name: string, args: unknown, cwd: string): ToolStep {
@@ -113,13 +116,28 @@ function pageAddress(url: string): string {
 	return url.replace(/^https?:\/\//, "");
 }
 
+/**
+ * What a call works on, in a few words, for the line that says which call the model is writing: its file
+ * (relative to `cwd` when inside it), or the first line of the argument that names it best. Empty until the
+ * arguments written so far say.
+ */
+export function callTarget(args: unknown, cwd: string): string {
+	const arg = summaryArg(args);
+	if (!arg) return "";
+	return arg.name === "path" || arg.name === "file_path" ? shortPath(arg.value, cwd) : firstLine(arg.value);
+}
+
 // One line for a call's arguments: the argument that best names what it works on.
 function summarize(args: unknown): string {
+	return firstLine(summaryArg(args)?.value ?? "");
+}
+
+function summaryArg(args: unknown): { name: string; value: string } | undefined {
 	for (const name of SUMMARY_ARGS) {
 		const value = stringField(args, name);
-		if (value !== undefined && value.trim() !== "") return firstLine(value);
+		if (value !== undefined && value.trim() !== "") return { name, value };
 	}
-	return "";
+	return undefined;
 }
 
 // The argument that best names what a tool call works on, in order of preference.
@@ -137,6 +155,46 @@ const OUTPUT_LIMIT = 8000;
 /** The end of a long output, as step rows keep it. */
 export function tail(text: string): string {
 	return text.length > OUTPUT_LIMIT ? text.slice(-OUTPUT_LIMIT) : text;
+}
+
+/**
+ * What a step's row leaves out of `text`, the output its tool returned: what the tool itself cut before it
+ * answered, as the SDK's truncation details in `details` say, and what `tail` drops. Null when the row shows all.
+ */
+export function outputCut(details: unknown, text: string): OutputCut | null {
+	const cut: OutputCut = {
+		tool: toolCut(field(details, "truncation")),
+		characters: Math.max(0, text.length - OUTPUT_LIMIT),
+		full: fullOutputPath(details) !== undefined,
+	};
+	return cut.tool || cut.characters > 0 || cut.full ? cut : null;
+}
+
+/** The file the SDK kept a step's whole output in, as its result's details name it. */
+export function fullOutputPath(details: unknown): string | undefined {
+	return stringField(details, "fullOutputPath") || undefined;
+}
+
+/**
+ * Whether `path` is one of the SDK's output files: `diffra-<tool>-<16 hex digits>.log` or `.txt` in the system's
+ * temporary folder (output-files.ts in the SDK). A session file from elsewhere can name any path as a step's full
+ * output; only these open.
+ */
+export function isOutputFile(path: string): boolean {
+	return samePath(tmpdir())(dirname(path)) && /^diffra-[a-z-]+-[0-9a-f]{16}\.(log|txt)$/.test(basename(path));
+}
+
+// Whole lines the tool left out, or bytes of a line too long to show (the SDK's TruncationResult).
+function toolCut(truncation: unknown): OutputCut["tool"] {
+	if (field(truncation, "truncated") !== true) return null;
+	const count = (name: string) => {
+		const value = field(truncation, name);
+		return typeof value === "number" ? value : 0;
+	};
+	const lines = count("totalLines") - count("outputLines");
+	if (lines > 0) return { unit: "lines", hidden: lines, total: count("totalLines") };
+	const bytes = count("totalBytes") - count("outputBytes");
+	return bytes > 0 ? { unit: "bytes", hidden: bytes, total: count("totalBytes") } : null;
 }
 
 /** The text parts of a tool result or partial result, joined (trust boundary: the SDK types them as `any`). */

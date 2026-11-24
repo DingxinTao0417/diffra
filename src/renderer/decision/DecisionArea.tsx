@@ -49,7 +49,12 @@ export function DecisionArea({
 
 	const answer = (given: DecisionAnswer) => {
 		if (!id) return;
-		request("session.answerDecision", { sessionId, decisionId: id, answer: given }).catch(actions.report);
+		request("session.answerDecision", { sessionId, decisionId: id, answer: given }).catch((error: unknown) => {
+			// Every window that shows the questions counts down; the first to finish answers them, and the others' late
+			// answers find them closed.
+			if (given.kind === "recommended") console.warn("The questions were answered already", error);
+			else actions.report(error);
+		});
 	};
 	const latest = useRef(answer);
 	latest.current = answer;

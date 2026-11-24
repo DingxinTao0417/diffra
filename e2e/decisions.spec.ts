@@ -1,5 +1,6 @@
-// The decision area end to end: approvals in Ask mode (commands, edits, Explain, deny with a note, Esc), the
-// agent's questions, plan approval from plan mode, extension dialogs with a countdown, approvals the test
+// The decision area end to end: approvals in Ask mode (commands, edits, Explain, deny with a note, Esc) and the
+// lines they leave in the conversation, the agent's questions (with the countdown that takes the recommended options,
+// set in Settings › General), plan approval from plan mode, extension dialogs with a countdown, approvals the test
 // extension asks for directly (Auto-approve blocks, hooks, the sandbox), a real sandbox denial, two windows on
 // one session, the system notification, the approval tiers and Settings › Permissions & sandbox.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -36,6 +37,11 @@ test("asks before a command in Ask mode, explains it and allows it once", async 
 	await expect(transcript(page).getByText("Tool result: approved")).toBeVisible();
 	await expect(box(page)).toBeEnabled();
 	await expect(sidebar(page).getByText("waiting")).toBeHidden();
+	// The call's group, opened, keeps what was asked and decided.
+	await transcript(page)
+		.getByRole("button", { name: /^Ran 1 command/ })
+		.click();
+	await expect(transcript(page).locator(".tli-approval")).toHaveText("Allowed once: echo approved");
 	expect(errors).toEqual([]);
 	await close();
 });
@@ -76,6 +82,8 @@ test("denies a command with a note for the agent, Esc denies, and a failed expla
 	await expect(
 		transcript(page).getByText(/The tool failed: The user denied this bash call\. The user said: use printf/),
 	).toBeVisible();
+	// A failed call's group stays open, with the line of the denial and its note.
+	await expect(transcript(page).locator(".tli-approval")).toHaveText(["Denied: echo nope · note: use printf"]);
 
 	await send(page, "run unexplainable");
 	await approval.getByRole("button", { name: "Explain", exact: true }).click();
@@ -84,8 +92,45 @@ test("denies a command with a note for the agent, Esc denies, and a failed expla
 	await page.keyboard.press("Escape");
 	await expect(approval).toBeHidden();
 	await expect(transcript(page).getByText("The tool failed: The user denied this bash call.").last()).toBeVisible();
+	await expect(transcript(page).locator(".tli-approval").last()).toHaveText("Denied: unexplainable");
 	expect(errors).toEqual([]);
 	await close();
+});
+
+test("approval lines stay with the session when it opens again, and automatic allows leave none", async () => {
+	const { page, dir, errors, quit } = await launch({ settings: ASK });
+	await startSession(page, "run echo kept");
+	await dock(page, "Shell wants to run a command").getByRole("button", { name: "Allow once" }).click();
+	await expect(transcript(page).getByText("Tool result: kept")).toBeVisible();
+	await send(page, "run rm -rf build");
+	const approval = dock(page, "Shell wants to run a command");
+	await approval.getByRole("button", { name: "Deny" }).click();
+	await approval.getByRole("textbox", { name: "Tell Diffra what to do instead (optional)" }).fill("keep the cache");
+	await approval.getByRole("button", { name: "Deny" }).click();
+	await expect(transcript(page).getByText(/The user said: keep the cache/)).toBeVisible();
+	// Full access lets the next command through without asking: no line.
+	await page.getByRole("button", { name: "Approval mode: Ask" }).click();
+	await page
+		.getByRole("menu", { name: "Approval mode" })
+		.getByRole("menuitemradio", { name: /^Full access/ })
+		.click();
+	await send(page, "run echo free");
+	await expect(transcript(page).getByText("Tool result: free")).toBeVisible();
+	await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+	expect(errors).toEqual([]);
+	await quit();
+
+	const again = await launch({ dir });
+	await sidebar(again.page).getByRole("button", { name: "run echo kept" }).click();
+	await expect(transcript(again.page).getByText("Tool result: free")).toBeVisible();
+	const closed = transcript(again.page).locator(".tlg-h[aria-expanded=false]");
+	while ((await closed.count()) > 0) await closed.first().click();
+	await expect(transcript(again.page).locator(".tli-approval")).toHaveText([
+		"Allowed once: echo kept",
+		"Denied: rm -rf build · note: keep the cache",
+	]);
+	expect(again.errors).toEqual([]);
+	await again.close();
 });
 
 test("shows an edit's diff and allows edits for the rest of the session", async () => {
@@ -112,7 +157,10 @@ test("answers the agent's questions page by page and keeps the record in the tra
 	await startSession(page, "ask questions");
 	const first = dock(page, "Where does --priority go?");
 	await expect(first.getByText("1/2")).toBeVisible();
-	await expect(first.getByRole("button", { name: /Text first, flag after\s*recommended/ })).toBeVisible();
+	await expect(first.getByRole("button", { name: /Text first, flag after\s*Recommended/ })).toBeVisible();
+	// The second question has no recommended option: nothing counts down.
+	await expect(first.getByText(/continues with the recommended options/)).toBeHidden();
+	await expect(first.getByRole("button", { name: /^1\s*Text first/ })).toBeFocused();
 	await expect(box(page)).toBeHidden();
 	await expect(sidebar(page).getByText("question", { exact: true })).toBeVisible();
 	await first.getByRole("button", { name: /^2\s*Flag first/ }).click();
@@ -124,7 +172,8 @@ test("answers the agent's questions page by page and keeps the record in the tra
 	await second.getByRole("button", { name: "Send answers" }).click();
 
 	const card = transcript(page).getByRole("region", { name: "Questions" });
-	await expect(card.getByText("answered")).toBeVisible();
+	await expect(card.getByText("answered", { exact: true })).toBeVisible();
+	await expect(card.getByText("Answered by you")).toBeVisible();
 	await expect(card.getByText("Flag first")).toBeVisible();
 	await expect(card.getByText("Table, JSON")).toBeVisible();
 	await expect(transcript(page).getByText(/Tool result: The user answered/)).toBeVisible();
@@ -140,6 +189,74 @@ test("answers the agent's questions page by page and keeps the record in the tra
 	const record = transcript(page).getByRole("region", { name: "Questions" }).last();
 	await expect(record.getByText("Either works")).toBeVisible();
 	await expect(record.getByText("No preference")).toBeVisible();
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("questions that all have a recommended option count down, pause while looked at, and go on with those", async () => {
+	const { page, dir, errors, close } = await launch();
+	await openWorkspace(page);
+	// Settings › General: 60 seconds by default; this test sets 30.
+	await sidebar(page)
+		.getByRole("button", { name: /^Settings/ })
+		.click();
+	const wait = page.getByRole("group", { name: "Unanswered questions" });
+	await expect(wait.getByRole("button", { name: "60 seconds" })).toHaveAttribute("aria-pressed", "true");
+	await wait.getByRole("button", { name: "30 seconds" }).click();
+	await expect(wait.getByRole("button", { name: "30 seconds" })).toHaveAttribute("aria-pressed", "true");
+	await expect
+		.poll(() => JSON.parse(readFileSync(join(dir, "desktop-state.json"), "utf8")).settings.questionTimeout)
+		.toBe("30");
+	await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "← Back to sessions" }).click();
+
+	// The window's clock runs only as the test moves it: no test waits half a minute.
+	await page.clock.install();
+	await send(page, "ask recommended");
+	const panel = dock(page, "Where does --priority go?");
+	await expect(panel.getByText("No answer in 30s continues with the recommended options")).toBeVisible();
+	// The panel leaves the focus outside, so the countdown runs until the user comes to it.
+	await expect(panel.getByRole("button", { name: /^1\s*Text first/ })).not.toBeFocused();
+	await page.clock.fastForward(10_000);
+	await expect(panel.getByText("No answer in 20s continues with the recommended options")).toBeVisible();
+	await panel.hover();
+	await expect(panel.getByText("Paused while you look · 20s left")).toBeVisible();
+	await page.clock.fastForward(20_000);
+	await expect(panel.getByText("Paused while you look · 20s left")).toBeVisible();
+	await page.mouse.move(5, 450);
+	await expect(panel.getByText("No answer in 20s continues with the recommended options")).toBeVisible();
+	await page.clock.fastForward(21_000);
+	await expect(panel).toBeHidden();
+	const card = transcript(page).getByRole("region", { name: "Questions" });
+	await expect(card.getByText("No answer in 30s: continued with the recommended option")).toBeVisible();
+	await expect(card.getByText("Text first, flag after")).toBeVisible();
+	await expect(card.getByText("JSON", { exact: true })).toBeVisible();
+	await expect(transcript(page).getByText(/Tool result: The user answered/)).toBeVisible();
+
+	// Take my time stops it; the user answers later.
+	await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+	await send(page, "ask recommended");
+	await panel.getByRole("button", { name: "Take my time" }).click();
+	await expect(panel.getByText(/continues with the recommended options|Paused while you look/)).toBeHidden();
+	await page.mouse.move(5, 450);
+	await page.clock.fastForward(60_000);
+	await expect(panel).toBeVisible();
+	await panel.getByRole("button", { name: /^2\s*Flag first/ }).click();
+	await dock(page, "Which output should the list command start with?")
+		.getByRole("button", { name: /Markdown/ })
+		.click();
+	await expect(card.last().getByText("Answered by you")).toBeVisible();
+
+	// Off: nothing counts down.
+	await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+	await sidebar(page)
+		.getByRole("button", { name: /^Settings/ })
+		.click();
+	await wait.getByRole("button", { name: "Wait" }).click();
+	await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "← Back to sessions" }).click();
+	await sidebar(page).getByRole("button", { name: "ask recommended" }).click();
+	await send(page, "ask recommended");
+	await expect(panel.getByRole("button", { name: /^1\s*Text first/ })).toBeFocused();
+	await expect(panel.getByText(/continues with the recommended options/)).toBeHidden();
 	expect(errors).toEqual([]);
 	await close();
 });

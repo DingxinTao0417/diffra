@@ -236,6 +236,13 @@
 .efc-i:last-child {
 	padding-bottom: 10px;
 }
+.efc-by {
+	padding: 6px 12px 0;
+}
+.dock-f.countdown {
+	padding-top: 0;
+	color: var(--muted);
+}
 .efc-b {
 	padding: 10px 14px 12px;
 	font-size: 13px;

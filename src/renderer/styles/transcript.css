@@ -1,5 +1,6 @@
-/* The transcript's steps, thoughts, subagents, turn cards, message actions, summaries and system lines, and
-   the composer's attachments, completion list and status notes. */
+/* The transcript's steps, thoughts, subagents, turn cards, message actions (with what a run used), summaries and
+   system lines, the line that says what a run does, the find bar's marks, images and their large view, diagrams and
+   math, the undo dialog, and the composer's attachments, completion list and status notes. */
 
 /* Steps */
 .tag {
@@ -120,20 +121,187 @@
 	align-items: center;
 	margin-bottom: 6px;
 }
-.thumb {
-	width: 40px;
-	height: 40px;
+/* Images: thumbnails in a message or under a collapsed group, a step's images, and one large over the window */
+.thumbs {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.thumb,
+.thumb-more,
+.step-image {
+	display: inline-grid;
+	place-items: center;
 	flex: none;
+	padding: 0;
+	overflow: hidden;
 	border: 1px solid var(--border);
 	border-radius: 8px;
 	background: linear-gradient(135deg, var(--surface2), var(--border2));
+	color: var(--faint);
+	cursor: zoom-in;
+}
+.thumb,
+.thumb-more {
+	width: 40px;
+	height: 40px;
+}
+.thumb img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.thumb-more {
+	background: var(--surface2);
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+}
+.thumb:hover,
+.thumb-more:hover,
+.step-image:hover {
+	border-color: var(--accent);
+}
+.tlg-thumbs {
+	padding: 2px 0 4px 22px;
+}
+.tli-images {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 4px 0 6px 22px;
+}
+.step-image {
+	min-width: 80px;
+	min-height: 60px;
+	max-width: 100%;
+	background: var(--surface2);
+}
+.step-image img {
+	display: block;
+	max-width: 100%;
+	max-height: 280px;
+}
+.dialog.large {
+	width: auto;
+	min-width: min(480px, 100%);
+	max-width: min(1100px, 100%);
+}
+.image-view {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 120px;
+	border-radius: 8px;
+	background: var(--surface2);
+}
+.image-view img {
+	display: block;
+	max-width: 100%;
+	max-height: calc(100vh - 230px);
+	object-fit: contain;
+}
+
+/* A call's approval, and consecutive edits of one file */
+.tli-approval {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	margin: 1px 0 2px 22px;
+	color: var(--faint);
+	font-size: 11.5px;
+}
+.tli-approval svg {
+	flex: none;
+}
+.tli-edit-h {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 0 0 22px;
+}
+.tli-edit .tli-diff {
+	margin-top: 2px;
+}
+
+/* Diagrams and math in replies */
+.code-h .seg {
+	padding: 1px;
+}
+.code-h .seg button {
+	height: 22px;
+	padding: 0 8px;
+	font-size: 11.5px;
+}
+.diagram {
+	display: flex;
+	justify-content: center;
+	padding: 14px 12px;
+	overflow-x: auto;
+	background: var(--surface);
+}
+.diagram svg {
+	max-width: 100%;
+	height: auto;
+}
+.diagram-wait {
+	align-items: center;
+	min-height: 80px;
+}
+.diagram-error {
+	margin: 0;
+	padding: 6px 12px;
+	overflow: hidden;
+	border-bottom: 1px solid var(--border);
+	background: var(--warn-bg);
+	color: var(--warn);
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.md .katex-display {
+	margin: 8px 0;
+	padding: 2px 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+
+/* The undo dialog */
+.undo-sec {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.undo-sec + .undo-sec {
+	margin-top: 6px;
+}
+.undo-h {
+	margin: 0;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 600;
+}
+.undo-file {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	padding: 4px 8px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface2);
+	font-size: 12.5px;
 }
 
 /* The end of a turn */
-.efc-note {
-	display: block;
-	margin: 8px 12px 2px;
-}
 .msgact {
 	display: flex;
 	align-items: center;
@@ -144,6 +312,129 @@
 }
 .msgact .btn {
 	color: var(--muted);
+}
+/* What the run used: one line, and its breakdown over or under it while the line is pointed at or has the focus. */
+.usage {
+	position: relative;
+	display: inline-flex;
+	min-width: 0;
+	margin-left: 4px;
+}
+.usage-line {
+	min-width: 0;
+	padding: 2px 4px;
+	overflow: hidden;
+	border: 0;
+	border-radius: 4px;
+	background: none;
+	color: var(--faint);
+	font: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: default;
+}
+.usage-line:hover,
+.usage-line:focus-visible {
+	background: var(--hover);
+	color: var(--text);
+}
+.usage-card {
+	position: absolute;
+	left: 0;
+	z-index: 4;
+	width: max-content;
+	min-width: 250px;
+	max-width: 360px;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--surface);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+	color: var(--text);
+	font-size: 12px;
+}
+.usage-card.above {
+	bottom: calc(100% + 6px);
+}
+.usage-card.below {
+	top: calc(100% + 6px);
+}
+.usage-t {
+	margin-bottom: 2px;
+	font-weight: 620;
+}
+.usage-row {
+	display: flex;
+	justify-content: space-between;
+	gap: 20px;
+}
+.usage-row > :last-child {
+	text-align: right;
+}
+.usage-note {
+	margin-top: 4px;
+	color: var(--warn);
+}
+
+/* What a run does while it writes nothing: a quiet line whose text shimmers, and how long it has been. */
+.activity {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 24px;
+	color: var(--faint);
+	font-size: 12.5px;
+}
+.shimmer {
+	background: linear-gradient(
+		90deg,
+		var(--faint) 0%,
+		var(--faint) 40%,
+		var(--text) 50%,
+		var(--faint) 60%,
+		var(--faint) 100%
+	);
+	background-size: 200% 100%;
+	background-clip: text;
+	color: transparent;
+	animation: shimmer 2s linear infinite;
+}
+@keyframes shimmer {
+	from {
+		background-position: 100% 0;
+	}
+	to {
+		background-position: -100% 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.shimmer {
+		background: none;
+		color: var(--muted);
+		animation: none;
+	}
+}
+
+/* Find in the conversation: every match, and the current one. Highlights take no custom properties from the page
+   in every engine, so the colors are written out for both modes. */
+::highlight(find) {
+	background-color: rgba(250, 204, 21, 0.5);
+}
+::highlight(find-current) {
+	background-color: #f97316;
+	color: #16171d;
+}
+@media (prefers-color-scheme: dark) {
+	::highlight(find) {
+		background-color: rgba(250, 204, 21, 0.3);
+	}
+	::highlight(find-current) {
+		background-color: #fb923c;
+		color: #16171d;
+	}
 }
 
 /* Code blocks: shiki's colors for the system's mode */

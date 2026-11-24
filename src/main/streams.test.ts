@@ -120,6 +120,7 @@ describe("Stream", () => {
 			items: [],
 			running: false,
 			activity: { kind: "idle" as const },
+			runActivity: { kind: "none" as const },
 			queue: { steering: [], followUp: [] },
 			model: null,
 			thinking: "off" as const,

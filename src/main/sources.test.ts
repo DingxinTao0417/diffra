@@ -16,6 +16,9 @@ const tool = (id: string, step: ToolStep, status: "running" | "done" | "failed" 
 	step,
 	status,
 	output: "",
+	cut: null,
+	images: [],
+	approval: null,
 	startedAt: 0,
 	durationMs: null,
 });
@@ -107,7 +110,7 @@ describe("the sources list", () => {
 
 	it("is read once from a transcript, in the order the calls ended", () => {
 		const items: TranscriptItem[] = [
-			{ kind: "user", id: "u", text: "look around", images: 0, files: [], skill: null },
+			{ kind: "user", id: "u", text: "look around", images: [], files: [], skill: null, at: 0 },
 			tool("1", read("a.ts")),
 			tool("2", { kind: "browser", action: "open", target: "app.test", text: null }),
 			tool("3", read("gone.ts"), "failed"),
