@@ -28,7 +28,6 @@
 }
 .ic.warn {
 	color: var(--warn);
-	font-weight: 700;
 }
 .ic.faint {
 	color: var(--faint);

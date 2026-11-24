@@ -109,6 +109,11 @@ export function Conversation({
 		if (!element) return;
 		const observer = new ResizeObserver(() => {
 			if (following.current) element.scrollTop = element.scrollHeight;
+			// The conversation centers beside its scrollbar, the message box below it across the whole width; the
+			// box takes the scrollbar's width (none on macOS, and another one at another zoom) to line up with it.
+			element
+				.closest<HTMLElement>(".session-main")
+				?.style.setProperty("--gutter", `${element.offsetWidth - element.clientWidth}px`);
 		});
 		observer.observe(element);
 		return () => observer.disconnect();

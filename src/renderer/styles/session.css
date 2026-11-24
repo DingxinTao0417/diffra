@@ -73,6 +73,8 @@
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
+	/* The scrollbar's room is kept while nothing scrolls, so the conversation does not move when it appears. */
+	scrollbar-gutter: stable;
 }
 
 /* The overview card: sections of a title (with ＋ where the section adds something) and rows of an icon and a
@@ -571,6 +573,29 @@ button.ov-main:hover {
 .tlg-h:hover {
 	color: var(--text);
 }
+/* The caret points right while closed and down while open; spinners sit in the same box. */
+.tlg-h .caret,
+.tlg-h .spin,
+.tli > .spin {
+	flex: none;
+}
+.tlg-h .caret {
+	transition: transform 0.12s ease;
+}
+.tlg-h[aria-expanded="true"] .caret {
+	transform: rotate(90deg);
+}
+.tlg-h .spin,
+.tli > .spin {
+	width: 12px;
+	height: 12px;
+	margin: 0 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.tlg-h .caret {
+		transition: none;
+	}
+}
 .tlg-b {
 	margin-left: 7px;
 	padding: 2px 0 2px 14px;
@@ -597,10 +622,11 @@ button.ov-main:hover {
 	cursor: default;
 }
 .tli .ic {
-	width: 14px;
+	width: 16px;
 	flex: none;
-	text-align: center;
-	font-size: 11px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 }
 .ic.ok {
 	color: var(--ok);
@@ -660,6 +686,12 @@ button.ov-main:hover {
 	max-width: 840px;
 	margin: 0 auto;
 	padding: 0 24px 16px;
+}
+/* Under a conversation the box lines up with it: the conversation centers in the width its scrollbar leaves
+   (--gutter, set by the conversation), so the box keeps that width free at its right. */
+.session-main > .composer {
+	max-width: calc(840px + var(--gutter, 0px));
+	padding-right: calc(24px + var(--gutter, 0px));
 }
 .queue {
 	margin: 0 0 8px;
@@ -854,10 +886,15 @@ button.ov-main:hover {
 }
 @container (min-width: 961px) {
 	.session-main.ov-open .session-stage .tx,
-	.session-main.ov-open .session-stage .tx-rail,
-	.session-main.ov-open > .composer {
+	.session-main.ov-open .session-stage .tx-rail {
 		max-width: min(840px, calc(100% - 340px));
 		margin-right: max(340px, calc((100% - 840px) / 2));
+		margin-left: auto;
+	}
+	/* The same column measured across the whole width: the scrollbar's width is part of the box's padding. */
+	.session-main.ov-open > .composer {
+		max-width: min(calc(840px + var(--gutter, 0px)), calc(100% - 340px));
+		margin-right: max(340px, calc((100% - var(--gutter, 0px) - 840px) / 2));
 		margin-left: auto;
 	}
 }

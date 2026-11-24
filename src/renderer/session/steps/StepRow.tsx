@@ -4,7 +4,7 @@
 // thought, as one faint line at the Normal detail level; and, at the Thinking and Verbose levels, a thought as a block
 // of its own with its text. An output that is not all of it says so above it, and what the user decided about a
 // call's approval is a quiet line under its row.
-import { ShieldCheck, ShieldX } from "lucide-react";
+import { Check, ChevronRight, Lightbulb, ShieldCheck, ShieldX, TriangleAlert, X } from "lucide-react";
 import { memo, type ReactNode, useContext, useState } from "react";
 import { approvalLine } from "../../../shared/decisions.ts";
 import { stepFile } from "../../../shared/files.ts";
@@ -268,7 +268,7 @@ export const ThoughtRow = memo(function ThoughtRow({ thought }: { thought: Think
 	return (
 		<div className="tli thought">
 			<span className="ic faint" aria-hidden="true">
-				◇
+				<Lightbulb size={14} strokeWidth={2} />
 			</span>
 			<span className="muted ell">
 				{t("step.thought")}
@@ -303,7 +303,11 @@ export const ThinkingBlock = memo(function ThinkingBlock({
 	return (
 		<div className="think-block">
 			<button type="button" className="tlg-h" aria-expanded={open} onClick={() => setOpen(!open)}>
-				{live ? <span className="spin" aria-hidden="true" /> : <span aria-hidden="true">{open ? "⌄" : "›"}</span>}
+				{live ? (
+					<span className="spin" aria-hidden="true" />
+				) : (
+					<ChevronRight className="caret" size={16} aria-hidden="true" />
+				)}
 				{title}
 			</button>
 			{thought.text.trim() !== "" && <div className={open ? "think-b" : "think-b clamp"}>{thought.text}</div>}
@@ -311,19 +315,19 @@ export const ThinkingBlock = memo(function ThinkingBlock({
 	);
 });
 
-/** A step's status: a spinner while it runs, then ✓, ✕ or ! for one that ran out of time. */
+/** A step's status: a spinner while it runs, then a check, a cross, or a warning for one that ran out of time. */
 export function StatusMark({ status, warning }: { status: ToolItem["status"]; warning: boolean }) {
 	if (status === "running") return <span className="spin" aria-hidden="true" />;
 	if (warning) {
 		return (
 			<span className="ic warn" aria-hidden="true">
-				!
+				<TriangleAlert size={14} strokeWidth={2.2} />
 			</span>
 		);
 	}
 	return (
 		<span className={status === "failed" ? "ic err" : "ic ok"} aria-hidden="true">
-			{status === "failed" ? "✕" : "✓"}
+			{status === "failed" ? <X size={15} strokeWidth={2.6} /> : <Check size={15} strokeWidth={2.6} />}
 		</span>
 	);
 }

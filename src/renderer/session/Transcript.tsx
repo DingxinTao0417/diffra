@@ -5,6 +5,7 @@
 // group and step. Subagents, the agent's questions and plans, the files a turn edited, summaries and system lines
 // stand between groups. While a run goes on and writes nothing, the last line says what it does. Images show as
 // thumbnails in the user's message and under a collapsed group's line, and consecutive edits of one file as one row.
+import { ChevronRight } from "lucide-react";
 import { memo, useLayoutEffect, useState } from "react";
 import type { TranscriptDetail } from "../../shared/ipc.ts";
 import type { SessionSnapshot, TranscriptItem } from "../../shared/session.ts";
@@ -333,7 +334,7 @@ export function StepGroup({
 	return (
 		<div className="tlg">
 			<button type="button" className="tlg-h" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
-				<span aria-hidden="true">{expanded ? "⌄" : "›"}</span>
+				<ChevronRight className="caret" size={16} aria-hidden="true" />
 				{summary}
 			</button>
 			{!expanded && images.length > 0 && (
