@@ -617,6 +617,8 @@ export const requestSchemas = {
 	"git.read": Type.Object({ sessionId: Id, scope: ChangeScopeSchema }),
 	/** One file's diff in a scope. */
 	"git.diff": Type.Object({ sessionId: Id, scope: ChangeScopeSchema, path: RepoPath }),
+	/** One file's diff when the folder has no repository: from the turns' own record. */
+	"git.turnDiff": Type.Object({ sessionId: Id, scope: ChangeScopeSchema, path: RepoPath }),
 	"git.stage": Type.Object({ sessionId: Id, path: RepoPath, hunk: HunkId }),
 	"git.unstage": Type.Object({ sessionId: Id, path: RepoPath, hunk: HunkId }),
 	/** Throws away a file's change or one hunk of it, as the scope shows it; the window asks first. */
@@ -1217,6 +1219,7 @@ export interface RequestResults {
 	"browser.clearData": null;
 	"git.read": ChangesRead;
 	"git.diff": FileDiff;
+	"git.turnDiff": FileDiff;
 	"git.stage": null;
 	"git.unstage": null;
 	"git.revert": null;

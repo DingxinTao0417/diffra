@@ -10,6 +10,8 @@ import { realpathSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import JSZip from "jszip";
+import * as XLSX from "xlsx";
 import {
 	copiedTexts,
 	git,
@@ -304,7 +306,7 @@ test("previews an image and a PDF, shows the first 2,000 lines of a large file, 
 	await showTree(page);
 	await entry(page, "bin").click();
 	await entry(page, "tool.exe").click();
-	await expect(viewer(page).getByText(/^No preview: images and PDFs preview/)).toBeVisible();
+	await expect(viewer(page).getByText(/^No preview: images, PDFs, Word and Excel files preview/)).toBeVisible();
 	await expect(viewer(page).getByText("binary · 5 B")).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
@@ -335,6 +337,52 @@ test("says Diffra just edited the file, and reloads the file and the tree when t
 	await tab(page, "hello.txt").click();
 	await viewer(page).getByRole("button", { name: "Dismiss" }).click();
 	await expect(viewer(page).getByText("Diffra just edited this file.")).toBeHidden();
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("previews a workbook as tables and a Word document in a sandboxed frame", async () => {
+	const { page, project, errors, close } = await launch();
+	const book = XLSX.utils.book_new();
+	XLSX.utils.book_append_sheet(
+		book,
+		XLSX.utils.aoa_to_sheet([
+			["item", "qty"],
+			["apple", 3],
+		]),
+		"Stock",
+	);
+	XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["only", "here"]]), "Second");
+	const zip = new JSZip();
+	zip.file(
+		"[Content_Types].xml",
+		'<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+	);
+	zip.file(
+		"_rels/.rels",
+		'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+	);
+	zip.file(
+		"word/document.xml",
+		'<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Quarterly plan</w:t></w:r></w:p></w:body></w:document>',
+	);
+	await writeProject(project, {
+		"docs/stock.xlsx": XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer,
+		"docs/plan.docx": await zip.generateAsync({ type: "nodebuffer" }),
+	});
+	await startSession(page, "hello");
+	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
+	await page.keyboard.press(shortcut);
+	await entry(page, "docs").click();
+	await entry(page, "stock.xlsx").click();
+	await expect(viewer(page).getByRole("cell", { name: "apple" })).toBeVisible();
+	await viewer(page).getByRole("tab", { name: "Second" }).click();
+	await expect(viewer(page).getByRole("cell", { name: "here" })).toBeVisible();
+	await showTree(page);
+	await entry(page, "plan.docx").click();
+	const frame = viewer(page).locator('iframe[title="docs/plan.docx"]');
+	await expect(frame).toHaveAttribute("sandbox", "");
+	await expect(page.frameLocator('iframe[title="docs/plan.docx"]').getByText("Quarterly plan")).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
 });

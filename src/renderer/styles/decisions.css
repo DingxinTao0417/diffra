@@ -110,6 +110,8 @@
 	font-size: 12px;
 	line-height: 1.65;
 	white-space: pre;
+	/* The browser's 8 columns for a tab push code that is indented with tabs far to the right. */
+	tab-size: 4;
 }
 .dl .n {
 	padding-right: 8px;

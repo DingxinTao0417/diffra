@@ -6,7 +6,17 @@
 import { type Dirent, existsSync, realpathSync, statSync } from "node:fs";
 import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type FilesChange, type FileView, type FolderListing, PREVIEW_LINES, type TreeEntry } from "../shared/files.ts";
+import mammoth from "mammoth";
+import WordExtractor from "word-extractor";
+import * as XLSX from "xlsx";
+import {
+	type FilesChange,
+	type FileView,
+	type FolderListing,
+	PREVIEW_LINES,
+	type SheetView,
+	type TreeEntry,
+} from "../shared/files.ts";
 import { FolderWatcher, type WatchFolder, watchFolder } from "./file-watch.ts";
 import type { TreeStatus } from "./git-service.ts";
 
@@ -51,7 +61,7 @@ export interface SessionFiles {
 }
 
 /** What the viewer makes of a file, from its name, size and first bytes. */
-export type PreviewKind = "image" | "pdf" | "binary" | "large" | "text";
+export type PreviewKind = "image" | "pdf" | "docx" | "doc" | "sheet" | "binary" | "large" | "text";
 
 /** A folder lists this many entries; a search this many files. */
 export const MAX_ENTRIES = 2000;
@@ -63,6 +73,12 @@ const HEAD_BYTES = 512 * 1024;
 // Images and PDFs reach the window as base64 data up to these sizes; larger ones show as binary files.
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_PDF_BYTES = 32 * 1024 * 1024;
+// Office files are read in main, which a very large one would hold up.
+const MAX_OFFICE_BYTES = 20 * 1024 * 1024;
+// A sheet shows this many rows and columns; the rest is left out.
+const MAX_SHEET_ROWS = 1000;
+const MAX_SHEET_COLUMNS = 50;
+const SHEET_TYPES = new Set(["xlsx", "xls"]);
 // git calls binary what has a NUL byte in its first 8000 bytes.
 const BINARY_PROBE_BYTES = 8000;
 // Without a watcher to say when they change, git's statuses are read again after this long.
@@ -241,6 +257,20 @@ export async function fileView(
 			};
 		case "pdf":
 			return { kind: "pdf", size, data: (await bytes.whole()).toString("base64") };
+		case "docx":
+			return officeOrBinary(size, async () => ({
+				kind: "document",
+				size,
+				html: (await mammoth.convertToHtml({ buffer: await bytes.whole() })).value,
+			}));
+		case "doc":
+			return officeOrBinary(size, async () => ({
+				kind: "document",
+				size,
+				html: textHtml((await new WordExtractor().extract(await bytes.whole())).getBody()),
+			}));
+		case "sheet":
+			return officeOrBinary(size, async () => ({ kind: "sheets", size, sheets: readSheets(await bytes.whole()) }));
 		case "binary":
 			return { kind: "binary", size };
 		case "large":
@@ -259,14 +289,60 @@ export function previewKind(name: string, size: number, probe: Uint8Array): Prev
 	const type = extension(name);
 	if (type in IMAGE_TYPES) return size <= MAX_IMAGE_BYTES ? "image" : "binary";
 	if (type === "pdf") return size <= MAX_PDF_BYTES ? "pdf" : "binary";
+	if (type === "docx" || type === "doc" || SHEET_TYPES.has(type)) {
+		if (size > MAX_OFFICE_BYTES) return "binary";
+		return type === "docx" ? "docx" : type === "doc" ? "doc" : "sheet";
+	}
 	if (probe.includes(0)) return "binary";
 	return size > MAX_TEXT_BYTES ? "large" : "text";
 }
 
-/** Whether a file may open in the system's default app: images and PDFs only, never something that could run. */
+/**
+ * Whether a file may open in the system's default app: images, PDFs and Word and Excel files, never something that
+ * could run (not the macro-enabled .docm and .xlsm, nor scripts).
+ */
 export function opensInDefaultApp(name: string): boolean {
 	const type = extension(name);
-	return type in IMAGE_TYPES || type === "pdf";
+	return type in IMAGE_TYPES || type === "pdf" || type === "docx" || type === "doc" || SHEET_TYPES.has(type);
+}
+
+// An Office file that fails to parse (a corrupt one, or a password-protected one) shows as a binary file.
+async function officeOrBinary(size: number, read: () => Promise<FileView>): Promise<FileView> {
+	try {
+		return await read();
+	} catch {
+		return { kind: "binary", size };
+	}
+}
+
+// Plain text as paragraphs of HTML.
+function textHtml(text: string): string {
+	const escaped = (line: string) => line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+	return text
+		.split(/\r?\n/)
+		.map((line) => `<p>${escaped(line) || "<br>"}</p>`)
+		.join("");
+}
+
+// The cells of each sheet as the text Excel shows (formatted values), cut to MAX_SHEET_ROWS by MAX_SHEET_COLUMNS.
+function readSheets(bytes: Buffer): SheetView[] {
+	const book = XLSX.read(bytes, { type: "buffer", cellDates: true, sheetRows: MAX_SHEET_ROWS + 1 });
+	return book.SheetNames.map((name) => {
+		const rows = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[name] ?? {}, {
+			header: 1,
+			raw: false,
+			defval: "",
+			blankrows: true,
+		});
+		const cut = rows.length > MAX_SHEET_ROWS || rows.some((row) => row.length > MAX_SHEET_COLUMNS);
+		return {
+			name,
+			truncated: cut,
+			rows: rows
+				.slice(0, MAX_SHEET_ROWS)
+				.map((row) => row.slice(0, MAX_SHEET_COLUMNS).map((cell) => String(cell ?? ""))),
+		};
+	});
 }
 
 /** A folder's entries as the tree lists them: folders first, by name, at most MAX_ENTRIES. */

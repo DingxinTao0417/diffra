@@ -95,6 +95,7 @@ import { readSubagentFiles } from "./subagent-files.ts";
 import { checkTools } from "./tool-check.ts";
 import { runTool, type ToolRunner } from "./tool-runner.ts";
 import { type CreateTray, createSystemTray, type TrayActions, trayTemplate } from "./tray.ts";
+import { changedFile, turnDiff } from "./turn-diff.ts";
 import { electronUpdaterClient, UPDATE_FEEDS, type UpdateClient, Updater } from "./updater.ts";
 import {
 	commandStreams,
@@ -1245,9 +1246,18 @@ function start(options: AppOptions): void {
 					await clearBrowsingData();
 					return null;
 				},
-				"git.read": ({ sessionId, scope }) => {
+				"git.read": async ({ sessionId, scope }) => {
 					const { git: service, cwd } = sessionGit(sessionId);
-					return service.read(cwd, scope, host.lastTurnFiles(sessionId));
+					const read = await service.read(cwd, scope, host.lastTurnFiles(sessionId));
+					// Without a repository (or git) the pane lists what the session's turns changed.
+					if ((read.kind === "not-repo" || read.kind === "no-git") && host.isOpen(sessionId)) {
+						return { kind: "turns", files: host.turnChanges(sessionId, scope).map(changedFile) };
+					}
+					return read;
+				},
+				"git.turnDiff": async ({ sessionId, scope, path }) => {
+					const change = host.turnChanges(sessionId, scope).find((found) => found.path === path);
+					return change ? turnDiff(change) : { kind: "none" };
 				},
 				"git.diff": ({ sessionId, scope, path }) => {
 					const { git: service, cwd } = sessionGit(sessionId);

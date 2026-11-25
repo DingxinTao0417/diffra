@@ -5,7 +5,7 @@
 // (too large, with its first 2,000 lines on request; binary; gone). A click on a line number marks that line, and a
 // Shift-click a range, for Mention and the editor.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type FileTarget, type FileView, type LineRange, latestEdit } from "../../shared/files.ts";
+import { type FileTarget, type FileView, type LineRange, latestEdit, type SheetView } from "../../shared/files.ts";
 import type { EditorInfo } from "../../shared/ipc.ts";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
@@ -87,7 +87,8 @@ export function FileViewer({
 		request("files.editor", { sessionId })
 			.then((editor) => setMenu({ anchor, editor }))
 			.catch(host.report);
-	const preview = view?.kind === "image" || view?.kind === "pdf";
+	const preview =
+		view?.kind === "image" || view?.kind === "pdf" || view?.kind === "document" || view?.kind === "sheets";
 	const menuEntries = (editor: EditorInfo): MenuEntry[] => {
 		const entries: MenuEntry[] = [
 			{
@@ -228,6 +229,10 @@ function viewFacts(view: FileView, t: Translate): string {
 			return `${t("files.image")} · ${byteSize(view.size)}`;
 		case "pdf":
 			return `PDF · ${byteSize(view.size)}`;
+		case "document":
+			return `${t("files.document")} · ${byteSize(view.size)}`;
+		case "sheets":
+			return `${t("files.workbook")} · ${byteSize(view.size)}`;
 		case "binary":
 			return `${t("files.binaryKind")} · ${byteSize(view.size)}`;
 		case "missing":
@@ -295,6 +300,10 @@ function ViewBody({
 			);
 		case "pdf":
 			return <PdfView data={view.data} title={path} />;
+		case "document":
+			return <DocumentView html={view.html} title={path} />;
+		case "sheets":
+			return <SheetsView sheets={view.sheets} />;
 		case "binary":
 			return <p className="chg-empty muted">{t("files.binary")}</p>;
 		case "missing":
@@ -412,4 +421,66 @@ function PdfView({ data, title }: { data: string; title: string }) {
 		return () => URL.revokeObjectURL(made);
 	}, [data]);
 	return url ? <iframe className="fview-pdf" title={title} src={url} /> : null;
+}
+
+// A Word document's HTML in a frame with no scripts and no access to the app (sandbox, a blob: URL, and a CSP of its
+// own): the document is a file from anywhere, and its converter does not make the HTML safe.
+function DocumentView({ html, title }: { html: string; title: string }) {
+	const [url, setUrl] = useState<string | null>(null);
+	useEffect(() => {
+		const page = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>${DOCUMENT_CSS}</style><body>${html}</body>`;
+		const made = URL.createObjectURL(new Blob([page], { type: "text/html" }));
+		setUrl(made);
+		return () => URL.revokeObjectURL(made);
+	}, [html]);
+	return url ? <iframe className="fview-doc" title={title} sandbox="" src={url} /> : null;
+}
+
+const DOCUMENT_CSS =
+	"body{font:14px/1.6 -apple-system,system-ui,sans-serif;margin:16px 20px;max-width:46em;color:#222;background:#fff}" +
+	"img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px}p{margin:0 0 .8em}";
+
+// A workbook's sheets as tables, one tab for each.
+function SheetsView({ sheets }: { sheets: SheetView[] }) {
+	const t = useT();
+	const [index, setIndex] = useState(0);
+	const sheet = sheets[Math.min(index, sheets.length - 1)];
+	if (!sheet) return <p className="chg-empty muted">{t("files.emptyWorkbook")}</p>;
+	return (
+		<div className="fview-sheets">
+			{sheets.length > 1 && (
+				<div className="fview-tabs" role="tablist">
+					{sheets.map((other, position) => (
+						<button
+							key={other.name}
+							type="button"
+							role="tab"
+							aria-selected={other === sheet}
+							className={other === sheet ? "on" : undefined}
+							onClick={() => setIndex(position)}
+						>
+							{other.name}
+						</button>
+					))}
+				</div>
+			)}
+			<div className="fview-grid">
+				<table>
+					<tbody>
+						{sheet.rows.map((row, rowIndex) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity but their place
+							<tr key={rowIndex}>
+								<th scope="row">{rowIndex + 1}</th>
+								{row.map((cell, column) => (
+									// biome-ignore lint/suspicious/noArrayIndexKey: cells have no identity but their place
+									<td key={column}>{cell}</td>
+								))}
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+			{sheet.truncated && <p className="xs faint fview-cut">{t("files.sheetCut")}</p>}
+		</div>
+	);
 }

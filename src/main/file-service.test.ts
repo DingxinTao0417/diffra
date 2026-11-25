@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as XLSX from "xlsx";
 import { type FilesChange, PREVIEW_LINES } from "../shared/files.ts";
-import { FileService, ignoredPath, opensInDefaultApp, previewKind, resolveInside } from "./file-service.ts";
+import { FileService, fileView, ignoredPath, opensInDefaultApp, previewKind, resolveInside } from "./file-service.ts";
 import type { WatchFolder } from "./file-watch.ts";
 import type { TreeStatus } from "./git-service.ts";
 
@@ -207,6 +209,65 @@ describe("FileService reading", () => {
 		expect(opensInDefaultApp("a.pdf")).toBe(true);
 		expect(opensInDefaultApp("a.js")).toBe(false);
 		expect(opensInDefaultApp("a.html")).toBe(false);
+		expect(previewKind("a.docx", 10, text)).toBe("docx");
+		expect(previewKind("a.DOC", 10, text)).toBe("doc");
+		expect(previewKind("a.xlsx", 10, text)).toBe("sheet");
+		expect(previewKind("a.xls", 10, text)).toBe("sheet");
+		expect(previewKind("a.xlsx", 21 * 1024 * 1024, text)).toBe("binary");
+		expect(opensInDefaultApp("a.docx")).toBe(true);
+		expect(opensInDefaultApp("a.xlsm")).toBe(false);
+		expect(opensInDefaultApp("a.docm")).toBe(false);
+	});
+
+	it("previews Word and Excel files, and shows a broken one as binary", async () => {
+		const book = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(
+			book,
+			XLSX.utils.aoa_to_sheet([
+				["name", "n"],
+				["a", 1],
+			]),
+			"Data",
+		);
+		const sheet = XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
+		const zip = new JSZip();
+		zip.file(
+			"[Content_Types].xml",
+			'<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+		);
+		zip.file(
+			"_rels/.rels",
+			'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+		);
+		zip.file(
+			"word/document.xml",
+			'<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello docx</w:t></w:r></w:p></w:body></w:document>',
+		);
+		const word = await zip.generateAsync({ type: "nodebuffer" });
+		const from = (data: Buffer) => ({
+			start: async (count: number) => data.subarray(0, count),
+			whole: async () => data,
+		});
+		expect(await fileView("a.xlsx", sheet.length, false, from(sheet))).toMatchObject({
+			kind: "sheets",
+			sheets: [
+				{
+					name: "Data",
+					rows: [
+						["name", "n"],
+						["a", "1"],
+					],
+					truncated: false,
+				},
+			],
+		});
+		const document = await fileView("a.docx", word.length, false, from(word));
+		expect(document.kind === "document" && document.html).toContain("Hello docx");
+		const broken = Buffer.from("not an office file");
+		expect(await fileView("b.docx", broken.length, false, from(broken))).toEqual({
+			kind: "binary",
+			size: broken.length,
+		});
 	});
 });
 

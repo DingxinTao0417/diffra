@@ -34,7 +34,7 @@ import {
 } from "@diffra-ai/cli";
 import { goalWorks, type SessionActivity } from "../shared/app-shell.ts";
 import type { BrowserState } from "../shared/browser.ts";
-import type { ReviewComment } from "../shared/changes.ts";
+import type { ChangeScope, ReviewComment } from "../shared/changes.ts";
 import type { ApprovalMode, ApprovalState, ApprovalTier, Decision, StartApproval } from "../shared/decisions.ts";
 import type { ExtensionIssue } from "../shared/extensions.ts";
 import type { FilesState, LineRange } from "../shared/files.ts";
@@ -113,6 +113,7 @@ import { type RunResult, type SpawnPty, spawnPty, TerminalService } from "./term
 import { findShells } from "./terminal-shells.ts";
 import { TranscriptMapper } from "./transcript.ts";
 import { isOutputFile, shortPath } from "./transcript-steps.ts";
+import { scopedTurns, type TurnChange, turnChanges } from "./turn-diff.ts";
 import { createDesktopUIContext } from "./ui-bridge.ts";
 import { undoPreview } from "./undo-preview.ts";
 
@@ -439,6 +440,14 @@ export class SessionHost {
 	lastTurnFiles(id: string): string[] {
 		const turns = this.require(id).session.getTurnFileChanges();
 		return turns.findLast((turn) => !turn.undone)?.files.map((file) => file.path) ?? [];
+	}
+
+	/** What the session's turns changed in the scope, for a folder without a repository. */
+	turnChanges(id: string, scope: ChangeScope): TurnChange[] {
+		const session = this.require(id).session;
+		const manager = session.sessionManager;
+		const turns = scopedTurns(session.getTurnFileChanges(), manager.getBranch(), scope);
+		return turnChanges(turns, manager.getCwd());
 	}
 
 	/** Drafts a commit message for a change with the session's fast model. */

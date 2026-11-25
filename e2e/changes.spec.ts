@@ -191,13 +191,40 @@ test("commits with a drafted message, commits and pushes, and opens a pull reque
 	await close();
 });
 
+test("without a repository the pane shows what the session's turns changed, last turn or all, with diffs", async () => {
+	const { page, errors, close } = await launch();
+	await startSession(page, "edit hello.txt hello goodbye");
+	await expect(
+		transcript(page)
+			.getByText(/hello\.txt/)
+			.first(),
+	).toBeVisible();
+	await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+D" : "Control+Shift+D");
+	const list = changes(page).getByRole("list", { name: "Changed files" });
+	await expect(list).toContainText("hello.txt");
+	await expect(changes(page).getByText("goodbye from the file")).toBeVisible();
+	await expect(changes(page).getByRole("button", { name: "Commit…" })).toHaveCount(0);
+
+	await send(page, "write notes.md");
+	await changes(page).getByRole("button", { name: "All turns" }).click();
+	await expect(list).toContainText("hello.txt");
+	await expect(list).toContainText("notes.md");
+	await changes(page).getByRole("button", { name: "Last turn" }).click();
+	await expect(list).not.toContainText("hello.txt");
+	await expect(list).toContainText("notes.md");
+	expect(errors).toEqual([]);
+	await close();
+});
+
 test("explains what stops a commit, a push or a pull request: no repository, no author, no remote, gh signed out or missing", async () => {
 	const { app, page, errors, close, dir, project } = await launch();
 	await startSession(page, "hello");
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 	// Ctrl Shift D (⌘ Shift D on macOS) opens Changes.
 	await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+D" : "Control+Shift+D");
-	await expect(changes(page).getByText("This folder isn't a git repository.")).toBeVisible();
+	// Without a repository the pane lists what Diffra's edits changed, with their diffs; Create a repository is still there.
+	await expect(changes(page).getByText("No file changes yet.")).toBeVisible();
+	await expect(changes(page).getByText("No git repository here.")).toBeVisible();
 	await changes(page).getByRole("button", { name: "Create a repository" }).click();
 	await expect(changes(page).getByRole("list", { name: "Changed files" })).toContainText("hello.txt");
 

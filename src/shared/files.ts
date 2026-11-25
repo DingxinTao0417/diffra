@@ -52,8 +52,19 @@ export type FileView =
 	| { kind: "large"; size: number }
 	| { kind: "image"; size: number; mimeType: string; data: string }
 	| { kind: "pdf"; size: number; data: string }
+	/** A Word document as HTML its converter made (images inline as data: URLs); the window shows it in a sandboxed frame. */
+	| { kind: "document"; size: number; html: string }
+	/** A workbook's sheets as cell text; `truncated` says rows or columns were left out. */
+	| { kind: "sheets"; size: number; sheets: SheetView[] }
 	| { kind: "binary"; size: number }
 	| { kind: "missing" };
+
+/** One sheet of a workbook, as far as the viewer shows it. */
+export interface SheetView {
+	name: string;
+	rows: string[][];
+	truncated: boolean;
+}
 
 /** How many lines "Show first 2,000 lines" shows of a file too large to preview. */
 export const PREVIEW_LINES = 2000;

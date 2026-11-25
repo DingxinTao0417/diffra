@@ -97,6 +97,10 @@ test("Progress lists a plan's steps, then the task list with a mark each; See al
 	await expect(progress.getByRole("img", { name: "To do" })).toHaveCount(5);
 	await expect(progress).toContainText("Reconnect a window to a running session");
 	await expect(progress.getByRole("button", { name: "See all" })).toHaveCount(0);
+	// Show less folds the list back to its first rows.
+	await progress.getByRole("button", { name: "Show less" }).click();
+	await expect(progress.getByRole("img", { name: "To do" })).toHaveCount(4);
+	await expect(progress.getByRole("button", { name: "See all" })).toBeVisible();
 	// No pane opens for it.
 	await expect(panel(page)).toBeHidden();
 	expect(errors).toEqual([]);

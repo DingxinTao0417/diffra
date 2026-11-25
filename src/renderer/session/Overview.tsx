@@ -8,6 +8,7 @@
 // or the rest in place where no pane has it. Whether the card is open is the window's view state, in localStorage.
 import {
 	Bot,
+	ChevronUp,
 	Circle,
 	CircleCheck,
 	CircleDot,
@@ -257,13 +258,35 @@ function SeeAll({ onClick }: { onClick: () => void }) {
 	);
 }
 
-// The first rows of a list, and the rest once See all showed them in place (for lists no pane holds).
-function useShown<Item>(all: Item[]): { shown: Item[]; more: boolean; showAll: () => void } {
+// The row that folds a list See all opened back to its first rows.
+function ShowLess({ onClick }: { onClick: () => void }) {
+	const t = useT();
+	return (
+		<div className="ov-row">
+			<button type="button" className="ov-main ov-more" onClick={onClick}>
+				<ChevronUp className="ov-i" size={16} strokeWidth={1.7} aria-hidden="true" />
+				<span className="grow">{t("overview.showLess")}</span>
+			</button>
+		</div>
+	);
+}
+
+// The first rows of a list, and the rest once See all showed them in place (for lists no pane holds); once shown,
+// Show less folds them again.
+function useShown<Item>(all: Item[]): {
+	shown: Item[];
+	more: boolean;
+	less: boolean;
+	showAll: () => void;
+	showLess: () => void;
+} {
 	const [whole, setWhole] = useState(false);
 	return {
 		shown: whole ? all : all.slice(0, SHOWN_ROWS),
 		more: !whole && all.length > SHOWN_ROWS,
+		less: whole && all.length > SHOWN_ROWS,
 		showAll: () => setWhole(true),
+		showLess: () => setWhole(false),
 	};
 }
 
@@ -280,7 +303,7 @@ function Progress({ items }: { items: TranscriptItem[] }) {
 			: plan
 				? outline(plan.plan).steps.map((text) => ({ text, status: "pending" }))
 				: [];
-	const { shown, more, showAll } = useShown(tasks);
+	const { shown, more, less, showAll, showLess } = useShown(tasks);
 	if (tasks.length === 0) return null;
 	return (
 		<Section title={t("overview.progress")}>
@@ -293,6 +316,7 @@ function Progress({ items }: { items: TranscriptItem[] }) {
 				);
 			})}
 			{more && <SeeAll onClick={showAll} />}
+			{less && <ShowLess onClick={showLess} />}
 		</Section>
 	);
 }
@@ -463,7 +487,7 @@ function sourceKey(source: Source): string {
 // the Browser pane; ＋ starts an `@` mention in the message box. No pane lists them all, so See all does, in place.
 function Sources({ sessionId, sources, host }: { sessionId: string; sources: Source[]; host: PanelHost }) {
 	const t = useT();
-	const { shown, more, showAll } = useShown(sources);
+	const { shown, more, less, showAll, showLess } = useShown(sources);
 	const openPage = (address: string) => {
 		request("browser.newTab", { sessionId })
 			.then(({ tabId }) => request("browser.navigate", { sessionId, tabId, address }))
@@ -509,6 +533,7 @@ function Sources({ sessionId, sources, host }: { sessionId: string; sources: Sou
 				<div key={sourceKey(source)}>{row(source)}</div>
 			))}
 			{more && <SeeAll onClick={showAll} />}
+			{less && <ShowLess onClick={showLess} />}
 		</Section>
 	);
 }

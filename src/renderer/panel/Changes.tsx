@@ -32,6 +32,7 @@ import { type ChangesNote, updateChangesView, useChangesView } from "./changes-v
 import { failureOutput, failureText, scopeName, statusBadge } from "./git-text.ts";
 import type { PaneProps } from "./Panel.tsx";
 import { PullRequestCard, refreshPullRequest } from "./PullRequestCard.tsx";
+import { TurnChanges } from "./TurnChanges.tsx";
 
 /** The dialog the pane shows over the window. */
 type Overlay =
@@ -81,7 +82,12 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 				setRead(found);
 				updateChangesView(sessionId, (old) => ({
 					...old,
-					count: found.kind === "repo" ? found.files.length + found.more : null,
+					count:
+						found.kind === "repo"
+							? found.files.length + found.more
+							: found.kind === "turns"
+								? found.files.length
+								: null,
 				}));
 			})
 			.catch(host.report);
@@ -151,6 +157,22 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 					{t("git.init")}
 				</button>
 			</div>
+		);
+	}
+	if (read.kind === "turns") {
+		return (
+			<TurnChanges
+				sessionId={sessionId}
+				snapshot={snapshot}
+				host={host}
+				files={read.files}
+				scope={scope}
+				selected={view.selected}
+				version={version}
+				onScope={setScope}
+				onPick={(path) => updateChangesView(sessionId, (old) => ({ ...old, selected: path }))}
+				onInit={() => act(() => request("git.init", { sessionId }))}
+			/>
 		);
 	}
 

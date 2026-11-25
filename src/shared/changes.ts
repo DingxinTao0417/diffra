@@ -60,7 +60,9 @@ export interface RepoSummary {
 export type ChangesRead =
 	| { kind: "no-git" }
 	| { kind: "not-repo" }
-	| { kind: "repo"; repo: RepoSummary; files: ChangedFile[]; more: number };
+	| { kind: "repo"; repo: RepoSummary; files: ChangedFile[]; more: number }
+	/** No repository: the files the session's turns changed, from Diffra's own record of them (see turn-diff.ts). */
+	| { kind: "turns"; files: ChangedFile[] };
 
 /** A line of a hunk with its numbers in the old and the new file (null where it has none). */
 export interface HunkLine {
