@@ -12,6 +12,7 @@ import {
 	type ClipboardEvent,
 	type KeyboardEvent,
 	type ReactElement,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -125,6 +126,8 @@ export function Composer({
 	const [plus, setPlus] = useState<PlusMenu | null>(null);
 	const [commands, setCommands] = useState<CommandOption[]>([]);
 	const [servers, setServers] = useState<McpServerInfo[]>([]);
+	// Where the box's text is out of sight: it fades out under the edge with more text beyond it, top or bottom.
+	const [fade, setFade] = useState({ top: false, bottom: false });
 	const control = useRef<HTMLButtonElement>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
@@ -146,6 +149,36 @@ export function Composer({
 	};
 
 	useEffect(() => onTyped?.(text), [text, onTyped]);
+
+	// The box grows with what is typed up to ten lines and scrolls after that (the stylesheet's --cin-lines); where
+	// more text is out of sight, the edge it lies past fades it out instead of cutting the line.
+	const updateFade = useCallback(() => {
+		const element = input.current;
+		if (!element) return;
+		const top = element.scrollTop > 0;
+		// A box that scrolled to the caret stops a few pixels short of its end: half of one of its lines is not text
+		// out of sight, and fading there would wash out the line being typed.
+		const bottom = element.scrollHeight - element.scrollTop - element.clientHeight > element.clientHeight / 20;
+		setFade((old) => (old.top === top && old.bottom === bottom ? old : { top, bottom }));
+	}, []);
+	// What is typed changes the text: the box's height changes with it, and with the room its width leaves (a wider
+	// window wraps the same text into fewer lines).
+	useLayoutEffect(() => {
+		updateFade();
+		const element = input.current;
+		if (!element) return;
+		const observer = new ResizeObserver(updateFade);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [updateFade]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `text` is the trigger: the text scrolls the box.
+	useLayoutEffect(() => {
+		updateFade();
+		// Once laid out, the box has grown with the new text and scrolled to the caret, which this frame's layout does:
+		// the next frame is where both are known.
+		const frame = requestAnimationFrame(updateFade);
+		return () => cancelAnimationFrame(frame);
+	}, [text, updateFade]);
 
 	// A mention goes at the end of what is typed, with a space after it, and the box takes the focus to go on. A lone
 	// `@` gets no space and the caret after it, so the list of files opens for the user to pick one.
@@ -408,7 +441,11 @@ export function Composer({
 						)}
 						<textarea
 							ref={input}
-							className="cin"
+							className={
+								fade.top || fade.bottom
+									? `cin${fade.top ? " fade-top" : ""}${fade.bottom ? " fade-bottom" : ""}`
+									: "cin"
+							}
 							rows={2}
 							aria-label={t("composer.label")}
 							placeholder={
@@ -429,6 +466,7 @@ export function Composer({
 							onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
 							onKeyDown={onKeyDown}
 							onPaste={onPaste}
+							onScroll={updateFade}
 						/>
 						<input
 							ref={picker}

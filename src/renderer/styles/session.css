@@ -851,7 +851,8 @@ button.ov-main:hover {
 	display: block;
 	width: 100%;
 	min-height: 56px;
-	max-height: 240px;
+	/* Ten lines at the box's 1.5 line height and its 14px top plus 4px bottom padding; past that it scrolls. */
+	max-height: calc(10 * 1.5em + 18px);
 	padding: 14px 16px 4px;
 	border: 0;
 	background: transparent;
@@ -859,8 +860,45 @@ button.ov-main:hover {
 	font: inherit;
 	font-size: 14px;
 	line-height: 1.5;
+	/* As tall as what is typed, within the heights above, without the box measuring its own text. */
+	field-sizing: content;
+	overflow-y: auto;
 	resize: none;
 	outline: none;
+}
+/* Its scrollbar is a quiet 4px line against the frame's inner right edge: a rounded, faint thumb on nothing, darker
+   while pointed at, and no arrows at its ends (the standard scrollbar properties would turn these off, so none). */
+.cin::-webkit-scrollbar {
+	width: 4px;
+}
+.cin::-webkit-scrollbar-track {
+	background: none;
+}
+.cin::-webkit-scrollbar-thumb {
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--border) 60%, transparent);
+}
+.cin::-webkit-scrollbar-thumb:hover {
+	background: color-mix(in srgb, var(--border) 95%, transparent);
+}
+.cin::-webkit-scrollbar-button {
+	display: none;
+	width: 0;
+	height: 0;
+}
+/* The text that lies past an edge fades out under it rather than being cut: the classes say which edges have more
+   text beyond them, which session/Composer sets from the box's scroll and height. */
+.cin.fade-top {
+	-webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 20px);
+	mask-image: linear-gradient(to bottom, transparent 0, #000 20px);
+}
+.cin.fade-bottom {
+	-webkit-mask-image: linear-gradient(to top, transparent 0, #000 20px);
+	mask-image: linear-gradient(to top, transparent 0, #000 20px);
+}
+.cin.fade-top.fade-bottom {
+	-webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
+	mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
 }
 /* Over the whole box while files are dragged over the window; the window takes the drop. */
 .drop-zone {
@@ -946,7 +984,17 @@ button.ov-main:hover {
 }
 /* The new-session page: the title and the box, whose bar also picks the workspace and the branch. */
 .home-start {
-	max-width: 848px;
+	max-width: none;
+	/* The page's own height: the title in its upper part, the box at its bottom, as a session's box is. */
+	margin: 0 auto;
+	padding: 0;
+	gap: 0;
+}
+/* The title's line sits about 40% of the page's height down. */
+.home-start::before {
+	content: "";
+	flex: 0 0 auto;
+	height: 40%;
 }
 .home-title {
 	margin: 0 0 30px;
@@ -958,9 +1006,9 @@ button.ov-main:hover {
 	width: 100%;
 	text-align: left;
 }
-.start .composer {
-	max-width: none;
-	padding: 0;
+/* The box goes to the bottom of the page, with the room under it the session's box has. */
+.home-start .start {
+	margin-top: auto;
 }
 .tray-btn {
 	display: inline-flex;
