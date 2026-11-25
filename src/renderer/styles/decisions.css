@@ -227,6 +227,15 @@
 .efc-h .col {
 	gap: 0;
 }
+.efc-path {
+	text-align: left;
+	font-size: inherit;
+}
+.efc-link {
+	align-self: flex-start;
+	max-width: 100%;
+	text-align: left;
+}
 .efc-i {
 	display: flex;
 	align-items: baseline;

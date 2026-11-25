@@ -122,6 +122,14 @@ test("undoes a turn's edits, says why it can't when a later turn or a change on 
 	await expect(cards.first()).toContainText("hello.txt");
 	await expect(cards.first()).toContainText("+1");
 	expect(readFileSync(hello, "utf8")).toBe("goodbye from the file");
+	// A file's path in the card opens its diff in the Changes pane.
+	await cards.first().getByRole("button", { name: "hello.txt" }).click();
+	await expect(
+		page
+			.getByRole("region", { name: "Side panel" })
+			.getByRole("tabpanel", { name: "Changes" })
+			.getByText("goodbye from the file"),
+	).toBeVisible();
 	// Undo says first what it will do; nothing is written until the dialog's Undo.
 	await cards.first().getByRole("button", { name: "Undo this turn" }).click();
 	const dialog = page.getByRole("dialog", { name: "Undo this turn?" });

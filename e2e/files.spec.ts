@@ -391,7 +391,8 @@ test("opens a palette file result and a turn's document in tabs of the panel", a
 	const { app, page, errors, close } = await launch();
 	await startSession(page, "write notes.md");
 	const output = transcript(page).getByRole("region", { name: "Output: notes.md" });
-	await output.getByRole("button", { name: "Open" }).click();
+	// The file's name is a link to the same preview as Open.
+	await output.getByRole("button", { name: "notes.md", exact: true }).click();
 	await expect(tab(page, "notes.md")).toHaveAttribute("aria-selected", "true");
 	await expect(viewer(page).getByText("notes.md", { exact: true })).toBeVisible();
 	await expect(viewer(page).getByText("written by the agent")).toBeVisible();

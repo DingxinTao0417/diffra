@@ -96,9 +96,26 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 				</div>
 				{shown.map((file) => (
 					<div key={file.path} className={item.undone ? "efc-i faint" : "efc-i"}>
-						<span className="mono grow ell" title={file.path}>
-							{file.path}
-						</span>
+						{/* A file's path opens its diff in the Changes pane, at the scope Review uses; an undone turn's is text. */}
+						{item.undone ? (
+							<span className="mono grow ell" title={file.path}>
+								{file.path}
+							</span>
+						) : (
+							<button
+								type="button"
+								className="link mono grow ell efc-path"
+								title={file.path}
+								onClick={() =>
+									openChanges(sessionId, {
+										scope: { kind: latest ? "last-turn" : "uncommitted" },
+										file: file.path,
+									}).catch(actions.report)
+								}
+							>
+								{file.path}
+							</button>
+						)}
 						{file.kind === "added" && <span className="xs faint">{t("turn.newFile")}</span>}
 						{file.kind === "deleted" && <span className="xs faint">{t("turn.deletedFile")}</span>}
 						<span className="ok xs">+{file.additions}</span>
@@ -125,6 +142,7 @@ function OutputCard({ sessionId, turnId, file }: { sessionId: string; turnId: st
 	const t = useT();
 	const actions = useActions();
 	const name = file.path.split("/").at(-1) ?? file.path;
+	const open = () => openOutput(sessionId, turnId, file.path).catch(actions.report);
 	return (
 		<section className="efc" aria-label={t("turn.output", { name })}>
 			<div className="efc-h">
@@ -132,16 +150,13 @@ function OutputCard({ sessionId, turnId, file }: { sessionId: string; turnId: st
 					{fileExtension(file.path)}
 				</span>
 				<span className="col grow">
-					<span className="b ell" title={file.path}>
+					{/* The name is a link to the same preview as Open: in the side panel, or the system's app outside the folder. */}
+					<button type="button" className="link b ell efc-link" title={file.path} onClick={open}>
 						{name}
-					</span>
+					</button>
 					<span className="xs faint">{t("turn.outputKind")}</span>
 				</span>
-				<button
-					type="button"
-					className="btn ghost sm"
-					onClick={() => openOutput(sessionId, turnId, file.path).catch(actions.report)}
-				>
+				<button type="button" className="btn ghost sm" onClick={open}>
 					{t("common.open")}
 				</button>
 			</div>
