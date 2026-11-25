@@ -24,7 +24,7 @@
 	--code: #f7f7f9;
 	--scrim: rgba(20, 20, 32, 0.36);
 	--shadow: 0 20px 50px rgba(20, 20, 40, 0.18);
-	--logo: linear-gradient(135deg, #4fe3ff 0%, #a78bfa 55%, #ff6fb5 100%);
+	--wordmark: #0e0f13;
 	/* The terminal's 16 colors, from the tokens above where one fits. */
 	--ansi-black: var(--text);
 	--ansi-red: var(--err);
@@ -73,6 +73,7 @@
 		--code: #111218;
 		--scrim: rgba(5, 6, 10, 0.66);
 		--shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+		--wordmark: #ffffff;
 		--ansi-black: var(--surface2);
 		--ansi-cyan: #22d3ee;
 		--ansi-bright-red: #fca5a5;

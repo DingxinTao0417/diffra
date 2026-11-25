@@ -24,6 +24,7 @@ import { request } from "../request.ts";
 import { Choice, Toggle } from "../settings/controls.tsx";
 import { type ProviderPick, ProviderPicker } from "../sign-in/ProviderPicker.tsx";
 import { useDesktopSettings, useModels, useWorkspaces } from "../streams.ts";
+import { LogoSymbol } from "../ui/Logo.tsx";
 import { ToolRows } from "./ToolRows.tsx";
 
 const STEP_NAMES: Record<OnboardingStep, StringKey> = {
@@ -187,7 +188,7 @@ export function Onboarding({ onFinish }: { onFinish: (workspaceId: string | null
 		<>
 			<nav className="snav onboarding-nav" aria-label={t("onboarding.nav")}>
 				<div className="row onboarding-brand">
-					<span className="logo" aria-hidden="true" />
+					<LogoSymbol size={22} />
 					<span className="b">{t("onboarding.welcome")}</span>
 				</div>
 				{ONBOARDING_STEPS.map((each, index) => (

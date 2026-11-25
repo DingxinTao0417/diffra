@@ -12,7 +12,7 @@
 	--accent-bg: rgba(124, 58, 237, 0.09);
 	--code: #f2f2f5;
 	--shadow: 0 24px 60px rgba(20, 20, 40, 0.14);
-	--grad: linear-gradient(135deg, #4fe3ff 0%, #a78bfa 55%, #ff6fb5 100%);
+	--wordmark: #0e0f13;
 	color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -28,6 +28,7 @@
 		--accent-bg: rgba(167, 139, 250, 0.14);
 		--code: #1a1c23;
 		--shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+		--wordmark: #ffffff;
 	}
 }
 
@@ -135,20 +136,14 @@ section {
 	gap: 20px;
 	height: 60px;
 }
+/* The logo's horizontal lockup, its wordmark in the kit's ink on light and in white on dark. */
 .brand {
 	display: inline-flex;
-	align-items: center;
-	gap: 10px;
-	font-weight: 700;
-	font-size: 18px;
-	text-decoration: none;
+	color: var(--wordmark);
 }
-.logo {
-	width: 24px;
+.logo-lockup {
+	width: auto;
 	height: 24px;
-	border-radius: 7px;
-	background: var(--grad);
-	flex: none;
 }
 .nav {
 	display: flex;
@@ -460,9 +455,6 @@ body[data-page="changelog"] .nav a[data-nav="changelog"] {
 	.lang {
 		padding: 6px 7px;
 		font-size: 14px;
-	}
-	.brand {
-		font-size: 16px;
 	}
 	.actions .btn,
 	.actions .cmd {

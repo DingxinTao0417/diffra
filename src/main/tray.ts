@@ -1,11 +1,11 @@
 // The tray icon (the menu bar extra on macOS) and its menu: what waits for the user, how many sessions run, New
 // session, Open Diffra, Pause goals, and Quit with what it stops. The icon is drawn in code (logo-png.ts: the logo's
-// rounded square with its gradient on Windows, a template image the menu bar tints on macOS), so it needs no image
+// small colour version on Windows, its one-colour template image the menu bar tints on macOS), so it needs no image
 // file. The end-to-end entry replaces the system tray with a recorder of the menu, so no test leaves an icon behind.
 import { Menu, type MenuItemConstructorOptions, type NativeImage, nativeImage, Tray } from "electron";
 import type { TrayEntry } from "../shared/app-shell.ts";
 import type { StringKey } from "../shared/strings.ts";
-import { logoPng } from "./logo-png.ts";
+import { type LogoImage, logoPng } from "./logo-png.ts";
 
 /** The tray as the app uses it: a menu to show, and the icon to remove when the app quits. */
 export interface SystemTray {
@@ -100,11 +100,11 @@ function entryItem(
 	}
 }
 
-/** The tray's icon at 1x and 2x: the logo on Windows, a black template image on macOS. */
+/** The tray's icon at 1x and 2x: the logo's small version on Windows, a black template image on macOS. */
 export function trayIcon(platform: NodeJS.Platform): NativeImage {
-	const template = platform === "darwin";
-	const image = nativeImage.createFromBuffer(logoPng(16, template), { scaleFactor: 1 });
-	image.addRepresentation({ scaleFactor: 2, buffer: logoPng(32, template) });
-	if (template) image.setTemplateImage(true);
+	const logo: LogoImage = platform === "darwin" ? "template" : "small";
+	const image = nativeImage.createFromBuffer(logoPng(16, logo), { scaleFactor: 1 });
+	image.addRepresentation({ scaleFactor: 2, buffer: logoPng(32, logo) });
+	if (logo === "template") image.setTemplateImage(true);
 	return image;
 }

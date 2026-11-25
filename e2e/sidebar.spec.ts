@@ -1,4 +1,4 @@
-// The sidebar end to end: the wordmark, the search bar and New session on top, with no shortcut hints; the Projects
+// The sidebar end to end: the logo, the search bar and New session on top, with no shortcut hints; the Projects
 // header (collapse, sort, add); a project's hover buttons and its menu (pin, new session, Files, the file manager,
 // edit, archive and restore from Settings, remove); the Default section, whose sessions run in the default folder
 // (in the test's own folder, as the test entry names it), and changing that folder in Settings.
@@ -27,16 +27,20 @@ async function projectMenu(page: Page, name: string) {
 	return page.getByRole("menu", { name: "Project menu" });
 }
 
-test("the sidebar's top: the wordmark, a search bar that opens the palette, New session, and no shortcut hints", async () => {
+test("the sidebar's top: the logo, a search bar that opens the palette, New session, and no shortcut hints", async () => {
 	const { app, page, errors, close } = await launch();
 	const side = sidebar(page);
-	// The word in the logo's gradient; the square logo is gone.
-	const wordmark = side.getByText("Diffra", { exact: true });
-	await expect(wordmark).toBeVisible();
-	await expect(wordmark).toHaveCSS("background-image", /linear-gradient/);
-	await expect(wordmark).toHaveCSS("background-clip", "text");
-	await expect(wordmark).toHaveCSS("color", "rgba(0, 0, 0, 0)");
-	await expect(side.locator(".logo")).toHaveCount(0);
+	// The logo's lockup: the symbol in its own gradients and the wordmark in the kit's ink on light, in white on dark.
+	const logo = side.getByRole("img", { name: "Diffra", exact: true });
+	await expect(logo).toBeVisible();
+	await expect(logo).toHaveAttribute("height", "22");
+	await expect(logo.locator("linearGradient")).toHaveCount(3);
+	await page.emulateMedia({ colorScheme: "light" });
+	await expect(logo).toHaveCSS("color", "rgb(14, 15, 19)");
+	await page.emulateMedia({ colorScheme: "dark" });
+	await expect(logo).toHaveCSS("color", "rgb(255, 255, 255)");
+	await page.emulateMedia({ colorScheme: null });
+	await expect(side.getByText("Diffra", { exact: true })).toHaveCount(0);
 
 	// The search bar opens the palette.
 	const palette = page.getByRole("dialog", { name: "Search sessions and files" });
@@ -158,7 +162,7 @@ test("a project's row shows its buttons on hover, and its menu pins, starts a se
 	const row = project(page, "project");
 	const menuButton = row.getByRole("button", { name: "Project menu for project" });
 	const newButton = row.getByRole("button", { name: "New session in project" });
-	await side.getByText("Diffra", { exact: true }).hover();
+	await side.getByRole("img", { name: "Diffra", exact: true }).hover();
 	for (const button of [menuButton, newButton, row.getByRole("button", { name: "Collapse project" })]) {
 		await expect(button).toBeHidden();
 	}

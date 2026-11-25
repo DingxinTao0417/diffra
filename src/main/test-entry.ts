@@ -884,7 +884,7 @@ const e2eDialogs: InlineExtension = {
 					const images = Array.from({ length: count }, (_, index) => ({
 						type: "image" as const,
 						mimeType: "image/png",
-						data: logoPng(96 + index * 32, false).toString("base64"),
+						data: logoPng(96 + index * 32, "symbol").toString("base64"),
 					}));
 					return { content: [{ type: "text", text: `${count} screens` }, ...images], details: { count } };
 				},

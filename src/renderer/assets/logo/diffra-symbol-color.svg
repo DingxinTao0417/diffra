@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Diffra logo</title>
+  <defs><linearGradient id="face" gradientUnits="userSpaceOnUse" x1="44" y1="24" x2="212" y2="232"><stop offset="0" stop-color="#FF6FB5"/><stop offset="0.38" stop-color="#A78BFA"/><stop offset="0.68" stop-color="#5865F2"/><stop offset="1" stop-color="#4FE3FF"/></linearGradient><linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="137" y1="82" x2="84" y2="192"><stop offset="0" stop-color="#14104F"/><stop offset="0.6" stop-color="#2A2490"/><stop offset="1" stop-color="#4338CA"/></linearGradient><linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="0" y1="138" x2="0" y2="202"><stop offset="0" stop-color="#14104F" stop-opacity="0.75"/><stop offset="1" stop-color="#14104F" stop-opacity="0"/></linearGradient></defs>
+  <path id="face-shape" fill="url(#face)" d="M60 24H124A88 104 0 0 1 124 232H64Q120 180 170 132Q124 88 84 60C136 110 130 156 44 232V40A16 16 0 0 1 60 24Z"/>
+  <path id="shade-shape" fill="url(#shade)" d="M64 232Q120 180 170 132L205.43 167.42A88 104 0 0 1 124 232H64Z"/>
+  <path id="fold-shape" fill="url(#fold)" d="M84 60C136 110 130 156 44 232Q108 172 170 132Q124 88 84 60Z"/>
+</svg>

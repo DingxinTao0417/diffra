@@ -9,7 +9,7 @@ const pngWidth = (png: Buffer) => png.readUInt32BE(16);
 
 describe("icoFile", () => {
 	it("lists each image with its size and points at its PNG", () => {
-		const images = [16, 48, 256].map((size) => ({ size, png: logoPng(size, false) }));
+		const images = [16, 48, 256].map((size) => ({ size, png: logoPng(size, "symbol") }));
 		const file = icoFile(images);
 		expect([file.readUInt16LE(0), file.readUInt16LE(2), file.readUInt16LE(4)]).toEqual([0, 1, 3]);
 		images.forEach(({ size, png }, index) => {
@@ -27,7 +27,7 @@ describe("icoFile", () => {
 
 describe("icnsFile", () => {
 	it("holds every type with a PNG of its size, and its length covers the file", () => {
-		const file = icnsFile((size) => logoPng(size, false));
+		const file = icnsFile((size) => logoPng(size, "macos"));
 		expect(file.subarray(0, 4).toString("ascii")).toBe("icns");
 		expect(file.readUInt32BE(4)).toBe(file.length);
 		const found: Array<{ type: string; size: number }> = [];

@@ -1,4 +1,4 @@
-// The sidebar: the wordmark, Search, New session, Extensions and SSH on top; pinned sessions; the projects, each with
+// The sidebar: the logo, Search, New session, Extensions and SSH on top; pinned sessions; the projects, each with
 // its sessions (pinned in the project first, then the newest) and, on hover, its menu, New session and a chevron; a
 // project on a server marks its icon and shows its machine's state; the Default section with the
 // sessions started without a folder; Settings at the bottom. How the lists are sorted and what is collapsed is the
@@ -28,6 +28,7 @@ import { remoteLabel, remoteMachine } from "../servers/remote.ts";
 import { ConnectionMark } from "../servers/ServerRows.tsx";
 import { useServers } from "../streams.ts";
 import { ago } from "../time.ts";
+import { LogoLockup } from "../ui/Logo.tsx";
 import { Menu } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
 import {
@@ -102,7 +103,7 @@ export function Sidebar({
 	return (
 		<nav className="side" aria-label={t("sidebar.label")}>
 			<div className="side-top">
-				<span className="wordmark">Diffra</span>
+				<LogoLockup height={22} />
 				<button type="button" className="side-search" onClick={actions.search}>
 					<Search size={15} strokeWidth={1.7} aria-hidden="true" />
 					{t("sidebar.search")}

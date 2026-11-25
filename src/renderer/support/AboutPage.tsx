@@ -12,6 +12,7 @@ import { request } from "../request.ts";
 import { Markdown } from "../session/Markdown.tsx";
 import { Page, SettingRow, Toggle, useFieldFocus, usePageData } from "../settings/controls.tsx";
 import { useDesktopSettings, useUpdate } from "../streams.ts";
+import { LogoSymbol } from "../ui/Logo.tsx";
 
 type T = (key: StringKey, values?: Record<string, string>) => string;
 
@@ -44,7 +45,7 @@ export function AboutPage({ field }: { field: string | undefined }) {
 	return (
 		<Page error={error}>
 			<div className="row g16">
-				<span className="logo logo-large" aria-hidden="true" />
+				<LogoSymbol size={40} />
 				<div className="col g4">
 					<h1 className="h1">{t("about.title")}</h1>
 					{info && (
