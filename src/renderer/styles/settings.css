@@ -17,7 +17,7 @@
 }
 
 .snav {
-	width: 248px;
+	width: var(--side-w);
 	flex: none;
 	display: flex;
 	flex-direction: column;

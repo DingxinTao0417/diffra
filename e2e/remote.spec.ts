@@ -110,9 +110,8 @@ test("opens a folder on a server from the new-session page; the session's tools,
 
 	await send(page, "read hello.txt");
 	await expect(transcript(page).getByText("The file says: hello from the server")).toBeVisible();
-	// Under the title: the project, the server and the connection's state.
+	// Under the title: the machine and the connection's state.
 	const line = page.locator(".titlebar .remote-line");
-	await expect(line).toContainText("proj (Test box)");
 	await expect(line).toContainText("Test box");
 	await expect(line).toContainText("Connected");
 	// A remote folder is never trusted, so the session starts in Ask although the default mode is Full access.

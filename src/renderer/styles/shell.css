@@ -34,7 +34,7 @@ button {
 	display: flex;
 	align-items: center;
 	gap: 2px;
-	height: 40px;
+	height: var(--winbar-h);
 	flex: none;
 	padding-left: 10px;
 	color: var(--muted);
@@ -98,7 +98,7 @@ button {
 	min-height: 0;
 }
 .side {
-	width: 248px;
+	width: var(--side-w);
 	flex: none;
 	display: flex;
 	flex-direction: column;
@@ -325,6 +325,42 @@ button {
 	box-shadow: 0 0 4px rgba(0, 0, 0, 0.05);
 	overflow: hidden;
 	display: flex;
+}
+/* macOS: the window bar floats over the frame and spans the sidebar only, and the card reaches the window's top
+   edge: the card's first 40px are the window's drag area (page content paints over it, so its buttons still take the
+   click), the border runs along the top and left only, and the card is flush with the right and bottom edges. With
+   no sidebar the bar lies over the card, which keeps that band empty under it. */
+.app.platform-darwin .winbar {
+	position: relative;
+	z-index: 2;
+}
+.app.platform-darwin[data-side="open"] .winbar {
+	width: var(--side-w);
+}
+.app.platform-darwin .card {
+	position: relative;
+	margin: calc(8px - var(--winbar-h)) 0 0 0;
+	border-width: 1px 0 0 1px;
+	border-radius: 8px 0 0 0;
+}
+.app.platform-darwin[data-side="closed"] .card {
+	padding-top: var(--winbar-h);
+}
+/* The window's title band over the card: no room taken, the window drags where the page does not act on the click. */
+.app.platform-darwin .card-drag {
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: 0;
+	height: var(--winbar-h);
+	-webkit-app-region: drag;
+}
+.app.platform-darwin .card > :not(.card-drag) {
+	position: relative;
+	z-index: 1;
+}
+.app.platform-darwin .card :is(button, a, input, textarea, select, [role="button"], [role="link"]) {
+	-webkit-app-region: no-drag;
 }
 .side + .card {
 	margin-left: 0;

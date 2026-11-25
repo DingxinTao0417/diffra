@@ -25,6 +25,10 @@
 	--scrim: rgba(20, 20, 32, 0.36);
 	--shadow: 0 20px 50px rgba(20, 20, 40, 0.18);
 	--wordmark: #0e0f13;
+	/* The window bar's height and the sidebar's width; on macOS the card reaches up under the bar and the bar spans
+	   the sidebar only. */
+	--winbar-h: 40px;
+	--side-w: 248px;
 	/* The terminal's 16 colors, from the tokens above where one fits. */
 	--ansi-black: var(--text);
 	--ansi-red: var(--err);

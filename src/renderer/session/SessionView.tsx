@@ -302,16 +302,7 @@ export function SessionView({
 										⋯
 									</button>
 								</div>
-								{workspace?.remote ? (
-									<RemoteLine workspace={workspace} remote={workspace.remote} />
-								) : (
-									workspace && (
-										<span className="xs muted ell" title={summary.cwd}>
-											{workspace.name}
-											{summary.cwd !== workspace.folder && ` · ${summary.cwd.split(/[\\/]/).at(-1)}`}
-										</span>
-									)
-								)}
+								{workspace?.remote && <RemoteLine remote={workspace.remote} />}
 							</div>
 							<span className="sp" />
 							{panelButtons.map(({ label, icon: Icon, open: onClick }) => (
@@ -466,15 +457,13 @@ function lastReply(items: TranscriptItem[]): string | undefined {
 	return items.findLast((item) => item.kind === "text")?.text;
 }
 
-// Under a remote session's title: its workspace, the machine and where the connection stands (connected, connecting,
-// lost, failed), with `user@host:/path` as its tooltip.
-function RemoteLine({ workspace, remote }: { workspace: Workspace; remote: WorkspaceRemote }) {
+// Under a remote session's title: the machine and where the connection stands (connected, connecting, lost, failed),
+// with `user@host:/path` as its tooltip.
+function RemoteLine({ remote }: { remote: WorkspaceRemote }) {
 	const t = useT();
 	const machine = remoteMachine(useServers(), remote);
 	return (
 		<span className="row g4 xs muted remote-line" title={remoteLabel(remote, machine)}>
-			<span className="ell">{workspace.name}</span>
-			<span aria-hidden="true">·</span>
 			<Server size={12} strokeWidth={1.8} aria-hidden="true" />
 			<span className="ell">{machine?.name ?? t("sidebar.serverGone")}</span>
 			{machine && <StateDot state={machine.state} />}

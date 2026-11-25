@@ -336,7 +336,11 @@ export function Shell({
 	const extensionsProject = workspaces ? settingsProject(originOf(work, homeWorkspace), workspaces) : null;
 	return (
 		<ActionsContext.Provider value={actions}>
-			<div className="app" lang={info.language}>
+			<div
+				className={`app platform-${info.platform}`}
+				data-side={onboarding || sidebarOpen ? "open" : "closed"}
+				lang={info.language}
+			>
 				<WindowBar
 					platform={info.platform}
 					windowState={windowState}
@@ -363,6 +367,7 @@ export function Shell({
 									<Sidebar workspaces={workspaces} view={view} onSettings={() => openSettings()} />
 								))}
 							<main className="card">
+								{info.platform === "darwin" && <div className="card-drag" aria-hidden="true" />}
 								{view.kind === "settings" ? (
 									<SettingsPageView
 										key={view.page}
