@@ -63,8 +63,6 @@ function desktopRelease() {
 	return {
 		version,
 		winInstaller: `${UPDATES}/win/Diffra-Setup-${version}.exe`,
-		macArm64: `${UPDATES}/mac/Diffra-${version}-arm64.dmg`,
-		macX64: `${UPDATES}/mac/Diffra-${version}-x64.dmg`,
 	};
 }
 

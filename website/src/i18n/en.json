@@ -12,7 +12,7 @@
 	"pages": {
 		"index": {
 			"title": "Diffra: code with an agent on your own machine",
-			"description": "Diffra reads code, edits files and runs commands where you can see every step, and stops to ask when a decision is yours. The desktop app is coming soon; the CLI is available now."
+			"description": "Diffra reads code, edits files and runs commands where you can see every step, and stops to ask when a decision is yours. The Windows app is available now; the CLI runs anywhere."
 		},
 		"download": {
 			"title": "Download Diffra",
@@ -41,7 +41,7 @@
 		"preview": "Interface preview; the release may differ"
 	},
 	"home": {
-		"eyebrow": "Desktop app coming soon · CLI available now",
+		"eyebrow": "The Windows app is out · the CLI runs anywhere",
 		"title": "Code with an agent<br>on your own machine",
 		"lede": "Diffra reads code, edits files and runs commands. You see every step, and it stops to ask when a decision is yours.",
 		"ctaDownload": "Download",
@@ -66,20 +66,18 @@
 		"cliTitle": "The CLI works today",
 		"cliBody": "The same agent, in your terminal. Requires Node.js 22.19 or newer, on Windows, macOS or Linux.",
 		"cliRun": "Then run <code>diffra</code> in your project folder.",
-		"endTitle": "The desktop app is coming soon",
-		"endBody": "Installers will be on the download page, and the app updates itself after that.",
+		"endTitle": "The Windows app is out",
+		"endBody": "Its installer is on the download page, and the app updates itself after that.",
 		"endCta": "Go to downloads"
 	},
 	"download": {
 		"title": "Download Diffra",
-		"lede": "The desktop app for Windows and macOS, and the CLI for any terminal.",
+		"lede": "The desktop app for Windows, with macOS to follow, and the CLI for any terminal.",
 		"desktopTitle": "Desktop app",
 		"version": "Version",
 		"desktopNote": "Once installed, the app updates itself.",
 		"mac": "macOS",
-		"macNote": "One disk image per chip: Apple menu › About This Mac shows yours.",
-		"macArm64": "Apple silicon",
-		"macX64": "Intel",
+		"macNote": "Not released yet: the signed and notarized build comes after the Windows one.",
 		"win": "Windows",
 		"winNote": "64-bit",
 		"winInstaller": "Download for Windows",

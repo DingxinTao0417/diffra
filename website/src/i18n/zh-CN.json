@@ -12,7 +12,7 @@
 	"pages": {
 		"index": {
 			"title": "Diffra：在你自己的电脑上和编码智能体一起写代码",
-			"description": "Diffra 读代码、改文件、跑命令，每一步都摆在你眼前，需要你拍板时会停下来问你。桌面端即将推出，命令行版现已可用。"
+			"description": "Diffra 读代码、改文件、跑命令，每一步都摆在你眼前，需要你拍板时会停下来问你。Windows 桌面端现已推出，命令行版随处可用。"
 		},
 		"download": {
 			"title": "下载 Diffra",
@@ -41,7 +41,7 @@
 		"preview": "界面预览，正式版可能有出入"
 	},
 	"home": {
-		"eyebrow": "桌面端即将推出 · 命令行版现已可用",
+		"eyebrow": "Windows 桌面端现已推出 · 命令行版随处可用",
 		"title": "在你自己的电脑上，<br>和编码智能体一起写代码",
 		"lede": "Diffra 读代码、改文件、跑命令。每一步都摆在你眼前；需要你拍板的事，它会停下来问你。",
 		"ctaDownload": "下载",
@@ -66,20 +66,18 @@
 		"cliTitle": "命令行版现在就能用",
 		"cliBody": "同一个智能体，在终端里运行。需要 Node.js 22.19 或更新版本，Windows、macOS、Linux 都可以。",
 		"cliRun": "安装后在项目目录里运行 <code>diffra</code>。",
-		"endTitle": "桌面端即将推出",
-		"endBody": "发布后安装包会放在下载页，应用内也会自动更新。",
+		"endTitle": "Windows 桌面端现已推出",
+		"endBody": "安装包在下载页；装好之后应用会自动更新。",
 		"endCta": "去下载页"
 	},
 	"download": {
 		"title": "下载 Diffra",
-		"lede": "Windows 和 macOS 桌面端，以及在任意终端里都能用的命令行版。",
+		"lede": "Windows 桌面端（macOS 稍后），以及在任意终端里都能用的命令行版。",
 		"desktopTitle": "桌面端",
 		"version": "版本",
 		"desktopNote": "装好之后应用会自动更新。",
 		"mac": "macOS",
-		"macNote": "按芯片选安装包：苹果菜单 › 关于本机可以看到你的芯片。",
-		"macArm64": "Apple 芯片",
-		"macX64": "Intel 芯片",
+		"macNote": "暂未发布：签名并公证后的版本会在 Windows 版之后发布。",
 		"win": "Windows",
 		"winNote": "64 位",
 		"winInstaller": "下载 Windows 版",
