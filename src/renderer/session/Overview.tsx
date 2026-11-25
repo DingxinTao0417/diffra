@@ -820,7 +820,10 @@ function useGoalCommand(sessionId: string, report: (error: unknown) => void): bo
 				if (current)
 					setFound(commands.some((command) => command.source === "extension" && command.name === "goal"));
 			})
-			.catch(report);
+			// A card that left, as for a session the runtime replaced, has nothing to report.
+			.catch((error: unknown) => {
+				if (current) report(error);
+			});
 		return () => {
 			current = false;
 		};

@@ -2054,6 +2054,5 @@
 	"menu.workspace.disconnect": "断开 {name}",
 	"menu.workspace.test": "测试 {name}",
 	"menu.workspace.editServer": "编辑服务器…",
-	"overview.remote": "远程",
-	"files.remoteNote": "在服务器上：点刷新重新读取文件夹"
+	"overview.remote": "远程"
 }

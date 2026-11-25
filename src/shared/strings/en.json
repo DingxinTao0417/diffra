@@ -2054,6 +2054,5 @@
 	"menu.workspace.disconnect": "Disconnect {name}",
 	"menu.workspace.test": "Test {name}",
 	"menu.workspace.editServer": "Edit server…",
-	"overview.remote": "Remote",
-	"files.remoteNote": "On the server: Refresh reads the folder again"
+	"overview.remote": "Remote"
 }

@@ -296,11 +296,12 @@ function useFilesWatch(
 	return watch;
 }
 
-// What reloads by itself and what Open in editor starts, under the tree and under a file.
-// A folder on a server is read when the pane asks: no watcher, and no editor of this machine opens its files.
+// What reloads by itself and what Open in editor starts, under the tree and under a file. A folder on a server has
+// neither (no watcher, and no editor of this machine opens its files), so it has no note.
 function WatchNote({ watch, remote }: { watch: FilesWatch | null; remote: boolean }) {
 	const t = useT();
-	const note = t(remote ? "files.remoteNote" : watch?.watching === false ? "files.notWatching" : "files.footer");
+	if (remote) return null;
+	const note = t(watch?.watching === false ? "files.notWatching" : "files.footer");
 	return (
 		<div className="tool-f">
 			<span className="grow" title={note}>

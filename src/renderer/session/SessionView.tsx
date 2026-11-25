@@ -380,7 +380,8 @@ export function SessionView({
 											detail={detail}
 										/>
 									</StepOutputs.Provider>
-									{overview && snapshot && (
+									{/* A session the runtime replaced is no longer open: the view goes to the new one. */}
+									{overview && snapshot && !snapshot.movedTo && (
 										<Overview
 											ref={overviewCard}
 											sessionId={sessionId}
