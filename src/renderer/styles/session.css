@@ -76,6 +76,24 @@
 	/* The scrollbar's room is kept while nothing scrolls, so the conversation does not move when it appears. */
 	scrollbar-gutter: stable;
 }
+/* The conversation's scrollbar, thin and quiet: a light thumb on nothing, and none of the arrows a classic one puts
+   at its ends. The body's own scroll settings would turn these off, so it has none. */
+.session-scroll::-webkit-scrollbar {
+	width: 8px;
+}
+.session-scroll::-webkit-scrollbar-track {
+	background: none;
+}
+.session-scroll::-webkit-scrollbar-thumb {
+	border-radius: 8px;
+	background: var(--border);
+}
+.session-scroll::-webkit-scrollbar-thumb:hover {
+	background: var(--border2);
+}
+.session-scroll::-webkit-scrollbar-button {
+	display: none;
+}
 
 /* The overview card: sections of a title (with ＋ where the section adds something) and rows of an icon and a
    label. It scrolls inside itself when it is taller than the transcript. */
@@ -89,8 +107,8 @@
 	max-width: calc(100% - 36px);
 	max-height: calc(100% - 16px);
 	overflow-y: auto;
-	scrollbar-width: thin;
-	scrollbar-color: var(--border2) transparent;
+	/* No scrollbar: the card is a summary to read, and the room it saves goes to what it lists. */
+	scrollbar-width: none;
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
@@ -277,17 +295,100 @@ button.ov-main:hover {
 .umsg-act .btn {
 	color: var(--muted);
 }
-/* A message the pinned line jumps to lands under that line, not behind it. */
+/* A message the rail jumps to lands at the top of the view, not under the find bar. */
 [data-prompt] {
-	scroll-margin-top: 52px;
+	scroll-margin-top: 12px;
 }
 .narr {
 	font-size: 13.5px;
 	overflow-wrap: anywhere;
 }
 
-/* What sits over the conversation's column without moving it: the pinned message and the find bar on top, the
-   button that jumps to the end at the bottom. Each rail has no height and sticks to its edge of the scroll box. */
+/* The rail down the conversation's side: a mark per user's message where that message stands, which shows the
+   message beside it while pointed at and goes back to it when clicked (session/Conversation). It runs down the
+   pane's own left edge, in the room the centered conversation leaves, rather than against the text. */
+.turn-rail {
+	position: sticky;
+	top: 0;
+	z-index: 4;
+	width: 100%;
+	height: 0;
+	pointer-events: none;
+}
+.turn-marks {
+	position: absolute;
+	top: 0;
+	left: 8px;
+	width: 16px;
+	pointer-events: auto;
+}
+.turn-mark {
+	position: absolute;
+	left: 0;
+	width: 16px;
+	padding: 0;
+	border: 0;
+	background: none;
+	cursor: pointer;
+}
+/* A message's tick: a short line, fainter than the text, longer and darker for the message the view is at, and
+   longer while pointed at or focused. */
+.turn-mark {
+	display: flex;
+	align-items: center;
+}
+.turn-mark::before {
+	content: "";
+	width: 8px;
+	height: 2px;
+	border-radius: 1px;
+	background: var(--faint);
+	opacity: 0.55;
+	transition:
+		width 0.12s ease,
+		opacity 0.12s ease,
+		background 0.12s ease;
+}
+.turn-mark:hover::before,
+.turn-mark:focus-visible::before {
+	width: 14px;
+	background: var(--muted);
+	opacity: 1;
+}
+.turn-mark.on::before {
+	width: 14px;
+	background: var(--text);
+	opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+	.turn-mark::before {
+		transition: none;
+	}
+}
+.turn-peek {
+	position: absolute;
+	left: 30px;
+	width: 300px;
+	max-width: 34vw;
+	padding: 8px 11px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--surface);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+	color: var(--muted);
+	font-size: 12.5px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+/* What sits over the conversation's column without moving it: the rail and the find bar on top, the button that
+   jumps to the end at the bottom. Each rail has no height and sticks to its edge of the scroll box. */
 .tx-rail {
 	position: sticky;
 	z-index: 3;
@@ -302,7 +403,7 @@ button.ov-main:hover {
 .tx-rail.bottom {
 	bottom: 0;
 }
-/* What scrolls under the strip fades out behind it instead of showing through around the pinned line. */
+/* What scrolls under the strip fades out behind it instead of showing through around the find bar. */
 .tx-top {
 	position: absolute;
 	top: 0;
@@ -317,28 +418,6 @@ button.ov-main:hover {
 }
 .tx-top > * {
 	pointer-events: auto;
-}
-.pin {
-	flex: 1 1 auto;
-	min-width: 0;
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	height: 34px;
-	padding: 0 12px;
-	border: 1px solid var(--border);
-	border-radius: 10px;
-	background: var(--surface2);
-	color: var(--muted);
-	font-size: 12.5px;
-	text-align: left;
-	cursor: pointer;
-}
-.pin:hover {
-	color: var(--text);
-}
-.pin > svg {
-	flex: none;
 }
 .find {
 	flex: none;

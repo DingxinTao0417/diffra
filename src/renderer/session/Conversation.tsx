@@ -1,10 +1,21 @@
 // A session's conversation in its scroll box: the transcript, kept at its end while the user is there; a round
 // button that jumps to the end once the view is more than a screen from it, with how many blocks arrived since the
-// user left; the user's message the view is under, pinned as one line on top once it scrolled out; and the find bar
-// (Ctrl F, Cmd F on macOS). The button, the pinned line and the bar keep to the conversation's column, so they
-// stay clear of the overview card.
-import { ArrowDown, CornerDownRight } from "lucide-react";
-import { type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+// user left; a rail down the side with a tick for each of the user's messages, evenly spaced with the newest at the
+// bottom and the one the view is at longer, which shows the message when pointed at and goes back to it when
+// clicked; and the find bar (Ctrl F, Cmd F on macOS). The rail, the button and the bar keep to the conversation's
+// column, so they stay clear of the overview card.
+import { ArrowDown } from "lucide-react";
+import {
+	type KeyboardEvent as ReactKeyboardEvent,
+	type Ref,
+	useCallback,
+	useEffect,
+	useImperativeHandle,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type { TranscriptDetail } from "../../shared/ipc.ts";
 import type { SessionSnapshot } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
@@ -15,13 +26,55 @@ import { Transcript } from "./Transcript.tsx";
 const FOLLOW_DISTANCE = 80;
 // Scroll positions are fractions on scaled displays; this close to the end is the end.
 const END_SLACK = 2;
-// The height the pinned line and the find bar cover at the top of the view.
-const TOP_COVER = 44;
+// The rail's ticks are this far apart, closer once more messages than fit (a tick then stands for several). The group
+// of them is centered in the rail's height, which keeps the room above the first tick and below the last equal.
+const TICK_GAP = 12;
+const TICK_MIN_GAP = 5;
+// The room the group of ticks keeps at either end of the rail: its cap on how many ticks fit.
+const TICK_SLACK = 40;
+// The message the view is at is the last one that begins above this share of the view's height.
+const AT_SHARE = 0.4;
+// The room the peek card takes next to the rail, to keep it inside the conversation.
+const PEEK_HEIGHT = 92;
 
 /** What the session view asks of its conversation. */
 export interface ConversationHandle {
 	/** Goes to the end and stays there as output arrives, as after the user sent a message. */
 	follow(): void;
+}
+
+/** One of the user's messages, for the rail: its item, its first line and its text. */
+interface Mark {
+	id: string;
+	line: string;
+	text: string;
+}
+
+/** A tick of the rail: the messages it stands for (`first` to `last`, one each until too many to fit) and its place. */
+interface Tick {
+	first: number;
+	last: number;
+	/** The tick's middle, from the top of the rail. */
+	top: number;
+}
+
+// Ticks for `count` messages in a rail `height` high: evenly spaced, the newest at the bottom, the group centered
+// in the rail so the room above the first tick and below the last is the same.
+function ticksFor(count: number, height: number): { ticks: Tick[]; gap: number } {
+	const room = Math.max(0, height - TICK_SLACK);
+	const slots = Math.max(1, Math.min(count, Math.floor(room / TICK_MIN_GAP) + 1));
+	const gap = slots === 1 ? 0 : Math.min(TICK_GAP, room / (slots - 1));
+	// The first tick sits below the room the whole group leaves above it, the last as far above the end.
+	const first = (height - (slots - 1) * gap) / 2;
+	const ticks = Array.from(
+		{ length: slots },
+		(_, slot): Tick => ({
+			first: Math.floor((slot * count) / slots),
+			last: Math.floor(((slot + 1) * count) / slots) - 1,
+			top: first + slot * gap,
+		}),
+	);
+	return { ticks, gap };
 }
 
 /** `snapshot` is null until main has sent the session. */
@@ -45,10 +98,13 @@ export function Conversation({
 	const shownBlocks = useRef(0);
 	const [left, setLeft] = useState<number | null>(null);
 	const [away, setAway] = useState(false);
-	// The user's message pinned on top: its item and its first line (empty for a message of images only).
-	const [pinned, setPinned] = useState<{ id: string; line: string } | null>(null);
-	// The user's messages on screen, in order; read again when the transcript shows other blocks.
+	// The rail: the user's messages (and their elements, in order), the height it spans, the message the view is at
+	// and the tick whose card shows.
+	const [marks, setMarks] = useState<Mark[]>([]);
 	const prompts = useRef<HTMLElement[]>([]);
+	const [railHeight, setRailHeight] = useState(0);
+	const [current, setCurrent] = useState(0);
+	const [peek, setPeek] = useState<number | null>(null);
 	// Whether the find bar is open, how often it was asked for, and what had the focus before it.
 	const [find, setFind] = useState({ open: false, asked: 0 });
 	const focusedBefore = useRef<Element | null>(null);
@@ -62,30 +118,6 @@ export function Conversation({
 		if (!element) return;
 		setAway(element.scrollHeight - element.scrollTop - element.clientHeight > element.clientHeight);
 		setLeft((old) => (following.current ? null : (old ?? shownBlocks.current)));
-	}, []);
-
-	// The user's message the top of the view is under: the last one that scrolled out above it. The messages are in
-	// order, so a binary search over the ones on screen finds it without walking the conversation.
-	const pin = useCallback(() => {
-		const element = scroller.current;
-		if (!element) return;
-		const edge = element.getBoundingClientRect().top + TOP_COVER;
-		const known = prompts.current;
-		let low = 0;
-		let high = known.length;
-		while (low < high) {
-			const middle = (low + high) >> 1;
-			if ((known[middle]?.getBoundingClientRect().bottom ?? 0) <= edge) low = middle + 1;
-			else high = middle;
-		}
-		const id = known[low - 1]?.dataset.prompt ?? null;
-		setPinned((old) => {
-			if (id === (old?.id ?? null)) return old;
-			const item = items.current.find((candidate) => candidate.id === id);
-			if (item?.kind !== "user") return null;
-			const text = item.skill === null ? item.text : `/${item.skill} ${item.text}`;
-			return { id: item.id, line: text.trim().split("\n")[0] ?? "" };
-		});
 	}, []);
 
 	const toEnd = useCallback(() => {
@@ -103,12 +135,13 @@ export function Conversation({
 	}, [snapshot, measure]);
 
 	// The decision area changes the composer's height (a question's next page, a note row): the transcript
-	// above it keeps showing its end.
+	// above it keeps showing its end. The rail is as tall as the room it scrolls in.
 	useEffect(() => {
 		const element = scroller.current;
 		if (!element) return;
 		const observer = new ResizeObserver(() => {
 			if (following.current) element.scrollTop = element.scrollHeight;
+			setRailHeight(element.clientHeight);
 			// The conversation centers beside its scrollbar, the message box below it across the whole width; the
 			// box takes the scrollbar's width (none on macOS, and another one at another zoom) to line up with it.
 			element
@@ -119,12 +152,54 @@ export function Conversation({
 		return () => observer.disconnect();
 	}, []);
 
-	// A user's message is a block, and the detail level moves blocks: both are why the messages are read again.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: see above
+	// The user's messages, in order. A message is a block, and the detail level moves blocks: both are why they are
+	// read again.
+	const readMarks = useCallback(() => {
+		const element = scroller.current;
+		if (!element) return;
+		const found: Mark[] = [];
+		const elements: HTMLElement[] = [];
+		for (const prompt of element.querySelectorAll<HTMLElement>("[data-prompt]")) {
+			const id = prompt.dataset.prompt;
+			const item = items.current.find((candidate) => candidate.id === id);
+			if (!id || item?.kind !== "user") continue;
+			const text = item.skill === null ? item.text : `/${item.skill} ${item.text}`;
+			found.push({ id, line: text.trim().split("\n")[0] ?? "", text });
+			elements.push(prompt);
+		}
+		prompts.current = elements;
+		setMarks(found);
+	}, []);
+
+	// The message the view is at: the last one that begins above AT_SHARE of the view, the last of all at the end.
+	// The messages are in order, so a binary search over them finds it.
+	const track = useCallback(() => {
+		const element = scroller.current;
+		if (!element) return;
+		// A transcript drawn anew (the SDK replaced the session) has other elements for the same messages.
+		if (prompts.current.at(-1)?.isConnected === false) readMarks();
+		const known = prompts.current;
+		if (known.length === 0) return;
+		let at = known.length - 1;
+		if (element.scrollHeight - element.scrollTop - element.clientHeight >= FOLLOW_DISTANCE) {
+			const edge = element.getBoundingClientRect().top + element.clientHeight * AT_SHARE;
+			let low = 0;
+			let high = known.length;
+			while (low < high) {
+				const middle = (low + high) >> 1;
+				if ((known[middle]?.getBoundingClientRect().top ?? 0) <= edge) low = middle + 1;
+				else high = middle;
+			}
+			at = Math.max(0, low - 1);
+		}
+		setCurrent(at);
+	}, [readMarks]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the messages are read again when the blocks or the detail level change
 	useLayoutEffect(() => {
-		prompts.current = [...(scroller.current?.querySelectorAll<HTMLElement>("[data-prompt]") ?? [])];
-		pin();
-	}, [pin, blocks, detail]);
+		readMarks();
+		track();
+	}, [blocks, detail, readMarks, track]);
 
 	// Ctrl F (Cmd F on macOS) opens the find bar, except from a terminal, where the shell has the key.
 	useEffect(() => {
@@ -155,11 +230,7 @@ export function Conversation({
 		if (up && distance > END_SLACK) following.current = false;
 		else if (!up && distance < FOLLOW_DISTANCE) following.current = true;
 		measure();
-		// A transcript drawn anew (the SDK replaced the session) has other elements for the same messages.
-		if (prompts.current.at(-1)?.isConnected === false) {
-			prompts.current = [...element.querySelectorAll<HTMLElement>("[data-prompt]")];
-		}
-		pin();
+		track();
 	};
 	const toPrompt = (id: string) => {
 		scroller.current?.querySelector(`[data-prompt="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
@@ -170,25 +241,71 @@ export function Conversation({
 		if (focusedBefore.current instanceof HTMLElement) focusedBefore.current.focus();
 	};
 	const fresh = left === null ? 0 : Math.max(0, blocks - left);
+	const { ticks, gap } = useMemo(() => ticksFor(marks.length, railHeight), [marks.length, railHeight]);
+	// A tick's button is as tall as the room between ticks, up to 10px, so neighbours do not overlap.
+	const hit = Math.max(4, Math.min(gap, 10));
+	const shown = peek === null ? null : (ticks[peek] ?? null);
+	// Up and down move along the ticks: only the one the view is at is a tab stop, so the rail is one stop, not many.
+	const moveAlongRail = (event: ReactKeyboardEvent<HTMLElement>) => {
+		if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+		const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+		const at = event.target instanceof HTMLButtonElement ? buttons.indexOf(event.target) : -1;
+		if (at === -1) return;
+		event.preventDefault();
+		buttons[at + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+	};
 
 	return (
 		<div className="session-scroll" ref={scroller} onScroll={onScroll}>
+			{/* A tick per message, from the second one: with one there is nothing to go back to. */}
+			{marks.length > 1 && railHeight > 0 && (
+				<div className="turn-rail">
+					<nav
+						className="turn-marks"
+						aria-label={t("turnRail.label")}
+						style={{ height: railHeight }}
+						onKeyDown={moveAlongRail}
+					>
+						{ticks.map((tick, slot) => {
+							const mark = marks[tick.first];
+							if (!mark) return null;
+							const on = current >= tick.first && current <= tick.last;
+							return (
+								<button
+									key={mark.id}
+									type="button"
+									className={on ? "turn-mark on" : "turn-mark"}
+									style={{ top: tick.top - hit / 2, height: hit }}
+									aria-label={t("transcript.pinned", { text: mark.line || t("transcript.image") })}
+									aria-current={on ? "true" : undefined}
+									tabIndex={on ? 0 : -1}
+									title={t("transcript.pinnedHint")}
+									onMouseEnter={() => setPeek(slot)}
+									onMouseLeave={() => setPeek((old) => (old === slot ? null : old))}
+									onFocus={() => setPeek(slot)}
+									onBlur={() => setPeek((old) => (old === slot ? null : old))}
+									onClick={() => toPrompt(mark.id)}
+								/>
+							);
+						})}
+					</nav>
+					{shown && (
+						<div
+							className="turn-peek"
+							// Beside the tick, kept inside the rail however close to either end the message is.
+							style={{
+								top: Math.min(Math.max(shown.top - PEEK_HEIGHT / 2, 0), railHeight - PEEK_HEIGHT),
+							}}
+						>
+							{marks[shown.first]?.text}
+						</div>
+					)}
+				</div>
+			)}
 			<div className="tx-rail top">
-				{(pinned || find.open) && (
+				{find.open && (
 					<div className="tx-top">
-						{pinned && (
-							<button
-								type="button"
-								className="pin"
-								aria-label={t("transcript.pinned", { text: pinned.line || t("transcript.image") })}
-								title={t("transcript.pinnedHint")}
-								onClick={() => toPrompt(pinned.id)}
-							>
-								<CornerDownRight size={13} strokeWidth={1.7} aria-hidden="true" />
-								<span className="ell">{pinned.line || t("transcript.image")}</span>
-							</button>
-						)}
-						{find.open && <FindBar scroller={scroller} blocks={blocks} focus={find.asked} onClose={closeFind} />}
+						<FindBar scroller={scroller} blocks={blocks} focus={find.asked} onClose={closeFind} />
 					</div>
 				)}
 			</div>

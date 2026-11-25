@@ -1,7 +1,7 @@
 // How a conversation reads, end to end on the faux model: what a run used under its reply (with its breakdown, and
 // what shows when a request reported no usage), the line that says what a run does while it writes nothing, an
 // output that was cut (with the file of all of it) and a reply the output limit cut off, code blocks (header, Copy,
-// folding) and wide tables, finding one's way (the jump button, the pinned message, find), a user message's row and
+// folding) and wide tables, finding one's way (the jump button, the rail of messages, find), a user message's row and
 // the lines where the model or the thinking level changed. Group titles and failed steps are in transcript.spec.ts.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -336,17 +336,18 @@ test("gives code blocks a header with Copy, folds a long one once it is written,
 	await close();
 });
 
-test("stays where the user scrolled while a run streams, jumps to the end with the count of new blocks, and pins the message the view is under", async () => {
+test("stays where the user scrolled while a run streams, jumps to the end with the count of new blocks, and goes back to a message on the rail", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "essay");
 	await expect(transcript(page).getByText("Paragraph 70 of the essay.")).toBeVisible({ timeout: 30_000 });
 	await settled(page);
 	const jump = page.getByRole("button", { name: /^Jump to the end/ });
-	const pinned = page.getByRole("button", { name: /^Go to your message:/ });
-	// At the end: nothing to jump to. The message the view is under scrolled out, so it is pinned on top.
+	const rail = page.getByRole("navigation", { name: "Your messages" });
+	const marks = rail.getByRole("button");
+	// At the end: nothing to jump to, and no rail for one message: there is nothing to go back to.
 	await expect(jump).toHaveCount(0);
 	expect((await position(page)).toEnd).toBeLessThan(3);
-	await expect(pinned).toHaveText("essay");
+	await expect(rail).toHaveCount(0);
 
 	// A second run, with a message queued behind it; then the user scrolls up while it streams.
 	await send(page, "essay");
@@ -372,22 +373,44 @@ test("stays where the user scrolled while a run streams, jumps to the end with t
 	await expect(jump).toHaveCount(0);
 	// The queued message is on screen at the end; the one before it is what scrolled out.
 	await expect(transcript(page).locator(".umsg").last()).toBeInViewport();
-	await expect(pinned).toHaveText("essay");
-
-	// In the middle of the first answer its question is pinned; a click goes to the message, which unpins it.
-	await scroller(page).evaluate((element) => element.scrollTo({ top: 500 }));
-	await expect(pinned).toHaveText("essay");
-	await expect(jump).toHaveAccessibleName("Jump to the end");
-	// The pinned line keeps to the conversation's column.
-	const edges = await page.evaluate(() => {
-		const side = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
-		const [pin, log] = [side(".pin"), side(".tx")];
-		return pin && log ? { left: pin.left - log.left, right: log.right - pin.right } : null;
-	});
-	expect(edges).toEqual({ left: 24, right: 24 });
-	await pinned.click();
-	await expect(pinned).toHaveCount(0);
+	// A tick per message, down the pane's own left edge, clear of the text the centered column holds.
+	await expect(marks).toHaveCount(3);
+	expect(
+		await page.evaluate(() => {
+			const side = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+			const [rail, pane, log] = [side(".turn-marks"), side(".session-scroll"), side(".tx")];
+			return rail && pane && log ? { fromPane: rail.left - pane.left, clear: log.left - rail.right > 40 } : null;
+		}),
+	).toEqual({ fromPane: 8, clear: true });
+	// Evenly spaced, 12px apart however long the answers between them are, the newest at the bottom of the rail.
+	const middles = await marks.evaluateAll((buttons) =>
+		buttons.map((button) => {
+			const box = button.getBoundingClientRect();
+			return box.top + box.height / 2;
+		}),
+	);
+	const [first = 0, second = 0, third = 0] = middles;
+	expect(Math.abs(second - first - 12)).toBeLessThan(1);
+	expect(Math.abs(third - second - 12)).toBeLessThan(1);
+	const railBox = await page.locator(".turn-marks").boundingBox();
+	expect(railBox && railBox.y + railBox.height - third).toBeLessThan(40);
+	// At the end the newest message is the one the view is at: its tick is longer and darker, the only tab stop.
+	await expect(marks.last()).toHaveAttribute("aria-current", "true");
+	await expect(rail.locator('[aria-current="true"]')).toHaveCount(1);
+	await expect(marks.last()).toHaveAttribute("tabindex", "0");
+	await expect(marks.first()).toHaveAttribute("tabindex", "-1");
+	// Pointing at a tick shows the message beside it; moving away takes the card again.
+	await marks.first().hover();
+	await expect(page.locator(".turn-peek")).toHaveText("essay");
+	await page.mouse.move(10, 10);
+	await expect(page.locator(".turn-peek")).toHaveCount(0);
+	// A click goes back to that message, which lands at the top of the view: the view left the end again, and the
+	// tick of the message it is at moves to the first one.
+	await marks.first().click();
 	await expect(transcript(page).locator(".umsg").first()).toBeInViewport();
+	await expect(jump).toBeVisible();
+	await expect(marks.first()).toHaveAttribute("aria-current", "true");
+	await expect(rail.locator('[aria-current="true"]')).toHaveCount(1);
 	// Scrolled back down into the last answers, the view follows new output again.
 	await scroller(page).evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
 	await send(page, "after");

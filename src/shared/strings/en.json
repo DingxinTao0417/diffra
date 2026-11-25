@@ -1953,6 +1953,7 @@
 	"transcript.jumpNew": "Jump to the end · {count} new",
 	"transcript.pinned": "Go to your message: {text}",
 	"transcript.pinnedHint": "Go to this message",
+	"turnRail.label": "Your messages",
 	"find.label": "Find in conversation",
 	"find.field": "Find",
 	"find.count": "{current} of {total}",

@@ -1953,6 +1953,7 @@
 	"transcript.jumpNew": "跳到末尾 · {count} 条新内容",
 	"transcript.pinned": "回到你的消息：{text}",
 	"transcript.pinnedHint": "回到这条消息",
+	"turnRail.label": "你的消息",
 	"find.label": "在对话中查找",
 	"find.field": "查找",
 	"find.count": "{current} / {total}",
