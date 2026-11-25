@@ -691,8 +691,32 @@ button.ov-main:hover {
 	max-height: calc(var(--tlg-rows, 8) * (24px + 3px) - 3px + 4px);
 	overflow-y: auto;
 	padding-right: 6px;
-	scrollbar-width: thin;
-	scrollbar-color: var(--border2) transparent;
+}
+/* Its scrollbar is a quiet 4px line: a rounded, faint thumb on nothing (the standard scrollbar properties would turn
+   these off, so it has none), and no arrows at its ends. */
+.tlg-b.clip::-webkit-scrollbar {
+	width: 4px;
+}
+.tlg-b.clip::-webkit-scrollbar-track {
+	background: none;
+}
+.tlg-b.clip::-webkit-scrollbar-thumb {
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--border) 60%, transparent);
+}
+.tlg-b.clip::-webkit-scrollbar-thumb:hover {
+	background: color-mix(in srgb, var(--border) 95%, transparent);
+}
+.tlg-b.clip::-webkit-scrollbar-button {
+	display: none;
+	width: 0;
+	height: 0;
+}
+/* Scrolled away from its first row, the box fades those rows out under its top edge rather than cutting them, while
+   the first row in view stays whole at the very top (Transcript.tsx sets `scrolled` then). */
+.tlg-b.clip.scrolled {
+	-webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px);
+	mask-image: linear-gradient(to bottom, transparent 0, #000 24px);
 }
 .tli {
 	display: flex;

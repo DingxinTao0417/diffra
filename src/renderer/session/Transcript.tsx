@@ -333,6 +333,8 @@ export function StepGroup({
 	const body = useRef<HTMLDivElement>(null);
 	// Whether the box shows its last row: a running group keeps its newest step in view until the user scrolls up.
 	const atEnd = useRef(true);
+	// Whether it is scrolled away from its first row: its top rows then fade out instead of being cut.
+	const [scrolled, setScrolled] = useState(false);
 	// `expanded` and rows.length are the triggers: the box appears when the group opens, and each new row belongs at
 	// its end while the group runs.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: see above
@@ -341,6 +343,12 @@ export function StepGroup({
 		if (!element || !clipped || !live || !atEnd.current) return;
 		element.scrollTop = element.scrollHeight;
 	}, [clipped, live, expanded, rows.length]);
+	// A box drawn anew when the group opens starts at its first row: its top rows are whole, not faded. The scroll
+	// events that follow say the rest.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `expanded` is the trigger: the box is drawn anew.
+	useLayoutEffect(() => {
+		setScrolled(Boolean(body.current?.scrollTop));
+	}, [expanded]);
 	// A group left open by a failed step shows that step, not only its first rows.
 	useLayoutEffect(() => {
 		const element = body.current;
@@ -351,7 +359,9 @@ export function StepGroup({
 	// Scrolling inside the box: from its end it follows the run again, as the conversation itself does.
 	const onScroll = () => {
 		const element = body.current;
-		if (element) atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+		if (!element) return;
+		atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+		setScrolled(element.scrollTop > 0);
 	};
 	// The Verbose level gives every group's time, as it always did; the others leave out what rounds to nothing.
 	// Steps of a session file from before the SDK timed calls have no durations to add up.
@@ -375,7 +385,7 @@ export function StepGroup({
 			)}
 			{expanded && (
 				<div
-					className={clipped ? "tlg-b clip" : "tlg-b"}
+					className={clipped ? (scrolled ? "tlg-b clip scrolled" : "tlg-b clip") : "tlg-b"}
 					ref={body}
 					// The box's height in the stylesheet counts these rows.
 					style={clipped ? ({ "--tlg-rows": ROWS_IN_VIEW } as CSSProperties) : undefined}
