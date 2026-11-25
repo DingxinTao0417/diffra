@@ -319,46 +319,77 @@ button.ov-main:hover {
 	position: absolute;
 	top: 0;
 	left: 8px;
-	width: 16px;
+	/* Wide enough for the line of a tick pointed at, the longest the rail draws, so it is not cut. */
+	width: 28px;
 	pointer-events: auto;
 }
 .turn-mark {
 	position: absolute;
+	top: 0;
 	left: 0;
-	width: 16px;
+	width: 28px;
 	padding: 0;
 	border: 0;
 	background: none;
 	cursor: pointer;
-}
-/* A message's tick: a short line, fainter than the text, longer and darker for the message the view is at, and
-   longer while pointed at or focused. */
-.turn-mark {
+	/* The line inside is centered in the button's whole height, so growing thicker takes in its two sides alike. */
 	display: flex;
 	align-items: center;
 }
+/* A message's tick: a rounded line, fainter than the text, darker for the message the view is at, and a staircase of
+   lengths and depths running out from the one pointed at or focused. Its length and its thickness change on the one
+   curve, so they start and end together. */
 .turn-mark::before {
 	content: "";
 	width: 8px;
 	height: 2px;
-	border-radius: 1px;
+	/* Half the line's height at the most, which rounds both of its ends whatever its thickness. */
+	border-radius: 999px;
 	background: var(--faint);
 	opacity: 0.55;
 	transition:
-		width 0.12s ease,
-		opacity 0.12s ease,
-		background 0.12s ease;
+		width 0.15s ease-out,
+		height 0.15s ease-out,
+		background-color 0.15s ease-out,
+		opacity 0.15s ease-out;
 }
-.turn-mark:hover::before,
-.turn-mark:focus-visible::before {
-	width: 14px;
-	background: var(--muted);
-	opacity: 1;
-}
+/* The message the view is at, while no tick is pointed at: darker than the rest, no longer. */
 .turn-mark.on::before {
-	width: 14px;
 	background: var(--text);
 	opacity: 1;
+}
+/* How far a tick is from the one pointed at or focused, which session/Conversation sets as data-distance: that one
+   the longest, thickest and darkest, the five around it each shorter and fainter, and the rest the rail's own line. */
+.turn-mark[data-distance="0"]::before {
+	width: 24px;
+	height: 3px;
+	background: var(--text);
+	opacity: 1;
+}
+.turn-mark[data-distance="1"]::before {
+	width: 20px;
+	background: var(--muted);
+	opacity: 0.95;
+}
+.turn-mark[data-distance="2"]::before {
+	width: 16px;
+	background: var(--muted);
+	opacity: 0.85;
+}
+.turn-mark[data-distance="3"]::before {
+	width: 13px;
+	background: var(--muted);
+	opacity: 0.75;
+}
+.turn-mark[data-distance="4"]::before {
+	width: 10px;
+	background: var(--faint);
+	opacity: 0.68;
+}
+.turn-mark[data-distance="5"]::before {
+	width: 9px;
+	background: var(--faint);
+	opacity: 0.62;
 }
 @media (prefers-reduced-motion: reduce) {
 	.turn-mark::before {
@@ -367,7 +398,8 @@ button.ov-main:hover {
 }
 .turn-peek {
 	position: absolute;
-	left: 30px;
+	/* Clear of the longest line a tick draws. */
+	left: 38px;
 	width: 300px;
 	max-width: 34vw;
 	padding: 8px 11px;

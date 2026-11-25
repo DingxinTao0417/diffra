@@ -242,8 +242,9 @@ export function Conversation({
 	};
 	const fresh = left === null ? 0 : Math.max(0, blocks - left);
 	const { ticks, gap } = useMemo(() => ticksFor(marks.length, railHeight), [marks.length, railHeight]);
-	// A tick's button is as tall as the room between ticks, up to 10px, so neighbours do not overlap.
-	const hit = Math.max(4, Math.min(gap, 10));
+	// A tick's button is as tall as the room between ticks, up to 10px, so neighbours do not overlap. Whole pixels keep
+	// the tick's rounded ends from rendering square.
+	const hit = Math.max(4, Math.min(Math.round(gap), 10));
 	const shown = peek === null ? null : (ticks[peek] ?? null);
 	// Up and down move along the ticks: only the one the view is at is a tab stop, so the rail is one stop, not many.
 	const moveAlongRail = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -270,16 +271,21 @@ export function Conversation({
 							const mark = marks[tick.first];
 							if (!mark) return null;
 							const on = current >= tick.first && current <= tick.last;
+							// Pointing at or focusing one tick runs a staircase of lengths and depths out from it, and the message the
+							// view is at gives up its own mark meanwhile: the one being pointed at is the darkest.
+							const distance = peek === null ? null : Math.abs(slot - peek);
 							return (
 								<button
 									key={mark.id}
 									type="button"
-									className={on ? "turn-mark on" : "turn-mark"}
-									style={{ top: tick.top - hit / 2, height: hit }}
+									className={on && distance === null ? "turn-mark on" : "turn-mark"}
+									data-distance={distance ?? undefined}
+									// Placed with a whole-pixel offset, so the tick's line and its rounded ends stay crisp; the box sits at the
+									// rail's top and no transition touches the transform.
+									style={{ height: hit, transform: `translateY(${Math.round(tick.top - hit / 2)}px)` }}
 									aria-label={t("transcript.pinned", { text: mark.line || t("transcript.image") })}
 									aria-current={on ? "true" : undefined}
 									tabIndex={on ? 0 : -1}
-									title={t("transcript.pinnedHint")}
 									onMouseEnter={() => setPeek(slot)}
 									onMouseLeave={() => setPeek((old) => (old === slot ? null : old))}
 									onFocus={() => setPeek(slot)}
