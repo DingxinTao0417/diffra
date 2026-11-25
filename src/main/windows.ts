@@ -130,7 +130,7 @@ function barColors() {
 function titleBar(platform: Platform): Electron.BrowserWindowConstructorOptions {
 	if (platform === "win32")
 		return { titleBarStyle: "hidden", titleBarOverlay: { ...barColors(), height: BAR_HEIGHT } };
-	if (platform === "darwin") return { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 13 } };
+	if (platform === "darwin") return { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 17 } };
 	return {};
 }
 

@@ -326,10 +326,15 @@ button {
 	overflow: hidden;
 	display: flex;
 }
-/* macOS: the window bar floats over the frame and spans the sidebar only, and the card reaches the window's top
-   edge: the card's first 40px are the window's drag area (page content paints over it, so its buttons still take the
-   click), the border runs along the top and left only, and the card is flush with the right and bottom edges. With
-   no sidebar the bar lies over the card, which keeps that band empty under it. */
+/* macOS: the bar is taller than Windows' 40px, so the traffic lights and its buttons keep clear of the card's
+   rounded top edge. The bar floats over the frame and spans the sidebar only, and the card is a rounded pane inset
+   4px from the window's top, right and bottom (4px from its left too when no sidebar shows, or against the sidebar):
+   its 16px corners share the window's 20px corners' center, so they run parallel. The card's first 48px are the
+   window's drag area (page content paints over it, so its buttons still take the click). With no sidebar the bar
+   spans the window itself and the card keeps that band empty under it. */
+.app.platform-darwin {
+	--winbar-h: 48px;
+}
 .app.platform-darwin .winbar {
 	position: relative;
 	z-index: 2;
@@ -339,21 +344,58 @@ button {
 }
 .app.platform-darwin .card {
 	position: relative;
-	margin: calc(8px - var(--winbar-h)) 0 0 0;
-	border-width: 1px 0 0 1px;
-	border-radius: 8px 0 0 0;
+	margin: calc(4px - var(--winbar-h)) 4px 4px 0;
+	border-width: 1px;
+	border-radius: 16px;
 }
-.app.platform-darwin[data-side="closed"] .card {
+.app.platform-darwin[data-side="closed"] .card,
+.app.platform-darwin[data-side="window"] .card {
+	margin-left: 4px;
 	padding-top: var(--winbar-h);
 }
-/* The window's title band over the card: no room taken, the window drags where the page does not act on the click. */
+/* A session's title bar sits in the window bar's row, its middle level with the bar's buttons: the card's top is
+   4px down and the bar's middle is half its height, so the row is the bar's height less twice that distance (10px
+   with the border). With no sidebar the bar shrinks to the traffic lights and its three buttons, and the row starts
+   12px past them (--bar-clear, from the card's padding edge: the bar's width less the card's inset and border). */
+.app.platform-darwin {
+	--bar-clear: 181px;
+}
+.app.platform-darwin.fullscreen {
+	--bar-clear: 111px;
+}
+.app.platform-darwin .titlebar {
+	min-height: calc(var(--winbar-h) - 10px);
+	padding-top: 4px;
+	padding-bottom: 4px;
+}
+.app.platform-darwin[data-side="closed"] .winbar {
+	width: calc(var(--bar-clear) + 5px);
+}
+.app.platform-darwin[data-side="closed"] .card:has(> .session) {
+	padding-top: 0;
+}
+.app.platform-darwin[data-side="closed"] .titlebar {
+	padding-left: var(--bar-clear);
+}
+/* The window's title band over the card: no room taken, the window drags where the page does not act on the click.
+   It never lies over the bar's buttons: a band under them would mark them draggable again, taking their clicks
+   and leaving the sidebar no way back. */
 .app.platform-darwin .card-drag {
+	display: none;
 	position: absolute;
 	top: 0;
 	right: 0;
 	left: 0;
 	height: var(--winbar-h);
 	-webkit-app-region: drag;
+}
+.app.platform-darwin[data-side="open"] .card-drag {
+	display: block;
+}
+/* With no sidebar the band starts where the bar ends, so it never lies over the bar's buttons. */
+.app.platform-darwin[data-side="closed"] .card-drag {
+	display: block;
+	left: var(--bar-clear);
 }
 .app.platform-darwin .card > :not(.card-drag) {
 	position: relative;

@@ -337,7 +337,7 @@ export function Shell({
 	return (
 		<ActionsContext.Provider value={actions}>
 			<div
-				className={`app platform-${info.platform}`}
+				className={`app platform-${info.platform}${windowState.fullscreen ? " fullscreen" : ""}`}
 				data-side={onboarding || sidebarOpen ? "open" : "closed"}
 				lang={info.language}
 			>

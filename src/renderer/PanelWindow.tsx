@@ -70,7 +70,7 @@ export function PanelWindow({
 	if (windowState.fullscreen) classes.push("fullscreen");
 	return (
 		<FileLinks.Provider value={openFile}>
-			<div className="app" lang={info.language}>
+			<div className={`app platform-${info.platform}`} data-side="window" lang={info.language}>
 				<header className={classes.join(" ")}>
 					<span className="winbar-title ell">{title}</span>
 				</header>
