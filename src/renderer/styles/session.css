@@ -1068,9 +1068,9 @@ button.ov-main:hover {
 	overflow-y: auto;
 }
 
-/* The open overview card never covers the conversation. While there is room the conversation stays centered; as
-   the window narrows it keeps clear of the card, moving left and then getting narrower; when it would get too
-   narrow the card hides and the conversation is centered again. The card comes back when there is room.
+/* The open overview card never covers the conversation. It shows only where the conversation keeps its 840px beside
+   it (with the message rail's 24px lane at the left); below that it hides and the conversation is centered again,
+   so the card never squeezes the conversation. The card comes back when there is room.
    Whether there is room is asked of the session's column; the widths are percentages of where each block sits:
    the message box in that column, the conversation inside the transcript's scroller, which its scrollbar makes
    narrower than the column (a container unit would measure the column, scrollbar included, and the conversation
@@ -1078,7 +1078,7 @@ button.ov-main:hover {
 .session-main {
 	container-type: inline-size;
 }
-@container (min-width: 961px) {
+@container (min-width: 1180px) {
 	/* Centered in the room left of the card, which takes the area's last 340px: 1180px is the column's 840 and the
 	   card's 340. The conversation's 100% leaves out the scrollbar's room (--gutter), which lies under the card. */
 	.session-main.ov-open .session-stage .tx,
@@ -1093,9 +1093,26 @@ button.ov-main:hover {
 		margin-left: max(0px, calc((100% - 1180px) / 2));
 		margin-right: auto;
 	}
+	/* At this width the card leaves the conversation no room of its own at the left: the message rail's lane comes
+	   out of the conversation's left padding, which the composer keeps too, so its ticks clear the text. */
+	.session-main.ov-open .session-stage .tx,
+	.session-main.ov-open > .composer {
+		padding-left: 48px;
+	}
 }
-@container (max-width: 960px) {
+@container (max-width: 1179px) {
 	.session-main.ov-open .ov {
 		display: none;
+	}
+}
+/* As the session narrows past the conversation's 840, the room the centered conversation leaves at the left runs out
+   under the message rail: the transcript and the composer keep a 24px lane for it, so its ticks (and the box each
+   takes a click over) stay clear of the text. */
+@container (max-width: 900px) {
+	.session-stage .tx {
+		padding-left: 48px;
+	}
+	.session-main > .composer {
+		padding-left: 48px;
 	}
 }
