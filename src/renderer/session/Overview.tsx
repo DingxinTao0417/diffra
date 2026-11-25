@@ -434,10 +434,11 @@ function Outputs({
 }) {
 	const t = useT();
 	const files = changedFiles(items, remote);
+	const { shown, more, less, showAll, showLess } = useShown(files);
 	return (
 		<Section title={t("overview.outputs")}>
 			{files.length === 0 && <Empty text={t("overview.noOutputs")} />}
-			{files.slice(0, SHOWN_ROWS).map((file) => (
+			{shown.map((file) => (
 				<Row
 					key={file.path}
 					icon={FileText}
@@ -463,9 +464,8 @@ function Outputs({
 					)}
 				</Row>
 			))}
-			{files.length > SHOWN_ROWS && (
-				<SeeAll onClick={() => openChanges(sessionId, { scope: { kind: "uncommitted" } }).catch(report)} />
-			)}
+			{more && <SeeAll onClick={showAll} />}
+			{less && <ShowLess onClick={showLess} />}
 		</Section>
 	);
 }

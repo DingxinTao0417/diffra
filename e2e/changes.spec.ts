@@ -191,7 +191,7 @@ test("commits with a drafted message, commits and pushes, and opens a pull reque
 	await close();
 });
 
-test("without a repository the pane shows what the session's turns changed, last turn or all, with diffs", async () => {
+test("without a repository the pane shows the picked file's diff from the session's own record", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "edit hello.txt hello goodbye");
 	await expect(
@@ -199,19 +199,14 @@ test("without a repository the pane shows what the session's turns changed, last
 			.getByText(/hello\.txt/)
 			.first(),
 	).toBeVisible();
-	await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+D" : "Control+Shift+D");
-	const list = changes(page).getByRole("list", { name: "Changed files" });
-	await expect(list).toContainText("hello.txt");
+	await openOverview(page);
+	await overview(page).getByRole("button", { name: "Changes in hello.txt" }).click();
 	await expect(changes(page).getByText("goodbye from the file")).toBeVisible();
+	// One file's diff: no scope, no file list, no commit, no prompt to create a repository.
+	await expect(changes(page).getByRole("list", { name: "Changed files" })).toHaveCount(0);
 	await expect(changes(page).getByRole("button", { name: "Commit…" })).toHaveCount(0);
-
-	await send(page, "write notes.md");
-	await changes(page).getByRole("button", { name: "All turns" }).click();
-	await expect(list).toContainText("hello.txt");
-	await expect(list).toContainText("notes.md");
-	await changes(page).getByRole("button", { name: "Last turn" }).click();
-	await expect(list).not.toContainText("hello.txt");
-	await expect(list).toContainText("notes.md");
+	await expect(changes(page).getByText("This folder isn't a git repository.")).toHaveCount(0);
+	await expect(changes(page).getByRole("button", { name: "Create a repository" })).toHaveCount(0);
 	expect(errors).toEqual([]);
 	await close();
 });
@@ -222,10 +217,11 @@ test("explains what stops a commit, a push or a pull request: no repository, no 
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 	// Ctrl Shift D (⌘ Shift D on macOS) opens Changes.
 	await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+D" : "Control+Shift+D");
-	// Without a repository the pane lists what Diffra's edits changed, with their diffs; Create a repository is still there.
+	await expect(changes(page).getByText("This folder isn't a git repository.")).toHaveCount(0);
 	await expect(changes(page).getByText("No file changes yet.")).toBeVisible();
-	await expect(changes(page).getByText("No git repository here.")).toBeVisible();
-	await changes(page).getByRole("button", { name: "Create a repository" }).click();
+	// The pane has no button for it: the repository is made outside, and the pane reads again as the window gains focus.
+	git(dir, project, "init", "-q", "-b", "main");
+	await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 	await expect(changes(page).getByRole("list", { name: "Changed files" })).toContainText("hello.txt");
 
 	// git does not know the author until the name and email are set.

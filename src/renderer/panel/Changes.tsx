@@ -169,9 +169,6 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 				scope={scope}
 				selected={view.selected}
 				version={version}
-				onScope={setScope}
-				onPick={(path) => updateChangesView(sessionId, (old) => ({ ...old, selected: path }))}
-				onInit={() => act(() => request("git.init", { sessionId }))}
 			/>
 		);
 	}
