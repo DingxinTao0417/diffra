@@ -604,6 +604,17 @@ button.ov-main:hover {
 	flex-direction: column;
 	gap: 3px;
 }
+/* A group with more rows than fit keeps to its box, which scrolls: a long run holds one height instead of pushing
+   the conversation down with every step. The height is ROWS_IN_VIEW rows of 24px, the 3px between them and the
+   box's own 2px padding above and below, which Transcript.tsx passes as --tlg-rows; the wheel goes on to the
+   conversation once the box ends. */
+.tlg-b.clip {
+	max-height: calc(var(--tlg-rows, 8) * (24px + 3px) - 3px + 4px);
+	overflow-y: auto;
+	padding-right: 6px;
+	scrollbar-width: thin;
+	scrollbar-color: var(--border2) transparent;
+}
 .tli {
 	display: flex;
 	align-items: center;

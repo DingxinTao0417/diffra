@@ -5,8 +5,10 @@
 // group and step. Subagents, the agent's questions and plans, the files a turn edited, summaries and system lines
 // stand between groups. While a run goes on and writes nothing, the last line says what it does. Images show as
 // thumbnails in the user's message and under a collapsed group's line, and consecutive edits of one file as one row.
+// A group with more rows than fit its box scrolls inside that box instead of pushing the conversation down: a long
+// run keeps one height, and while it runs it shows its newest rows.
 import { ChevronRight } from "lucide-react";
-import { memo, useLayoutEffect, useState } from "react";
+import { type CSSProperties, memo, useLayoutEffect, useRef, useState } from "react";
 import type { TranscriptDetail } from "../../shared/ipc.ts";
 import type { SessionSnapshot, TranscriptItem } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
@@ -274,6 +276,8 @@ function SummaryFiles({ label, files }: { label: string; files: string[] }) {
  */
 type Row = { kind: "step"; step: Step } | { kind: "edits"; tools: ToolItem[] };
 
+// How many rows of a group stay in view; the rest scroll inside the group.
+const ROWS_IN_VIEW = 8;
 // A group's rows: consecutive edits of one file that went through are one row; a failed edit keeps its own.
 function groupRows(steps: Step[]): Row[] {
 	const rows: Row[] = [];
@@ -322,6 +326,33 @@ export function StepGroup({
 	const ended = Math.max(...tools.map((tool) => tool.startedAt + (tool.durationMs ?? 0)));
 	const did = groupSummary(tools, t);
 	const done = failed > 0 ? t("transcript.someFailed", { summary: did, failed: String(failed) }) : did;
+	const rows = groupRows(steps);
+	// At the Verbose level every step is open anyway, so its rows keep their height; the other levels keep a group of
+	// a long run to the box, which the wheel scrolls, and on into the conversation once the box ends.
+	const clipped = detail !== "verbose" && rows.length > ROWS_IN_VIEW;
+	const body = useRef<HTMLDivElement>(null);
+	// Whether the box shows its last row: a running group keeps its newest step in view until the user scrolls up.
+	const atEnd = useRef(true);
+	// `expanded` and rows.length are the triggers: the box appears when the group opens, and each new row belongs at
+	// its end while the group runs.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: see above
+	useLayoutEffect(() => {
+		const element = body.current;
+		if (!element || !clipped || !live || !atEnd.current) return;
+		element.scrollTop = element.scrollHeight;
+	}, [clipped, live, expanded, rows.length]);
+	// A group left open by a failed step shows that step, not only its first rows.
+	useLayoutEffect(() => {
+		const element = body.current;
+		if (!element || !clipped || !expanded || live || failed === 0) return;
+		const target = element.querySelector<HTMLElement>('[data-status="failed"]');
+		if (target) element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top;
+	}, [clipped, expanded, live, failed]);
+	// Scrolling inside the box: from its end it follows the run again, as the conversation itself does.
+	const onScroll = () => {
+		const element = body.current;
+		if (element) atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+	};
 	// The Verbose level gives every group's time, as it always did; the others leave out what rounds to nothing.
 	// Steps of a session file from before the SDK timed calls have no durations to add up.
 	const timed = detail === "verbose" || (ended - started >= 1000 && tools.some((tool) => tool.durationMs !== null));
@@ -343,8 +374,14 @@ export function StepGroup({
 				</div>
 			)}
 			{expanded && (
-				<div className="tlg-b">
-					{groupRows(steps).map((row) =>
+				<div
+					className={clipped ? "tlg-b clip" : "tlg-b"}
+					ref={body}
+					// The box's height in the stylesheet counts these rows.
+					style={clipped ? ({ "--tlg-rows": ROWS_IN_VIEW } as CSSProperties) : undefined}
+					onScroll={clipped ? onScroll : undefined}
+				>
+					{rows.map((row) =>
 						row.kind === "edits" ? (
 							<EditsRow key={row.tools[0]?.id} tools={row.tools} opened={detail === "verbose"} />
 						) : row.step.kind === "tool" ? (
