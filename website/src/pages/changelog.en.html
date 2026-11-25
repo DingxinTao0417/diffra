@@ -1,12 +1,35 @@
 <section class="page-head">
   <div class="wrap">
     <h1>Changelog</h1>
-    <p class="lede">The desktop app has not been released yet. Below are the releases of the CLI (<code>@diffra-ai/cli</code>).</p>
+    <p class="lede">The Windows desktop app is out; the signed and notarized macOS build comes later. Below are the CLI releases too (<code>@diffra-ai/cli</code>).</p>
   </div>
 </section>
 
 <section>
   <div class="wrap prose">
+    <article class="release">
+      <h2>Desktop 0.1.2 <span class="date">2026-11-25</span></h2>
+      <ul>
+        <li>The interface bundles Noto Sans SC, so Chinese text keeps the same weights on Windows and macOS.</li>
+        <li>A long step group keeps to eight rows and scrolls inside its box, with a thin scrollbar and a fade at the top.</li>
+        <li>The message box shows at most ten lines, then scrolls, fading whichever edge still hides text. On the new-session page the box sits at the bottom.</li>
+        <li>A rail down the left of a conversation marks each of your messages: point at one to read it, click to go back.</li>
+        <li>A custom provider's models can be edited (context, output limit, thinking, images, prices), and Fetch models lets you pick which ids to keep.</li>
+      </ul>
+    </article>
+    <article class="release">
+      <h2>Desktop 0.1.1 <span class="date">2026-11-25</span></h2>
+      <ul>
+        <li>The Windows installer asks where to install, per user by default, so updates need no elevation.</li>
+        <li>Settings › General › Data folder moves the agent folder and the app's own data together; it applies the next time Diffra starts.</li>
+      </ul>
+    </article>
+    <article class="release">
+      <h2>Desktop 0.1.0 <span class="date">2026-11-25</span></h2>
+      <ul>
+        <li>The first Windows release. Conversation, terminal, browser, files and changes share one window, and the app updates itself after that.</li>
+      </ul>
+    </article>
     <article class="release">
       <h2>CLI 0.1.2 <span class="date">2026-11-21</span></h2>
       <ul>
