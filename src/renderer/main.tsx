@@ -1,6 +1,7 @@
 // Renderer entry: bundled fonts, styles, and the app.
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/noto-sans-sc";
 import "./styles/tokens.css";
 import "./styles/ui.css";
 import "./styles/shell.css";

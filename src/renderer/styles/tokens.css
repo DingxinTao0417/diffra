@@ -43,7 +43,9 @@
 	--ansi-bright-cyan: #155e75;
 	--ansi-bright-white: var(--border2);
 	--term-selection: rgba(124, 58, 237, 0.22);
-	--font: "Inter Variable", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+	--font:
+		"Inter Variable", "Noto Sans SC Variable", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+		sans-serif;
 	--mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
 	color-scheme: light dark;
 }
