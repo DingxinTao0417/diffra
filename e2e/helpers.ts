@@ -11,8 +11,8 @@
 // `default-folder` in the test's folder (the test entry names it), never in the user's documents.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ElectronApplication, _electron as electron, expect, type Page } from "@playwright/test";
 
@@ -23,10 +23,13 @@ const testEntry = resolve(fileURLToPath(new URL("../out/main/test-entry.js", imp
 const CREDENTIAL = /API_KEY|_TOKEN|_SECRET|ACCESS_KEY|^AWS_|^AZURE_|^GOOGLE_|^ANTHROPIC_|^OPENAI_/i;
 // Nor the machine's own editor: Open in editor starts what a test sets, or the test entry's fake nano.
 const EDITOR = /^(VISUAL|EDITOR)$/i;
+// Nor the git settings the shell that runs the tests carries: VS Code sets `GIT_CONFIG_PARAMETERS`, and with its
+// `safe.bareRepository=explicit` git refuses the bare repositories the tests push to.
+const GIT_SETTING = /^GIT_CONFIG_(PARAMETERS|COUNT|KEY_|VALUE_)/;
 const environment: Record<string, string> = Object.fromEntries(
 	Object.entries(process.env).filter(
 		(entry): entry is [string, string] =>
-			entry[1] !== undefined && !CREDENTIAL.test(entry[0]) && !EDITOR.test(entry[0]),
+			entry[1] !== undefined && !CREDENTIAL.test(entry[0]) && !EDITOR.test(entry[0]) && !GIT_SETTING.test(entry[0]),
 	),
 );
 
@@ -56,7 +59,7 @@ export async function launch(
 		onboarding?: boolean;
 	} = {},
 ): Promise<Launched> {
-	const dir = options.dir ?? mkdtempSync(join(tmpdir(), "diffra-e2e-"));
+	const dir = options.dir ?? temporaryFolder();
 	const project = join(dir, "project");
 	if (!options.dir) {
 		mkdirSync(project);
@@ -108,6 +111,23 @@ export async function launch(
 			rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 		},
 	};
+}
+
+/**
+ * A folder for one test, outside the user's home folder. `tmpdir()` is under the home on Windows, and the CLI's
+ * project trust check walks up from a session's folder: it would find the user's own `.agents/skills` and make
+ * every test project ask for trust. The shared folder is writable for every user; on the other systems the temp
+ * folder is outside the home already.
+ */
+function temporaryFolder(): string {
+	const base = tmpdir();
+	const withinHome = relative(homedir(), base);
+	if (withinHome === "" || withinHome.startsWith("..") || isAbsolute(withinHome)) {
+		return mkdtempSync(join(base, "diffra-e2e-"));
+	}
+	const shared = join(process.env.PUBLIC ?? "C:\\Users\\Public", "diffra-e2e");
+	mkdirSync(shared, { recursive: true });
+	return mkdtempSync(join(shared, "run-"));
 }
 
 /**

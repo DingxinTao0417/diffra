@@ -19,11 +19,11 @@ describe("resolveLanguage", () => {
 
 describe("translate", () => {
 	it("fills placeholders in both languages", () => {
-		expect(translate("en", "home.title", { name: "diffra", model: "m" })).toBe("Work in diffra with m");
-		expect(translate("zh-CN", "home.title", { name: "diffra", model: "m" })).toBe("在 diffra 中用 m 工作");
+		expect(translate("en", "sidebar.newSessionIn", { name: "project" })).toBe("New session in project");
+		expect(translate("zh-CN", "sidebar.newSessionIn", { name: "project" })).toBe("在 project 中新建会话");
 	});
 
 	it("leaves a placeholder without a value visible", () => {
-		expect(translate("en", "home.title", { name: "diffra" })).toBe("Work in diffra with {model}");
+		expect(translate("en", "sidebar.newSessionIn", {})).toBe("New session in {name}");
 	});
 });
