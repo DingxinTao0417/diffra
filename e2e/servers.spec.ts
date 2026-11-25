@@ -2,8 +2,7 @@
 // test process (src/main/ssh-test-server.ts:
 // 127.0.0.1, a host key made for the test, exec through this machine's POSIX shell, SFTP from a test folder). The
 // app's home folder is the test's (`dir/home`), so `~/.ssh` is the test's: its config, known_hosts and a key made
-// here; the app gets no ssh agent and the test entry's wsl.exe fails as on a Windows without WSL. Nothing reaches a
-// real server or the user's keys.
+// here; the app gets no ssh agent. Nothing reaches a real server or the user's keys.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -57,20 +56,11 @@ test("the sidebar's SSH row opens the server view, marked while it shows; Settin
 	expect(errors).toEqual([]);
 });
 
-test("the empty page, WSL not installed, and the SSH config opened or made after asking", async () => {
+test("the empty page, and the SSH config opened or made after asking", async () => {
 	const { page, app: electron, errors } = app;
 	await openServersPage(page);
 	await expect(servers(page).getByText("No servers yet")).toBeVisible();
-	await expect(
-		servers(page).getByText("Manage SSH servers and local WSL, then create workspaces on them."),
-	).toBeVisible();
-	if (process.platform === "win32") {
-		const wsl = page.getByRole("region", { name: "WSL" });
-		await expect(wsl.getByText("WSL is not installed")).toBeVisible();
-		await expect(wsl.getByText(/REGDB_E_CLASSNOTREG/)).toBeVisible();
-	} else {
-		await expect(page.getByRole("region", { name: "WSL" })).toHaveCount(0);
-	}
+	await expect(servers(page).getByText("Manage SSH servers, then create workspaces on them.")).toBeVisible();
 
 	// The file is missing: the dialog names it and makes it only when asked.
 	await page.getByRole("button", { name: "Open SSH config file" }).click();

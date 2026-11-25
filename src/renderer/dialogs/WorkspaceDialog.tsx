@@ -1,5 +1,5 @@
-// New workspace and Edit workspace: the folder, a name, an icon and a color. A folder picked on a server or WSL
-// distro makes a remote workspace, named after the folder and the server unless the user names it.
+// New workspace and Edit workspace: the folder, a name, an icon and a color. A folder picked on a server makes a
+// remote workspace, named after the folder and the server unless the user names it.
 import { useState } from "react";
 import type { Workspace } from "../../shared/ipc.ts";
 import { WORKSPACE_COLORS, WORKSPACE_SYMBOLS } from "../../shared/workspace-look.ts";

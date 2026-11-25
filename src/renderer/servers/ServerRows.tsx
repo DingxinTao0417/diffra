@@ -1,8 +1,8 @@
-// The rows of the machines besides this one: an SSH server (its name, where it is, a state dot, its last error and
-// what Test found, with Open a folder…, Test, Connect or Disconnect, Edit and Remove) and a WSL distro (no Edit or
-// Remove: WSL lists them), as the SSH view lists them; and the state dot the sidebar shows on a remote project.
-import { type ReactNode, useState } from "react";
-import type { ConnectionState, DistroView, ServerTest, ServerView } from "../../shared/servers.ts";
+// The row of an SSH server (its name, where it is, a state dot, its last error and what Test found, with Open a
+// folder…, Test, Connect or Disconnect, Edit and Remove), as the SSH view lists them; and the state dot the sidebar
+// shows on a remote project.
+import { useState } from "react";
+import type { ConnectionState, ServerTest, ServerView } from "../../shared/servers.ts";
 import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
@@ -62,88 +62,13 @@ export function ServerRow({
 	fail: (failure: unknown) => void;
 }) {
 	const t = useT();
+	const { id, name, state, lastError } = server;
 	const where =
 		server.spec.kind === "alias"
 			? server.address === null
 				? t("servers.aliasGone", { alias: server.spec.alias })
 				: `${t("servers.viaConfig", { alias: server.spec.alias })} · ${server.address}`
 			: server.address;
-	return (
-		<MachineRow
-			id={server.id}
-			name={server.name}
-			detail={where ?? ""}
-			state={server.state}
-			lastError={server.lastError}
-			onOpenFolder={onOpenFolder}
-			fail={fail}
-		>
-			<button
-				type="button"
-				className="btn sm"
-				aria-label={t("servers.editLabel", { name: server.name })}
-				onClick={onEdit}
-			>
-				{t("servers.edit")}
-			</button>
-			<button
-				type="button"
-				className="btn sm"
-				aria-label={t("servers.removeLabel", { name: server.name })}
-				onClick={onRemove}
-			>
-				{t("servers.remove")}
-			</button>
-		</MachineRow>
-	);
-}
-
-/** A WSL distro's row. */
-export function DistroRow({
-	distro,
-	onOpenFolder,
-	fail,
-}: {
-	distro: DistroView;
-	onOpenFolder: () => void;
-	fail: (failure: unknown) => void;
-}) {
-	const t = useT();
-	return (
-		<MachineRow
-			id={distro.id}
-			name={distro.name}
-			detail={t("servers.wslDistro")}
-			state={distro.state}
-			lastError={distro.lastError}
-			onOpenFolder={onOpenFolder}
-			fail={fail}
-		/>
-	);
-}
-
-// What every machine's row has: the dot, the name and where it is, the last error and Test's result, Open a
-// folder…, Test and Connect or Disconnect; `children` adds the row's own actions.
-function MachineRow({
-	id,
-	name,
-	detail,
-	state,
-	lastError,
-	onOpenFolder,
-	fail,
-	children,
-}: {
-	id: string;
-	name: string;
-	detail: string;
-	state: ConnectionState;
-	lastError: string | null;
-	onOpenFolder: () => void;
-	fail: (failure: unknown) => void;
-	children?: ReactNode;
-}) {
-	const t = useT();
 	const [test, setTest] = useState<
 		{ kind: "running" } | { kind: "done"; result: ServerTest } | { kind: "failed"; message: string } | null
 	>(null);
@@ -170,7 +95,7 @@ function MachineRow({
 					<span className="b ell">{name}</span>
 					<StateDot state={state} />
 				</div>
-				<span className="xs muted mono ell">{detail}</span>
+				<span className="xs muted mono ell">{where ?? ""}</span>
 				{test?.kind === "done" && (
 					<span className="xs ok mono srv-note">
 						{t("servers.tested", { uname: test.result.uname, home: test.result.home })}
@@ -209,7 +134,12 @@ function MachineRow({
 				>
 					{t(connected ? "servers.disconnect" : "servers.connect")}
 				</button>
-				{children}
+				<button type="button" className="btn sm" aria-label={t("servers.editLabel", { name })} onClick={onEdit}>
+					{t("servers.edit")}
+				</button>
+				<button type="button" className="btn sm" aria-label={t("servers.removeLabel", { name })} onClick={onRemove}>
+					{t("servers.remove")}
+				</button>
 			</div>
 		</div>
 	);

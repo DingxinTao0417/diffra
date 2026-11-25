@@ -1,8 +1,8 @@
-// A machine sessions work on (design §3, Machines): this one, an SSH server or a WSL distro, behind one interface
+// A machine sessions work on (design §3, Machines): this one or an SSH server, behind one interface
 // that can back every tool operation of the SDK (read, write, edit, bash, grep, find, ls) and the desktop's panes
 // (a terminal's pseudoterminal, the Files pane's folders): commands with streamed output and an abort that ends the
-// whole process group, an interactive shell, files and folders, and the machine's facts. local-machine.ts,
-// ssh-machine.ts and wsl-machine.ts implement it. On the remote machines a command runs inside a small POSIX sh
+// whole process group, an interactive shell, files and folders, and the machine's facts. local-machine.ts and
+// ssh-machine.ts implement it. On the remote machines a command runs inside a small POSIX sh
 // wrapper (`wrapCommand`) that starts it in a process group of its own and reports its pid first, because an exec
 // without a pseudoterminal gets no SIGHUP when the client goes away: only a kill of the group stops what it started.
 import type { Pty } from "./terminal-service.ts";
@@ -59,7 +59,7 @@ export interface MachineEntry extends MachineStat {
 
 /** A machine sessions can run on. Paths are absolute in the machine's own style. */
 export interface Machine {
-	readonly kind: "local" | "ssh" | "wsl";
+	readonly kind: "local" | "ssh";
 	facts(): Promise<MachineFacts>;
 	/** Runs a command line in the machine's shell (POSIX sh on the remote ones). */
 	run(command: string, options: RunOptions): Promise<RunEnd>;

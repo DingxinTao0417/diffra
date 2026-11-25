@@ -1,4 +1,4 @@
-// The Files pane of a session on an SSH server or a WSL distro: the same tree, viewer and search as FileService
+// The Files pane of a session on an SSH server: the same tree, viewer and search as FileService
 // (file-service.ts), read through the session's Machine. Paths a window or Diffra names are resolved against the
 // remote folder with POSIX rules and refused outside it; links are followed by the machine. Nothing watches the
 // folder (Refresh reads it again), and nothing here writes. `listRemoteFiles` lists a remote folder's files for name

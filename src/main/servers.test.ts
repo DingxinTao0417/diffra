@@ -1,35 +1,10 @@
-import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Servers } from "./servers.ts";
 import { startTestServer, type TestServer, testKeyPair } from "./ssh-test-server.ts";
 import { DesktopStore } from "./store.ts";
-import type { SpawnPty } from "./terminal-service.ts";
-import type { SpawnWsl, WslProcess } from "./wsl-machine.ts";
-
-class Listing extends EventEmitter implements WslProcess {
-	readonly stdout = new PassThrough();
-	readonly stderr = new PassThrough();
-	readonly stdin = new PassThrough();
-
-	constructor(text: string, code: number) {
-		super();
-		setImmediate(() => {
-			this.stdout.end(Buffer.from(text, "utf16le"));
-			this.stderr.end();
-			this.emit("close", code);
-		});
-	}
-
-	kill(): void {}
-}
-
-const noPty: SpawnPty = () => {
-	throw new Error("not in this test");
-};
 
 let dir: string;
 let home: string;
@@ -50,14 +25,12 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
-function servers(spawnWsl: SpawnWsl | null = null): Servers {
+function servers(): Servers {
 	return new Servers({
 		store,
 		sshDir,
 		home,
 		agent: null,
-		spawnWsl,
-		spawnPty: noPty,
 		promptTimeoutMs: 5000,
 		onChange: () => {
 			changes += 1;
@@ -118,30 +91,6 @@ describe("Servers: the store", () => {
 		expect(list.view().servers[0]?.address).toBe("two.example:22");
 		writeFileSync(join(sshDir, "config"), "");
 		expect(list.view().servers[0]?.address).toBeNull();
-	});
-});
-
-describe("Servers: WSL", () => {
-	it("is absent where there is no WSL", async () => {
-		expect((await servers(null).refresh()).wsl).toEqual({ kind: "absent" });
-	});
-
-	it("says WSL is not installed when wsl.exe fails", async () => {
-		const list = servers(() => new Listing("Class not registered\r\n", 1));
-		expect((await list.refresh()).wsl).toEqual({ kind: "unavailable", reason: "Class not registered" });
-		expect(() => list.machine("wsl:Ubuntu")).toThrow(/No WSL distro/);
-	});
-
-	it("lists the distros as machines of their own", async () => {
-		const list = servers(() => new Listing("Ubuntu\r\nDebian\r\n", 0));
-		expect((await list.refresh()).wsl).toEqual({
-			kind: "available",
-			distros: [
-				{ id: "wsl:Ubuntu", name: "Ubuntu", state: { kind: "disconnected", reason: null }, lastError: null },
-				{ id: "wsl:Debian", name: "Debian", state: { kind: "disconnected", reason: null }, lastError: null },
-			],
-		});
-		expect(list.machine("wsl:Debian").kind).toBe("wsl");
 	});
 });
 

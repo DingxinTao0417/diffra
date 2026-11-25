@@ -1,4 +1,4 @@
-// git for the panes of a session on an SSH server or a WSL distro: a tool runner that runs git on the session's
+// git for the panes of a session on an SSH server: a tool runner that runs git on the session's
 // Machine, with the environment the app's own runner gives it, and the GitFiles the git service reads files through
 // there, with POSIX paths. gh is not run there: a remote session's Changes pane has no pull requests (v2).
 import { posix } from "node:path";

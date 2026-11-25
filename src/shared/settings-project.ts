@@ -1,7 +1,7 @@
 // The folder the settings pages' Project scope is about: the folder of the session the user came from, else the
 // project the user came from (or the most recent one), so the pages can say which project they show. The default
 // workspace is no project: its folder may not exist yet, and sessions there have a folder of their own to name. Nor
-// is a workspace on a server or WSL distro: its project settings are on its machine, which sessions there never read.
+// is a workspace on a server: its project settings are on its machine, which sessions there never read.
 import type { WorkspacesSnapshot } from "./ipc.ts";
 
 /** Where the user was before opening Settings. */

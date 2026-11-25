@@ -255,7 +255,7 @@ button {
 	font-size: 10px;
 	font-weight: 700;
 }
-/* A project on a server or WSL distro: a small server mark on its icon's corner. */
+/* A project on a server: a small server mark on its icon's corner. */
 .ws-wrap {
 	position: relative;
 	flex: none;

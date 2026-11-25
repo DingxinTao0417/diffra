@@ -8,7 +8,7 @@
 // was popped out into its own window.
 // Diffra Desktop's own `/` commands run here; every other message goes to the session. File links in the transcript
 // and the panel open the session's Files pane, a step's Open full output asks main for the file the SDK kept, and
-// the Files pane's Mention writes into the composer. A session on a server or WSL distro names its machine and the
+// the Files pane's Mention writes into the composer. A session on a server names its machine and the
 // connection's state under its title.
 import {
 	Folder,

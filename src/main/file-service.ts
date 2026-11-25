@@ -31,7 +31,7 @@ export interface InsidePath {
 
 /**
  * What the Files pane reads of a session's folder: the folder on this machine (FileService), or on the session's SSH
- * server or WSL distro (RemoteFiles, remote-files.ts), where `full` paths are the machine's own.
+ * server (RemoteFiles, remote-files.ts), where `full` paths are the machine's own.
  */
 export interface SessionFiles {
 	/** The folder as the pane names it. */

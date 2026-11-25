@@ -1,6 +1,6 @@
 // Finds files by name in a workspace folder for the search palette and `@` in the composer: a bounded walk
 // that skips version control, dependencies and build output, kept for a short while so typing reuses one walk. A
-// folder on an SSH server or a WSL distro is listed by its machine instead (`list`), kept under its local stand-in.
+// folder on an SSH server is listed by its machine instead (`list`), kept under its local stand-in.
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";

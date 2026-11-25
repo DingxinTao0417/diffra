@@ -416,7 +416,7 @@
 	min-width: 700px;
 }
 
-/* Settings › SSH servers: the rows of servers and distros, the empty state, the Add dialog and the questions. */
+/* Settings › SSH servers: the rows of servers, the empty state, the Add dialog and the questions. */
 .srv-row {
 	align-items: flex-start;
 	flex-wrap: wrap;
@@ -458,10 +458,6 @@
 	border-radius: 12px;
 	background: var(--surface);
 	color: var(--muted);
-}
-.srv-wsl-none {
-	align-items: flex-start;
-	gap: 4px;
 }
 .srv-config {
 	align-items: center;

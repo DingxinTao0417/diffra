@@ -1,4 +1,4 @@
-// The tools of a session on an SSH server or a WSL distro (architecture A: the agent loop, the keys and the session
+// The tools of a session on an SSH server (architecture A: the agent loop, the keys and the session
 // files stay here, the tools act there). They are the SDK's own definitions with the session's Machine as their
 // operations, given to the session under the built-in tools' names so they replace them: read, write, edit and ls,
 // find with a remote listing (fd would run here), grep searching there with rg when the machine has it and grep -rn
@@ -30,7 +30,7 @@ import type { RemotePaths } from "./remote-paths.ts";
 export interface RemoteToolsOptions {
 	machine: Machine;
 	paths: RemotePaths;
-	/** The server's or distro's name, for the error a dropped connection gives. */
+	/** The server's name, for the error a dropped connection gives. */
 	name: string;
 }
 

@@ -70,9 +70,6 @@ describe("local folders", () => {
 		const local = makeLocalFolder(machine, "/srv/app/", "linux");
 		expect(local).toBe(join(dir, "remote", "s1", "srv", "app"));
 		expect(existsSync(local)).toBe(true);
-		expect(machineRoot(join(dir, "remote"), { kind: "wsl", distro: "Ubuntu" })).toBe(
-			join(dir, "remote", "wsl-Ubuntu"),
-		);
 	});
 
 	it("refuses on Windows a folder whose names Windows cannot hold", () => {

@@ -1,4 +1,4 @@
-// What a session on an SSH server or a WSL distro needs besides its tools (remote-tools.ts): the machine and its name,
+// What a session on an SSH server needs besides its tools (remote-tools.ts): the machine and its name,
 // the paths, the folder's AGENTS.md and the other context files read there (the SDK reads them from local folders),
 // an extension that shows the model the remote folder as the session's working directory, the built-in extensions
 // that would act on this machine and stay off, and terminal tabs that open the machine's shell.
@@ -14,7 +14,7 @@ export interface RemoteTarget {
 	machine: Machine;
 	/** The machine's id, as the servers view names it. */
 	machineId: string;
-	/** The server's or distro's name. */
+	/** The server's name. */
 	name: string;
 	paths: RemotePaths;
 	/** Where the sessions of this machine are kept, apart from the CLI's: they need this app to run. */

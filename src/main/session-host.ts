@@ -12,7 +12,7 @@
 // the desktop cannot host) and the MCP tools they registered are read here for the Extensions view. The session tree
 // (labels, moving to another point with a branch summary), the goal (`/goal`, followed through its status line) and
 // loops (`/loop`) go through what the SDK and the CLI's extensions offer hosts. A session in a workspace on an SSH
-// server or a WSL distro runs its tools, terminal tabs, Files and Changes there (remote-session.ts, remote-tools.ts),
+// server runs its tools, terminal tabs, Files and Changes there (remote-session.ts, remote-tools.ts),
 // untrusted for project resources, with that folder's context files.
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -149,7 +149,7 @@ export interface SessionHostOptions {
 	 */
 	files?: FilesSources;
 	/**
-	 * The SSH server or WSL distro a workspace's sessions run on, connected or not; null for this machine. Unit tests
+	 * The SSH server a workspace's sessions run on, connected or not; null for this machine. Unit tests
 	 * leave it out: every session is local.
 	 */
 	remote?: (workspaceId: string) => Promise<RemoteTarget | null>;
@@ -1046,7 +1046,7 @@ class HostedSession {
 	private terminalOutputs = new Map<string, Stream<"terminal">>();
 	// The Files pane's folder and its watcher stay with the runtime and follow its folder.
 	readonly files: SessionFiles;
-	// The SSH server or WSL distro the session runs on, and git there for its Changes pane; null on this machine.
+	// The SSH server the session runs on, and git there for its Changes pane; null on this machine.
 	readonly remote: RemoteTarget | null;
 	readonly git: GitService | null;
 	// The folder's changes while windows follow them, and the files open in tabs, which belong to the session.

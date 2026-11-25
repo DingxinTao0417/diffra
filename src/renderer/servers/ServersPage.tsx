@@ -1,7 +1,7 @@
 // The SSH view, which the sidebar's SSH row opens in the main area (it was Settings › SSH servers), after the user's
 // reference screenshots of Qoder: a header with Refresh, Open SSH config file and Add server; the servers, each with
-// its state, last error, Open a folder… (a workspace there), Test, Connect or Disconnect, Edit and Remove; "No servers
-// yet" without any; and the WSL distros of this machine, or "WSL is not installed".
+// its state, last error, Open a folder… (a workspace there), Test, Connect or Disconnect, Edit and Remove; and "No
+// servers yet" without any.
 import { RefreshCw, Server } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerView } from "../../shared/servers.ts";
@@ -12,7 +12,7 @@ import { Page } from "../settings/controls.tsx";
 import { useServers } from "../streams.ts";
 import { ConfigDialog, openSshConfig } from "./ConfigDialog.tsx";
 import { ServerDialog, type ServerDialogMode } from "./ServerDialog.tsx";
-import { DistroRow, ServerRow } from "./ServerRows.tsx";
+import { ServerRow } from "./ServerRows.tsx";
 
 export function ServersPage() {
 	const t = useT();
@@ -30,11 +30,10 @@ export function ServersPage() {
 		setError(null);
 		request("servers.refresh", {}).catch(fail);
 	}, [fail]);
-	// WSL's distros are looked for when the page opens, never at app start.
+	// The ssh config is read again when the page opens: nothing tells the app it changed.
 	useEffect(() => refresh(), [refresh]);
 	const openConfig = () => openSshConfig().then(setMissingConfig).catch(fail);
 	const servers = view?.servers ?? [];
-	const wsl = view?.wsl;
 	return (
 		<Page error={error}>
 			<div className="row wrap">
@@ -98,30 +97,6 @@ export function ServersPage() {
 					</div>
 				)}
 			</section>
-			{wsl && wsl.kind !== "absent" && (
-				<section className="col g12" aria-label={t("servers.wsl")}>
-					<h2 className="h2">{t("servers.wsl")}</h2>
-					<div className="box">
-						{wsl.kind === "unavailable" ? (
-							<div className="li col srv-wsl-none">
-								<span className="b">{t("servers.wslMissing")}</span>
-								<span className="xs faint mono">{wsl.reason}</span>
-							</div>
-						) : wsl.distros.length === 0 ? (
-							<p className="xs faint list-empty">{t("servers.wslNone")}</p>
-						) : (
-							wsl.distros.map((distro) => (
-								<DistroRow
-									key={distro.id}
-									distro={distro}
-									onOpenFolder={() => actions.openRemoteFolder(distro.id)}
-									fail={fail}
-								/>
-							))
-						)}
-					</div>
-				</section>
-			)}
 			{dialog && <ServerDialog mode={dialog} onClose={() => setDialog(null)} onOpenConfig={openConfig} />}
 			{missingConfig && <ConfigDialog file={missingConfig} onClose={() => setMissingConfig(null)} fail={fail} />}
 		</Page>

@@ -1,4 +1,4 @@
-// Open a folder on a server: pick an SSH server or WSL distro, then a folder there, starting in its home folder, by
+// Open a folder on a server: pick an SSH server, then a folder there, starting in its home folder, by
 // its breadcrumbs, its folders or a typed path. Listing connects first when needed, and the connection's questions
 // open over the dialog as anywhere else. Open hands the folder on, for the new-workspace dialog.
 import { ChevronRight, Folder, House } from "lucide-react";
@@ -24,7 +24,7 @@ type Listing =
 	| { kind: "shown"; folder: RemoteFolder }
 	| { kind: "failed"; message: string };
 
-/** `machineId` starts at that server or distro; null lets the user pick one. */
+/** `machineId` starts at that server; null lets the user pick one. */
 export function FolderPicker({
 	machineId: initial,
 	onPick,
@@ -37,10 +37,7 @@ export function FolderPicker({
 	const t = useT();
 	const actions = useActions();
 	const view = useServers();
-	const machines = [
-		...(view?.servers ?? []).map(({ id, name, state }) => ({ id, name, state })),
-		...(view?.wsl.kind === "available" ? view.wsl.distros : []).map(({ id, name, state }) => ({ id, name, state })),
-	];
+	const machines = view?.servers ?? [];
 	const [picked, setPicked] = useState(initial);
 	// Until one is picked, the first machine: the servers view may arrive after the dialog opened.
 	const machineId = picked ?? machines[0]?.id ?? null;
@@ -63,10 +60,6 @@ export function FolderPicker({
 		},
 		[machineId],
 	);
-	// WSL's distros are looked for when the picker opens, as when the SSH view opens, never at app start.
-	useEffect(() => {
-		request("servers.refresh", {}).catch(actions.report);
-	}, [actions]);
 	// A machine's home folder first.
 	useEffect(() => list(null), [list]);
 

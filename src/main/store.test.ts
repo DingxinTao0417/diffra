@@ -73,13 +73,8 @@ describe("DesktopStore", () => {
 			folder: join(dir, "remote", "s1", "srv", "app"),
 			remote: { machine: { kind: "ssh", serverId: "s1" }, path: "/srv/app" },
 		} as const;
-		const distro = {
-			id: "w3",
-			folder: join(dir, "remote", "wsl-Ubuntu", "home", "u"),
-			remote: { machine: { kind: "wsl", distro: "Ubuntu" }, path: "/home/u" },
-		} as const;
-		store.update((state) => ({ ...state, workspaces: [local, remote, distro] }));
-		expect(DesktopStore.open(file).state.workspaces).toEqual([local, remote, distro]);
+		store.update((state) => ({ ...state, workspaces: [local, remote] }));
+		expect(DesktopStore.open(file).state.workspaces).toEqual([local, remote]);
 	});
 
 	it("keeps the settings pages' desktop settings, and a file without them reads them as unset", () => {

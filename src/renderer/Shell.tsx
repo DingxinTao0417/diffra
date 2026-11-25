@@ -584,7 +584,7 @@ function OverlayView({
 	}
 }
 
-// The project menu; a project on a server or WSL distro has its machine's actions too, and no Files or Show in
+// The project menu; a project on a server has its machine's actions too, and no Files or Show in
 // Explorer of a local folder without a session (its folder is there, not here).
 function WorkspaceMenu({
 	workspace,
@@ -637,16 +637,12 @@ function WorkspaceMenu({
 								)
 								.catch(actions.report),
 					},
-					...(remote.kind === "ssh"
-						? [
-								{
-									kind: "item",
-									icon: ServerCog,
-									label: t("menu.workspace.editServer"),
-									onSelect: () => editServer(remote.machineId),
-								} satisfies MenuEntry,
-							]
-						: []),
+					{
+						kind: "item",
+						icon: ServerCog,
+						label: t("menu.workspace.editServer"),
+						onSelect: () => editServer(remote.machineId),
+					},
 				]
 			: [];
 	return (

@@ -74,7 +74,7 @@ describe("settingsProject", () => {
 	it("names no project for a workspace on a server, whose project settings are on its machine", () => {
 		const remote = {
 			...workspace("r1", "/stand-in/r1"),
-			remote: { machineId: "s1", kind: "ssh", path: "/srv" },
+			remote: { machineId: "s1", path: "/srv" },
 		} as const;
 		const local = workspace("l1", "/local");
 		const snapshot: WorkspacesSnapshot = {

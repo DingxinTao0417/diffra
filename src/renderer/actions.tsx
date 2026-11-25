@@ -22,7 +22,7 @@ export type View =
 	| { kind: "settings"; page: SettingsPage; field?: string }
 	/** The Extensions view at a tab, and at an item (`field`) when a link named one. */
 	| { kind: "extensions"; tab: ExtensionsTab; field?: string }
-	/** The SSH view: the SSH servers and WSL distros, and the folders to open on them. */
+	/** The SSH view: the SSH servers, and the folders to open on them. */
 	| { kind: "servers" };
 
 /** A provider to sign in to right away, and how; a null method asks when the provider offers both. */
@@ -67,7 +67,7 @@ export interface Actions {
 	/** Picks a folder and opens the new-workspace dialog for it. */
 	newWorkspace(): void;
 	/**
-	 * Opens the folder picker of a server or WSL distro (its machine's id, or null to pick the machine there), then the
+	 * Opens the folder picker of a server (its machine's id, or null to pick the machine there), then the
 	 * new-workspace dialog for the folder picked.
 	 */
 	openRemoteFolder(machineId: string | null): void;

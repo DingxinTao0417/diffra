@@ -68,8 +68,8 @@ const Workspace = Type.Object({
 	/** When the project was archived; it and its sessions are listed only on Settings › Archived sessions. */
 	archivedAt: Type.Optional(Type.Number()),
 	/**
-	 * A workspace on an SSH server or a WSL distro: the machine and the POSIX folder there; `folder` is then the local
-	 * folder that stands for it. Files from before it have none: their workspaces are on this machine.
+	 * A workspace on an SSH server: the machine and the POSIX folder there; `folder` is then the local folder that
+	 * stands for it. Files from before it have none: their workspaces are on this machine.
 	 */
 	remote: Type.Optional(Type.Object({ machine: WorkspaceMachineSchema, path: Type.String({ minLength: 1 }) })),
 });
@@ -96,7 +96,7 @@ const PanelLayout = Type.Optional(
 	}),
 );
 
-// An SSH server the user added: an ssh config alias or a host. WSL distros are found each time, never stored.
+// An SSH server the user added: an ssh config alias or a host.
 const Server = Type.Object({
 	id: Type.String({ minLength: 1 }),
 	name: Type.String({ minLength: 1 }),
@@ -141,6 +141,7 @@ export type StoreOpening =
 const validateState = Compile(StateSchema);
 const validateStateV1 = Compile(StateV1Schema);
 const validateStateV2 = Compile(StateV2Schema);
+const validateRemote = Compile(Type.Object({ remote: Type.Object({ machine: Type.Object({ kind: Type.String() }) }) }));
 
 function defaults(): DesktopState {
 	return { version: STATE_VERSION, settings: { language: "system" }, workspaces: [], sessions: {} };
@@ -176,6 +177,16 @@ export class DesktopStore {
 			if (typeof version === "number" && version > STATE_VERSION) {
 				return new DesktopStore(file, defaults(), { kind: "newer", version });
 			}
+		}
+		// A workspace on a kind of machine this version does not have (an earlier version had one more) is left out,
+		// so the rest of the file still loads; the next save drops it.
+		if (typeof parsed === "object" && parsed !== null && "workspaces" in parsed && Array.isArray(parsed.workspaces)) {
+			parsed = {
+				...parsed,
+				workspaces: parsed.workspaces.filter(
+					(workspace: unknown) => !validateRemote.Check(workspace) || workspace.remote.machine.kind === "ssh",
+				),
+			};
 		}
 		if (validateState.Check(parsed)) return new DesktopStore(file, parsed, { kind: "loaded" });
 		if (validateStateV2.Check(parsed)) {

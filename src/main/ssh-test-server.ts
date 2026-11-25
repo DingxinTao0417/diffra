@@ -268,7 +268,7 @@ function shellProgram(): string {
 }
 
 // A local path as the server names it: Git Bash's `/c/...` on Windows.
-export function toPosix(path: string): string {
+function toPosix(path: string): string {
 	if (process.platform !== "win32") return path;
 	const [drive, ...rest] = win32.resolve(path).split("\\");
 	return `/${drive?.replace(":", "").toLowerCase()}/${rest.join("/")}`.replace(/\/$/, "") || "/";

@@ -332,7 +332,7 @@ export const requestSchemas = {
 	"window.new": Type.Object({}),
 	"workspace.pickFolder": Type.Object({}),
 	"workspace.create": Type.Object({ folder: Id, ...WorkspaceLook }),
-	/** Adds a workspace for a folder of an SSH server or WSL distro (`machineId` as the servers view names it). */
+	/** Adds a workspace for a folder of an SSH server (`machineId` as the servers view names it). */
 	"workspace.createRemote": Type.Object({ machineId: Id, path: RemotePathSchema, ...WorkspaceLook }),
 	"workspace.update": Type.Object({ workspaceId: Id, ...WorkspaceLook }),
 	"workspace.remove": Type.Object({ workspaceId: Id }),
@@ -794,7 +794,7 @@ export const requestSchemas = {
 	}),
 	"search.query": Type.Object({ text: Type.String({ maxLength: 200 }), workspaceId: Type.Union([Id, Type.Null()]) }),
 	"file.reveal": Type.Object({ workspaceId: Id, path: Id }),
-	/** The servers and WSL's distros, looking for the distros again. */
+	/** The servers, with the ssh config read again; every window gets the view too. */
 	"servers.refresh": Type.Object({}),
 	/** The ssh config's concrete aliases not added yet. */
 	"servers.importable": Type.Object({}),
@@ -808,11 +808,11 @@ export const requestSchemas = {
 	}),
 	"servers.update": Type.Object({ serverId: Id, name: ServerNameSchema, spec: ServerSpecSchema }),
 	"servers.remove": Type.Object({ serverId: Id }),
-	/** Connects a server or distro, runs `uname -a` and says what it found. */
+	/** Connects a server, runs `uname -a` and says what it found. */
 	"servers.test": Type.Object({ serverId: Id }),
 	"servers.connect": Type.Object({ serverId: Id }),
 	"servers.disconnect": Type.Object({ serverId: Id }),
-	/** A folder of a server or distro, or its home folder with null, for the folder picker. */
+	/** A folder of a server, or its home folder with null, for the folder picker. */
 	"servers.listDir": Type.Object({
 		serverId: Id,
 		path: Type.Union([Type.String({ minLength: 1, maxLength: 4096 }), Type.Null()]),
@@ -857,8 +857,8 @@ export interface Workspace {
 	/** When the project was archived, in milliseconds since the epoch; null when it is not archived. */
 	archivedAt: number | null;
 	/**
-	 * Where a workspace on an SSH server or a WSL distro lives; null on this machine. Its `folder` is then the local
-	 * folder that stands for it (sessions need one), and `remote.path` the folder there.
+	 * Where a workspace on an SSH server lives; null on this machine. Its `folder` is then the local folder that
+	 * stands for it (sessions need one), and `remote.path` the folder there.
 	 */
 	remote: WorkspaceRemote | null;
 }
@@ -1325,7 +1325,7 @@ export interface Streams {
 	packages: { key: null; snapshot: PackageTask; event: PackageTask };
 	/** Where the app's own update stands; each event is its new state. */
 	update: { key: null; snapshot: UpdateState; event: UpdateState };
-	/** The SSH servers and WSL distros with their states and open questions; each event is the whole new view. */
+	/** The SSH servers with their states and open questions; each event is the whole new view. */
 	servers: { key: null; snapshot: ServersView; event: ServersView };
 }
 

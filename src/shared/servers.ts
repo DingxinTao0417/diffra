@@ -1,8 +1,7 @@
 // The machines sessions can work on besides this one (design §3, Machines): SSH servers the user adds (an alias of
-// `~/.ssh/config`, read again each time, or a host, port, user and key file) and the WSL distros Windows has, with
-// each one's connection state, and the questions main asks a window while it connects (an unknown host's key, a
-// key's passphrase, a password, keyboard-interactive questions). Passwords and passphrases are answers to those
-// questions only: nothing keeps them.
+// `~/.ssh/config`, read again each time, or a host, port, user and key file), with each one's connection state, and
+// the questions main asks a window while it connects (an unknown host's key, a key's passphrase, a password,
+// keyboard-interactive questions). Passwords and passphrases are answers to those questions only: nothing keeps them.
 import { type Static, Type } from "typebox";
 
 // A host name or address as ssh takes it: no spaces, never an option (no leading dash).
@@ -51,20 +50,6 @@ export interface ServerView {
 	lastError: string | null;
 }
 
-/** A WSL distro, a machine of its own; its id is `wsl:<name>`. */
-export interface DistroView {
-	id: string;
-	name: string;
-	state: ConnectionState;
-	lastError: string | null;
-}
-
-/** WSL on this machine: not on this system (macOS), not installed or not working, or its distros. */
-export type WslView =
-	| { kind: "absent" }
-	| { kind: "unavailable"; reason: string }
-	| { kind: "available"; distros: DistroView[] };
-
 /** What a machine asks the user while it connects. */
 export type PromptAsk =
 	| { kind: "host-key"; host: string; keyType: string; fingerprint: string }
@@ -99,10 +84,9 @@ export const PromptAnswerSchema = Type.Union([
 ]);
 export type PromptAnswer = Static<typeof PromptAnswerSchema>;
 
-/** What the settings page shows: the servers, WSL, the ssh config file, and the open questions. */
+/** What the settings page shows: the servers, the ssh config file, and the open questions. */
 export interface ServersView {
 	servers: ServerView[];
-	wsl: WslView;
 	configFile: string;
 	prompts: MachinePrompt[];
 }
@@ -132,29 +116,18 @@ export interface RemoteFolder {
 /** Opening the ssh config: it opened, or it does not exist yet (the window asks before creating it). */
 export type ConfigOpening = { kind: "opened" } | { kind: "missing"; file: string };
 
-/** The id a WSL distro's machine has. */
-export function distroId(name: string): string {
-	return `wsl:${name}`;
-}
-
-/** The machine a remote workspace lives on: an SSH server by its id, or a WSL distro by its name. */
-export const WorkspaceMachineSchema = Type.Union([
-	Type.Object({ kind: Type.Literal("ssh"), serverId: Type.String({ minLength: 1 }) }),
-	Type.Object({ kind: Type.Literal("wsl"), distro: Type.String({ minLength: 1 }) }),
-]);
+/** The machine a remote workspace lives on: an SSH server by its id. */
+export const WorkspaceMachineSchema = Type.Object({
+	kind: Type.Literal("ssh"),
+	serverId: Type.String({ minLength: 1 }),
+});
 export type WorkspaceMachine = Static<typeof WorkspaceMachineSchema>;
 
 /** An absolute POSIX folder on a machine besides this one. */
 export const RemotePathSchema = Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" });
 
-/** The id of a workspace's machine, as the servers view names it: the server's id, or `wsl:<distro>`. */
-export function machineId(machine: WorkspaceMachine): string {
-	return machine.kind === "ssh" ? machine.serverId : distroId(machine.distro);
-}
-
-/** A workspace on a machine besides this one, as windows see it: the machine's id and kind, and the folder there. */
+/** A workspace on a machine besides this one, as windows see it: the machine's id and the folder there. */
 export interface WorkspaceRemote {
 	machineId: string;
-	kind: "ssh" | "wsl";
 	path: string;
 }

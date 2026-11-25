@@ -2,8 +2,7 @@
 // the Changes pane, the sessions' terminal tabs, the browser's profile, the Files pane's editor and file manager,
 // the settings pages (with Hooks), the Extensions view, the app shell (tray,
 // closing the last window, start at login, the question before quitting, notifications), the first-run setup,
-// problem reports, updates, the SSH servers and WSL distros with the workspaces on them, IPC, menu and windows.
-import { spawn } from "node:child_process";
+// problem reports, updates, the SSH servers with the workspaces on them, IPC, menu and windows.
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
@@ -41,7 +40,7 @@ import type { AppCommand, DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
 import type { FolderChoice } from "../shared/onboarding.ts";
 import type { PanelState } from "../shared/panes.ts";
-import { machineId as machineIdOf, type WorkspaceMachine } from "../shared/servers.ts";
+import type { WorkspaceMachine } from "../shared/servers.ts";
 import type { SettingsFile, SettingsPage } from "../shared/settings.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { type AboutInfo, parseChangelog } from "../shared/support.ts";
@@ -92,7 +91,6 @@ import { SignIns } from "./sign-in.ts";
 import { DesktopStore, type StoredWorkspace } from "./store.ts";
 import { Stream } from "./streams.ts";
 import { readSubagentFiles } from "./subagent-files.ts";
-import { spawnPty } from "./terminal-service.ts";
 import { checkTools } from "./tool-check.ts";
 import { runTool, type ToolRunner } from "./tool-runner.ts";
 import { type CreateTray, createSystemTray, type TrayActions, trayTemplate } from "./tray.ts";
@@ -121,7 +119,6 @@ import {
 	updateWorkspace,
 	workspaceSites,
 } from "./workspaces.ts";
-import type { SpawnWsl } from "./wsl-machine.ts";
 
 /** The system dialogs main opens; the end-to-end entry answers them itself. */
 export interface AppDialogs {
@@ -183,8 +180,6 @@ export interface AppOptions {
 	 * The end-to-end entry passes null, so no test offers the user's keys to a test server.
 	 */
 	sshAgent?: string | null;
-	/** Starts wsl.exe on Windows; the end-to-end entry passes a fake, as a machine with WSL would list real distros. */
-	spawnWsl?: SpawnWsl;
 }
 
 /** Whether the system starts the app at login, and changing it. */
@@ -456,11 +451,6 @@ function start(options: AppOptions): void {
 				sshDir: join(homedir(), ".ssh"),
 				home: homedir(),
 				agent: options.sshAgent === undefined ? defaultAgent(process.platform) : options.sshAgent,
-				spawnWsl:
-					platform === "win32"
-						? (options.spawnWsl ?? ((args) => spawn("wsl.exe", args, { windowsHide: true })))
-						: null,
-				spawnPty,
 				promptTimeoutMs: PROMPT_TIMEOUT_MS,
 				onChange: () => serversStream.publish(servers.view()),
 			});
@@ -472,8 +462,7 @@ function start(options: AppOptions): void {
 			const remoteTarget = async (workspace: StoredWorkspace): Promise<RemoteTarget | null> => {
 				if (!workspace.remote) return null;
 				const { machine, path } = workspace.remote;
-				const id = machineIdOf(machine);
-				await servers.ready(id);
+				const id = machine.serverId;
 				return {
 					machine: servers.handle(id),
 					machineId: id,
@@ -807,10 +796,7 @@ function start(options: AppOptions): void {
 					return toWorkspace(workspace, t("workspace.default"));
 				},
 				"workspace.createRemote": async ({ machineId, path, name, icon, color }) => {
-					await servers.ready(machineId);
-					const machine: WorkspaceMachine = machineId.startsWith("wsl:")
-						? { kind: "wsl", distro: machineId.slice(4) }
-						: { kind: "ssh", serverId: machineId };
+					const machine: WorkspaceMachine = { kind: "ssh", serverId: machineId };
 					// Trust boundary: the folder comes from the renderer; it must be a folder there (connecting if needed).
 					const remote = servers.machine(machineId);
 					const folder = await remote.realPath(path);

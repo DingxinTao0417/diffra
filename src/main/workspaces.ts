@@ -1,13 +1,13 @@
 // Workspaces in the desktop store: folders sessions run in, with the name, icon and color the sidebar
 // shows, the worktrees their sessions ran in, and the sites Diffra's browser tools may open without asking. The
 // projects are the user's; one more, the default workspace, holds the sessions started without a folder. A project
-// on an SSH server or a WSL distro keeps its machine and the folder there; its `folder` is the local folder that
+// on an SSH server keeps its machine and the folder there; its `folder` is the local folder that
 // stands for it (remote-paths.ts).
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { Workspace, WorkspaceFlagChanges } from "../shared/ipc.ts";
-import { machineId, type WorkspaceMachine } from "../shared/servers.ts";
+import type { WorkspaceMachine } from "../shared/servers.ts";
 import type { WorkspaceSites } from "../shared/settings.ts";
 import { WORKSPACE_COLORS } from "../shared/workspace-look.ts";
 import type { DesktopStore, StoredWorkspace } from "./store.ts";
@@ -30,9 +30,7 @@ export function toWorkspace(stored: StoredWorkspace, defaultName: string): Works
 		isDefault: stored.default === true,
 		pinned: stored.pinned === true,
 		archivedAt: stored.archivedAt ?? null,
-		remote: stored.remote
-			? { machineId: machineId(stored.remote.machine), kind: stored.remote.machine.kind, path: stored.remote.path }
-			: null,
+		remote: stored.remote ? { machineId: stored.remote.machine.serverId, path: stored.remote.path } : null,
 	};
 }
 
@@ -95,8 +93,8 @@ export function saveWorkspace(
 }
 
 /**
- * Adds a workspace for a folder of an SSH server or a WSL distro at the front, with `folder` the local folder that
- * stands for it, or moves the one there is with the new look; an archived one added again is no longer archived.
+ * Adds a workspace for a folder of an SSH server at the front, with `folder` the local folder that stands for it,
+ * or moves the one there is with the new look; an archived one added again is no longer archived.
  */
 export function saveRemoteWorkspace(
 	store: DesktopStore,
@@ -105,9 +103,9 @@ export function saveRemoteWorkspace(
 	folder: string,
 	look: Pick<Workspace, "name" | "icon" | "color">,
 ): StoredWorkspace {
-	const id = machineId(machine);
 	const existing = store.state.workspaces.find(
-		(workspace) => workspace.remote && machineId(workspace.remote.machine) === id && workspace.remote.path === path,
+		(workspace) =>
+			workspace.remote && workspace.remote.machine.serverId === machine.serverId && workspace.remote.path === path,
 	);
 	const workspace: StoredWorkspace = {
 		...(existing ?? { id: randomUUID(), folder }),

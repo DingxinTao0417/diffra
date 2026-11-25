@@ -18,7 +18,7 @@ export interface SessionMenuHandlers {
 
 /**
  * The entries for one session; Copy last reply appears when the session has a reply to copy, and Open folder when
- * its folder is on this machine (`onServer` says it is on a server or WSL distro).
+ * its folder is on this machine (`onServer` says it is on a server).
  */
 export function sessionMenuEntries(
 	session: SessionSummary,

@@ -162,10 +162,8 @@ describe("remote workspaces", () => {
 			isDefault: false,
 			pinned: false,
 			archivedAt: null,
-			remote: { machineId: "s1", kind: "ssh", path: "/srv/app" },
+			remote: { machineId: "s1", path: "/srv/app" },
 		});
-		const distro = saveRemoteWorkspace(store, { kind: "wsl", distro: "Ubuntu" }, "/home/u", join(dir, "w"), look);
-		expect(toWorkspace(distro, "Default").remote).toEqual({ machineId: "wsl:Ubuntu", kind: "wsl", path: "/home/u" });
 		// A workspace on this machine has none.
 		expect(toWorkspace(saveWorkspace(store, join(dir, "project"), look), "Default").remote).toBeNull();
 	});

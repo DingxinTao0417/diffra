@@ -1,6 +1,6 @@
 // The sidebar: the wordmark, Search, New session, Extensions and SSH on top; pinned sessions; the projects, each with
 // its sessions (pinned in the project first, then the newest) and, on hover, its menu, New session and a chevron; a
-// project on a server or WSL distro marks its icon and shows its machine's state; the Default section with the
+// project on a server marks its icon and shows its machine's state; the Default section with the
 // sessions started without a folder; Settings at the bottom. How the lists are sorted and what is collapsed is the
 // window's view state (view-state.ts).
 import {

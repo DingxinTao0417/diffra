@@ -1,4 +1,4 @@
-// The path mapping of sessions on an SSH server or a WSL distro, in one place. The SDK takes a session's folder as a
+// The path mapping of sessions on an SSH server, in one place. The SDK takes a session's folder as a
 // local path and resolves every tool path against it with this machine's rules (on Windows `/home/u/p` becomes
 // `D:\home\u\p`, `/c/x` becomes `C:\x`, `~` the local home), and it needs that folder to exist locally. So a remote
 // workspace has a local folder that stands for it: `<root>/<machine>/<the remote folder's parts>`, an empty folder in
@@ -17,7 +17,7 @@ const WINDOWS_INVALID = /[<>:"|?*]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/
 
 /** The local folder of one machine's stand-in folders. */
 export function machineRoot(root: string, machine: WorkspaceMachine): string {
-	return join(root, machineKey(machine));
+	return join(root, machine.serverId);
 }
 
 /**
@@ -25,12 +25,7 @@ export function machineRoot(root: string, machine: WorkspaceMachine): string {
  * the CLI does not list), since only this app can run their tools.
  */
 export function remoteSessionDir(sessionsRoot: string, machine: WorkspaceMachine): string {
-	return join(sessionsRoot, "remote", machineKey(machine));
-}
-
-// A machine's name in local folder names: a server's id, or the distro's name.
-function machineKey(machine: WorkspaceMachine): string {
-	return machine.kind === "ssh" ? machine.serverId : `wsl-${machine.distro}`;
+	return join(sessionsRoot, "remote", machine.serverId);
 }
 
 /**
