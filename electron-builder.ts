@@ -79,6 +79,9 @@ const config: Configuration = {
 		// The download page (website/build.mjs) links this name.
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder's own macros, filled in by electron-builder
 		artifactName: "Diffra-Setup-${version}.${ext}",
+		// A wizard with a directory page instead of the one-click install: people move the app off their system drive.
+		oneClick: false,
+		allowToChangeInstallationDirectory: true,
 	},
 	mac: {
 		// electron-updater installs from the zip; the dmg is what people download.

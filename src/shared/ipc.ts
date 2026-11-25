@@ -693,6 +693,8 @@ export const requestSchemas = {
 	"settings.setShared": Type.Object({ change: SharedChangeSchema }),
 	/** Changes one of the desktop's own settings. */
 	"settings.setDesktop": Type.Object({ change: DesktopChangeSchema }),
+	/** Moves the data folder (sessions, settings, the app's own data); `copy` brings the current data along. */
+	"settings.setDataFolder": Type.Object({ folder: Type.Union([Id, Type.Null()]), copy: Type.Boolean() }),
 	/** Opens a file a settings page names in the external editor; main finds its path. */
 	"settings.openFile": Type.Object({ folder: Type.Union([Id, Type.Null()]), file: SettingsFileSchema }),
 	/** The sites each workspace lets Diffra's browser tools open without asking. */
@@ -1039,6 +1041,8 @@ export interface EditorInfo {
 /** The desktop's own settings that windows follow while they change. */
 export interface DesktopSettings extends DesktopLook {
 	transcriptDetail: TranscriptDetail;
+	/** Where the data lives: the agent folder in use, the folder the user chose, and one that waits for a restart. */
+	dataFolder: { agent: string; folder: string | null; pending: string | null };
 	/** The width the user gave the panel; null opens it at half of the session's area. */
 	panelWidth: number | null;
 	/** Where the Browser pane docks DevTools, and their sizes. */
@@ -1226,6 +1230,7 @@ export interface RequestResults {
 	"settings.shared": SharedSettingsView;
 	"settings.setShared": null;
 	"settings.setDesktop": null;
+	"settings.setDataFolder": null;
 	"settings.openFile": null;
 	"settings.sites": WorkspaceSites[];
 	"settings.removeSite": null;

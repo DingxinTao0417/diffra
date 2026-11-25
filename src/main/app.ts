@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
 	builtInExtensions,
@@ -48,6 +48,7 @@ import { BrowserService } from "./browser-service.ts";
 import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
 import { reportGateway, uploadReport } from "./bug-report.ts";
 import { CliSettings, type ProjectContext } from "./cli-settings.ts";
+import { copyData, DATA_FOLDER, dataLayout, readDataLocation, writeDataLocation } from "./data-location.ts";
 import { type EditorLaunch, editorLaunch, startEditor } from "./editor.ts";
 import { Extensions } from "./extensions.ts";
 import { FileIndex } from "./file-index.ts";
@@ -189,8 +190,8 @@ export interface LoginItem {
 }
 
 const APP_ID = "dev.diffra.desktop";
-// Its own data folder, so nothing an earlier Diffra app left in %APPDATA%\Diffra is ever read.
-const DATA_FOLDER = "diffra-desktop";
+// The app's own folder in the default place, where the pointer to another data folder lives; set at start.
+let defaultDataFolder = "";
 // Windows and macOS are the targets; Linux runs with the default frame.
 const platform = process.platform as Platform;
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -222,13 +223,41 @@ const RUN_END_TITLES: Record<RunEnd, StringKey> = {
 
 /** Starts the app; the process quits instead when another instance already runs. */
 export function startApp(options: AppOptions): void {
-	app.setPath(
-		"userData",
-		app.commandLine.getSwitchValue("user-data-dir") || join(app.getPath("appData"), DATA_FOLDER),
-	);
+	// Its own data folder, so nothing an earlier Diffra app left in %APPDATA%\Diffra is ever read; the pointer that
+	// may name another folder sits there too, before Electron opens either folder.
+	defaultDataFolder = defaultUserData();
+	app.setPath("userData", defaultDataFolder);
+	applyDataLocation();
 	app.setAppUserModelId(APP_ID);
 	if (app.requestSingleInstanceLock()) start(options);
 	else app.quit();
+}
+
+/** The app's own folder as Electron would use it: `--user-data-dir`, else the app-data folder. */
+function defaultUserData(): string {
+	return app.commandLine.getSwitchValue("user-data-dir") || join(app.getPath("appData"), DATA_FOLDER);
+}
+
+/**
+ * Moves the app's own folder and the agent folder to the folder the user chose, copying the data over on the first
+ * start there. The agent folder goes through the variable `getAgentDir` reads, so the SDK's own folders follow.
+ */
+function applyDataLocation(): void {
+	const pointer = readDataLocation(defaultDataFolder);
+	if (pointer === null) return;
+	const layout = dataLayout(pointer.folder);
+	if (pointer.source) {
+		try {
+			copyData(pointer.source, layout);
+		} catch (error) {
+			// The next start keeps whatever arrived and copies the rest.
+			console.warn(`The data could not be copied to ${pointer.folder}`, error);
+			return;
+		}
+		writeDataLocation(defaultDataFolder, { folder: pointer.folder });
+	}
+	if (!process.env.DIFFRA_CODING_AGENT_DIR) process.env.DIFFRA_CODING_AGENT_DIR = layout.agent;
+	app.setPath("userData", layout.desktop);
 }
 
 function start(options: AppOptions): void {
@@ -555,9 +584,17 @@ function start(options: AppOptions): void {
 					offline,
 					runTool: tools,
 				});
+			// Where the data lives: the agent folder in use, the folder the user chose, and one that waits for a restart.
+			const dataFolder = (): DesktopSettings["dataFolder"] => {
+				const pointer = readDataLocation(defaultDataFolder);
+				const desktop = app.getPath("userData");
+				const pending = pointer && join(pointer.folder, "desktop") !== desktop ? pointer.folder : null;
+				return { agent: agentDir, folder: desktop === defaultDataFolder ? null : dirname(desktop), pending };
+			};
 			const desktopSettings = (): DesktopSettings => {
 				const saved = store.state.settings;
 				return {
+					dataFolder: dataFolder(),
 					autoUpdate: saved.autoUpdate ?? true,
 					startAtLogin: loginItem?.get() ?? null,
 					transcriptDetail: saved.transcriptDetail ?? "normal",
@@ -1432,6 +1469,27 @@ function start(options: AppOptions): void {
 						publish();
 					}
 					if (change.kind === "appearance") nativeTheme.themeSource = change.value;
+					settingsStream.publish(desktopSettings());
+					return null;
+				},
+				"settings.setDataFolder": ({ folder, copy }) => {
+					if (folder === null) writeDataLocation(defaultDataFolder, null);
+					else {
+						// Trust boundary: the folder comes from the folder picker, which names folders that exist.
+						if (!existsSync(folder)) throw new Error(`${folder} does not exist.`);
+						// Copying from a folder into itself recurses: the new folder stays outside the current data.
+						const within = (from: string) => {
+							const rest = relative(folder, from);
+							return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
+						};
+						if (within(app.getPath("userData")) || within(agentDir)) {
+							throw new Error("Choose a folder outside Diffra's own data folder.");
+						}
+						const desktop = app.getPath("userData");
+						const layout = dataLayout(folder);
+						const source = copy && layout.desktop !== desktop ? { agent: agentDir, desktop } : undefined;
+						writeDataLocation(defaultDataFolder, source ? { folder, source } : { folder });
+					}
 					settingsStream.publish(desktopSettings());
 					return null;
 				},

@@ -111,6 +111,12 @@ export function GeneralPage({ project, field }: PageProps) {
 							.then((picked) => (picked ? request("workspace.setDefaultFolder", { folder: picked }) : null))
 							.catch(fail)
 					}
+					changeDataFolder={(copy) =>
+						request("workspace.pickFolder", {})
+							.then((picked) => (picked ? request("settings.setDataFolder", { folder: picked, copy }) : null))
+							.catch(fail)
+					}
+					resetDataFolder={() => request("settings.setDataFolder", { folder: null, copy: false }).catch(fail)}
 					projectLine={project && <ProjectLine project={project} />}
 				/>
 			)}
@@ -128,6 +134,8 @@ function GeneralRows({
 	setLogin,
 	defaultFolder,
 	changeDefaultFolder,
+	changeDataFolder,
+	resetDataFolder,
 	projectLine,
 }: {
 	view: SharedSettingsView;
@@ -140,11 +148,14 @@ function GeneralRows({
 	/** Where sessions without a folder start; null until main has sent the workspaces. */
 	defaultFolder: string | null;
 	changeDefaultFolder: () => void;
+	changeDataFolder: (copy: boolean) => void;
+	resetDataFolder: () => void;
 	projectLine: ReactNode;
 }) {
 	const t = useT();
 	const { settings } = view;
 	const user = scope === "user";
+	const [copyData, setCopyData] = useState(true);
 	// A CLI setting can be changed only in the user's scope, and only when the SDK has a setter for it.
 	const readOnly = (...keys: SharedKey[]) => !user || keys.some((key) => !WRITABLE_SETTINGS.has(key));
 	const options = <T extends string>(values: readonly T[], keys: Record<T, StringKey>) =>
@@ -238,6 +249,34 @@ function GeneralRows({
 								{t("general.changeFolder")}
 							</button>
 						</SettingRow>
+						<SettingRow id="data-folder" label={t("general.dataFolder")} help={t("general.dataFolderHelp")}>
+							<span className="xs mono muted ell" title={desktop.dataFolder.folder ?? desktop.dataFolder.agent}>
+								{desktop.dataFolder.pending ?? desktop.dataFolder.folder ?? desktop.dataFolder.agent}
+							</span>
+							{desktop.dataFolder.pending === null && (
+								<label className="xs muted row g6">
+									<input
+										type="checkbox"
+										checked={copyData}
+										onChange={(event) => setCopyData(event.target.checked)}
+									/>
+									{t("general.dataFolderCopy")}
+								</label>
+							)}
+							<button type="button" className="btn sm" onClick={() => changeDataFolder(copyData)}>
+								{t("general.changeFolder")}
+							</button>
+							{desktop.dataFolder.folder !== null && (
+								<button type="button" className="btn sm" onClick={resetDataFolder}>
+									{t("general.dataFolderDefault")}
+								</button>
+							)}
+						</SettingRow>
+						{desktop.dataFolder.pending !== null && (
+							<p className="muted xs" id="data-folder-restart">
+								{t("general.dataFolderPending", { folder: desktop.dataFolder.pending })}
+							</p>
+						)}
 					</div>
 					<TrayPreview />
 				</>
