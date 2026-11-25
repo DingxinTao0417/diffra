@@ -1096,6 +1096,7 @@ button.ov-main:hover {
 	/* At this width the card leaves the conversation no room of its own at the left: the message rail's lane comes
 	   out of the conversation's left padding, which the composer keeps too, so its ticks clear the text. */
 	.session-main.ov-open .session-stage .tx,
+	:root[data-density="compact"] .session-main.ov-open .session-stage .tx,
 	.session-main.ov-open > .composer {
 		padding-left: 48px;
 	}
@@ -1109,7 +1110,8 @@ button.ov-main:hover {
    under the message rail: the transcript and the composer keep a 24px lane for it, so its ticks (and the box each
    takes a click over) stay clear of the text. */
 @container (max-width: 900px) {
-	.session-stage .tx {
+	.session-stage .tx,
+	:root[data-density="compact"] .session-stage .tx {
 		padding-left: 48px;
 	}
 	.session-main > .composer {

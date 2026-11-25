@@ -55,6 +55,9 @@ import { SubagentTitle, SubagentView } from "./SubagentView.tsx";
 import { StepOutputs } from "./step-outputs.ts";
 import { TreeTitle, TreeView } from "./Tree.tsx";
 
+/** The session column's width from which the overview card shows (the container query in session.css). */
+const OVERVIEW_MIN_WIDTH = 1180;
+
 /** `agentId` shows one of the session's subagents in the transcript's place, `tree` the session's tree. */
 export function SessionView({
 	summary,
@@ -82,6 +85,18 @@ export function SessionView({
 	const [inserted, setInserted] = useState<{ text: string; id: number } | null>(null);
 	const [goalDialog, setGoalDialog] = useState<"set" | "edit" | null>(null);
 	const [overview, setOverview] = useOverviewOpen();
+	// The card hides in a column narrower than OVERVIEW_MIN_WIDTH (session.css); the button says what is on screen.
+	const mainRef = useRef<HTMLDivElement>(null);
+	const [roomForOverview, setRoomForOverview] = useState(true);
+	useLayoutEffect(() => {
+		const main = mainRef.current;
+		if (!main) return;
+		const measure = () => setRoomForOverview(main.clientWidth >= OVERVIEW_MIN_WIDTH);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(main);
+		return () => observer.disconnect();
+	}, []);
 	const overviewCard = useRef<HTMLElement>(null);
 	// The card takes the focus when the user opens it, so Esc closes it again: as it appears, before anything else can
 	// be typed, never a frame later, when the focus may already be in the message box.
@@ -324,7 +339,8 @@ export function SessionView({
 								className="tb-btn"
 								aria-label={t("overview.label")}
 								title={t("overview.label")}
-								aria-pressed={overview}
+								aria-pressed={overview && roomForOverview}
+								disabled={!roomForOverview}
 								onClick={() => {
 									opening.current = !overview;
 									setOverview(!overview);
@@ -348,6 +364,7 @@ export function SessionView({
 				</header>
 				<div className="session-body">
 					<div
+						ref={mainRef}
 						className={["session-main", overview && "ov-open", cover.on && "covered"].filter(Boolean).join(" ")}
 					>
 						{tree ? (
