@@ -578,6 +578,8 @@ describe("SessionHost", () => {
 		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		expect(view.initial.approval.trusted).toBe(false);
+		// The default mode is Full access (the CLI's), which a folder that is not trusted starts in Ask instead of.
+		expect(view.initial.approval.mode).toBe("default");
 		host.setApprovalMode(id, "default");
 		expect(() => host.setApprovalMode(id, "yolo")).toThrow("trusted projects only");
 		expect(view.current().approval.mode).toBe("default");

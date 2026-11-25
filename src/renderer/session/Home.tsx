@@ -90,9 +90,11 @@ export function Home({
 		request("settings.permissions", { folder: gitFolder })
 			.then(({ approvalMode, project }) => {
 				if (!current) return;
-				// A trusted project's own mode goes first, as the session's settings load it.
-				const mode = (project?.trusted ? project.approvalMode : null) ?? approvalMode;
-				setStanding({ mode, trusted: project?.trusted ?? false });
+				// A trusted project's own mode goes first, as the session's settings load it; elsewhere Full access
+				// starts as Ask, as main starts it.
+				const trusted = project?.trusted ?? false;
+				const mode = (trusted ? project?.approvalMode : null) ?? approvalMode;
+				setStanding({ mode: mode === "yolo" && !trusted ? "default" : mode, trusted });
 			})
 			.catch((error: unknown) => console.error("Reading the approval mode failed", error));
 		request("workspace.git", { workspaceId: gitWorkspaceId })

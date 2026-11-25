@@ -35,7 +35,7 @@ import {
 import { goalWorks, type SessionActivity } from "../shared/app-shell.ts";
 import type { BrowserState } from "../shared/browser.ts";
 import type { ReviewComment } from "../shared/changes.ts";
-import type { ApprovalState, ApprovalTier, Decision, StartApproval } from "../shared/decisions.ts";
+import type { ApprovalMode, ApprovalState, ApprovalTier, Decision, StartApproval } from "../shared/decisions.ts";
 import type { ExtensionIssue } from "../shared/extensions.ts";
 import type { FilesState, LineRange } from "../shared/files.ts";
 import {
@@ -862,7 +862,7 @@ export class SessionHost {
 	leavePlanMode(id: string): void {
 		const hosted = this.require(id);
 		if (hosted.session.approvalMode !== "plan") return;
-		hosted.session.setApprovalMode(hosted.session.prePlanApprovalMode ?? "default");
+		hosted.session.setApprovalMode(hosted.allowed(hosted.session.prePlanApprovalMode ?? "default"));
 		hosted.publishApproval();
 	}
 
@@ -1220,6 +1220,11 @@ class HostedSession {
 		return this.remote === null && this.options.trusted(this.session.sessionManager.getCwd());
 	}
 
+	/** `mode`, or Ask in its place when it is Full access and the folder is not trusted. */
+	allowed<Mode extends ApprovalMode>(mode: Mode): Mode | "default" {
+		return mode === "yolo" && !this.trusted() ? "default" : mode;
+	}
+
 	/** Subscribes to the current SDK session and binds the desktop's extension UI to it. */
 	async bind(): Promise<void> {
 		this.unsubscribe?.();
@@ -1267,6 +1272,11 @@ class HostedSession {
 				);
 			},
 		});
+		// The default mode the settings give (the CLI's is Full access) starts an untrusted or remote folder's session
+		// in Ask: Full access is for trusted projects only, however a session would come to it. After the extensions
+		// bind, since the approval extension sets the session's mode as it starts.
+		if (this.allowed(this.session.approvalMode) !== this.session.approvalMode)
+			this.session.setApprovalMode("default");
 	}
 
 	/**

@@ -115,9 +115,16 @@ test("opens a folder on a server from the new-session page; the session's tools,
 	await expect(line).toContainText("proj (Test box)");
 	await expect(line).toContainText("Test box");
 	await expect(line).toContainText("Connected");
+	// A remote folder is never trusted, so the session starts in Ask although the default mode is Full access.
+	await expect(page.getByRole("button", { name: /^Approval mode: Ask/ })).toBeVisible();
 	await send(page, "edit hello.txt hello goodbye");
+	await page.getByRole("region", { name: "Edit hello.txt?" }).getByRole("button", { name: "Allow once" }).click();
 	await expect(transcript(page).getByText(/^Tool result: Successfully replaced 1 block/)).toBeVisible();
 	await send(page, "run echo ran > ran.txt; pwd");
+	await page
+		.getByRole("region", { name: "Shell wants to run a command" })
+		.getByRole("button", { name: "Allow once" })
+		.click();
 	await expect(transcript(page).getByText(`Tool result: ${server.home}/proj`)).toBeVisible();
 	// The server's files changed; this machine's project and the local stand-in folder did not.
 	expect(readFileSync(join(remoteProject, "hello.txt"), "utf8")).toBe("goodbye from the server\n");
@@ -203,6 +210,10 @@ test("a remote project in Projects with its server mark, state and menu; the SSH
 
 	// The connection drops while a command runs: the call says so, and the next one connects again.
 	await send(page, "run sleep 20");
+	await page
+		.getByRole("region", { name: "Shell wants to run a command" })
+		.getByRole("button", { name: "Allow once" })
+		.click();
 	await expect(transcript(page).getByRole("button", { name: "Command sleep 20" })).toBeVisible();
 	await page.waitForTimeout(1500);
 	server.dropAll();
