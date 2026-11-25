@@ -1,7 +1,7 @@
 // The new-session page: describe a task to start a session. The box's bar picks the approval mode, the workspace
-// (a project, or no folder: the default workspace), the branch or where else the session runs (a new or existing
-// worktree, a pull request's branch), and the model.
-import { Check, ChevronDown, FolderGit2, GitBranch, GitPullRequest, Plus } from "lucide-react";
+// (a project here or on a server, or no folder: the default workspace; or a folder opened on a server now), the
+// branch or where else the session runs (a new or existing worktree, a pull request's branch), and the model.
+import { Check, ChevronDown, FolderGit2, GitBranch, GitPullRequest, Plus, Server } from "lucide-react";
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalMode, StartApproval } from "../../shared/decisions.ts";
 import type { RunLocation, Workspace, WorkspaceGit } from "../../shared/ipc.ts";
@@ -11,8 +11,9 @@ import { useT } from "../i18n.tsx";
 import { same } from "../models/ModelTable.tsx";
 import { modelControlText } from "../models/model-text.ts";
 import { request } from "../request.ts";
+import { remoteMachine, workspaceFolder } from "../servers/remote.ts";
 import { WorkspaceIcon } from "../sidebar/WorkspaceIcon.tsx";
-import { useModels } from "../streams.ts";
+import { useModels, useServers } from "../streams.ts";
 import { Popover, type PopoverAnchor } from "../ui/Popover.tsx";
 import type { ApprovalControls } from "./ApprovalControl.tsx";
 import type { Outgoing } from "./attachments.ts";
@@ -154,7 +155,9 @@ export function Home({
 	return (
 		<div className="home home-start">
 			<h1 className="home-title">{t("home.title")}</h1>
-			{workspace.missing && <p className="note warn">{t("home.folderMissing", { folder: workspace.folder })}</p>}
+			{workspace.missing && (
+				<p className="note warn">{t("home.folderMissing", { folder: workspaceFolder(workspace) })}</p>
+			)}
 			<div className="start">
 				<Composer
 					disabled={workspace.missing}
@@ -222,6 +225,10 @@ export function Home({
 						setPicker(null);
 						actions.newWorkspace();
 					}}
+					onRemote={() => {
+						setPicker(null);
+						actions.openRemoteFolder(null);
+					}}
 					onClose={() => setPicker(null)}
 				/>
 			)}
@@ -264,6 +271,7 @@ function WorkspacePicker({
 	current,
 	onPick,
 	onNew,
+	onRemote,
 	onClose,
 }: {
 	anchor: PopoverAnchor;
@@ -271,9 +279,11 @@ function WorkspacePicker({
 	current: string;
 	onPick: (id: string) => void;
 	onNew: () => void;
+	onRemote: () => void;
 	onClose: () => void;
 }) {
 	const t = useT();
+	const servers = useServers();
 	const [filter, setFilter] = useState("");
 	// Read when the picker opens: trust can change in the CLI or in Settings between two openings.
 	const [untrusted, setUntrusted] = useState<ReadonlySet<string>>(new Set());
@@ -288,7 +298,7 @@ function WorkspacePicker({
 		...workspaces.filter(({ isDefault }) => isDefault),
 		...workspaces.filter(({ isDefault }) => !isDefault),
 	].filter((workspace) =>
-		`${label(workspace)} ${workspace.folder}`.toLowerCase().includes(filter.trim().toLowerCase()),
+		`${label(workspace)} ${workspaceFolder(workspace)}`.toLowerCase().includes(filter.trim().toLowerCase()),
 	);
 	return (
 		<Popover anchor={anchor} label={t("home.pickWorkspace")} minWidth={340} onClose={onClose}>
@@ -313,8 +323,14 @@ function WorkspacePicker({
 					<WorkspaceIcon workspace={workspace} />
 					<span className="grow ell">
 						<span className="b">{label(workspace)}</span>{" "}
-						<span className="mono xs muted">{workspace.folder}</span>
+						<span className="mono xs muted">{workspaceFolder(workspace)}</span>
 					</span>
+					{workspace.remote && (
+						<span className="badge">
+							<Server size={11} strokeWidth={2} aria-hidden="true" />{" "}
+							{remoteMachine(servers, workspace.remote)?.name ?? t("sidebar.serverGone")}
+						</span>
+					)}
 					{workspace.missing && <span className="badge b-warn">{t("sidebar.folderMissing")}</span>}
 					{untrusted.has(workspace.id) && <span className="badge b-warn">{t("home.untrusted")}</span>}
 					{workspace.id === current && <span className="accent">✓</span>}
@@ -323,6 +339,9 @@ function WorkspacePicker({
 			<div className="pop-sep" />
 			<button type="button" className="pop-i" onClick={onNew}>
 				{t("home.newWorkspace")}
+			</button>
+			<button type="button" className="pop-i" onClick={onRemote}>
+				{t("home.openRemote")}
 			</button>
 		</Popover>
 	);

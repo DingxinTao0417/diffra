@@ -4,6 +4,7 @@ import type { ImportPreview, Workspace } from "../../shared/ipc.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
+import { workspaceFolder } from "../servers/remote.ts";
 import { Dialog } from "../ui/Dialog.tsx";
 
 export function ImportDialog({
@@ -65,7 +66,7 @@ export function ImportDialog({
 					<select className="input" value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>
 						{available.map((workspace) => (
 							<option key={workspace.id} value={workspace.id}>
-								{workspace.name} · {workspace.folder}
+								{workspace.name} · {workspaceFolder(workspace)}
 							</option>
 						))}
 					</select>

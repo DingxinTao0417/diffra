@@ -2,8 +2,8 @@
 // found on this machine, each with its Machine, its connection state and its last error, and the questions their
 // connections ask (machine-prompts.ts). An alias is resolved from `~/.ssh/config` each time it connects, so edits
 // there apply; a typed host takes the config's settings for that host too (`Host *` defaults, ProxyJump), with the
-// port, user and key file the user gave. Settings › SSH servers is its page now; sessions and the sidebar use the
-// same machines later.
+// port, user and key file the user gave. The SSH view lists them; remote workspaces' sessions run on their machines
+// through `handle`, which follows a server's edits.
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -168,6 +168,42 @@ export class Servers {
 		const distro = this.distroName(id);
 		if (distro !== null) return this.distroMachine(distro);
 		return this.sshMachine(this.requireServer(id)).machine;
+	}
+
+	/**
+	 * A machine for a session to keep: each call goes to the server's or distro's machine as it is then, so an edited
+	 * server's next call uses its new address, and a removed one's fails.
+	 */
+	handle(id: string): Machine {
+		const current = () => this.machine(id);
+		return {
+			kind: id.startsWith("wsl:") ? "wsl" : "ssh",
+			facts: () => current().facts(),
+			run: (command, options) => current().run(command, options),
+			shell: (options) => current().shell(options),
+			readFile: (path, maxBytes) => current().readFile(path, maxBytes),
+			writeFile: (path, data) => current().writeFile(path, data),
+			stat: (path) => current().stat(path),
+			list: (path) => current().list(path),
+			mkdir: (path) => current().mkdir(path),
+			remove: (path, recursive) => current().remove(path, recursive),
+			rename: (from, to) => current().rename(from, to),
+			realPath: (path) => current().realPath(path),
+			home: () => current().home(),
+			hasCommand: (name) => current().hasCommand(name),
+			close: () => current().close(),
+		};
+	}
+
+	/** The name a server or distro is shown with. */
+	name(id: string): string {
+		const distro = this.distroName(id);
+		return distro ?? this.requireServer(id).name;
+	}
+
+	/** Looks for WSL's distros once, when a distro's machine is wanted before the SSH view ever looked. */
+	async ready(id: string): Promise<void> {
+		if (id.startsWith("wsl:") && this.distros === null) await this.refresh();
 	}
 
 	/** Connects (now, whatever the wait after failures), runs `uname -a` and reports the system and home folder. */

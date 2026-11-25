@@ -1,20 +1,22 @@
-// Settings › SSH servers, after the user's reference screenshots of Qoder: a header with Refresh, Open SSH config
-// file and Add server; the servers, each with its state, last error, Test, Connect or Disconnect, Edit and Remove;
-// "No servers yet" without any; and the WSL distros of this machine, or "WSL is not installed". The rows and dialogs
-// are the servers/ parts the sidebar will use too. Sessions on these machines come with the next part of the feature.
+// The SSH view, which the sidebar's SSH row opens in the main area (it was Settings › SSH servers), after the user's
+// reference screenshots of Qoder: a header with Refresh, Open SSH config file and Add server; the servers, each with
+// its state, last error, Open a folder… (a workspace there), Test, Connect or Disconnect, Edit and Remove; "No servers
+// yet" without any; and the WSL distros of this machine, or "WSL is not installed".
 import { RefreshCw, Server } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerView } from "../../shared/servers.ts";
+import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { ConfigDialog, openSshConfig } from "../servers/ConfigDialog.tsx";
-import { ServerDialog, type ServerDialogMode } from "../servers/ServerDialog.tsx";
-import { DistroRow, ServerRow } from "../servers/ServerRows.tsx";
+import { Page } from "../settings/controls.tsx";
 import { useServers } from "../streams.ts";
-import { Page } from "./controls.tsx";
+import { ConfigDialog, openSshConfig } from "./ConfigDialog.tsx";
+import { ServerDialog, type ServerDialogMode } from "./ServerDialog.tsx";
+import { DistroRow, ServerRow } from "./ServerRows.tsx";
 
 export function ServersPage() {
 	const t = useT();
+	const actions = useActions();
 	const view = useServers();
 	const [error, setError] = useState<string | null>(null);
 	const [dialog, setDialog] = useState<ServerDialogMode | null>(null);
@@ -69,6 +71,7 @@ export function ServersPage() {
 							<ServerRow
 								key={server.id}
 								server={server}
+								onOpenFolder={() => actions.openRemoteFolder(server.id)}
 								onEdit={() => setDialog({ kind: "edit", server })}
 								onRemove={() => setRemoving(server)}
 								fail={fail}
@@ -107,7 +110,14 @@ export function ServersPage() {
 						) : wsl.distros.length === 0 ? (
 							<p className="xs faint list-empty">{t("servers.wslNone")}</p>
 						) : (
-							wsl.distros.map((distro) => <DistroRow key={distro.id} distro={distro} fail={fail} />)
+							wsl.distros.map((distro) => (
+								<DistroRow
+									key={distro.id}
+									distro={distro}
+									onOpenFolder={() => actions.openRemoteFolder(distro.id)}
+									fail={fail}
+								/>
+							))
 						)}
 					</div>
 				</section>

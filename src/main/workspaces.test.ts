@@ -12,6 +12,7 @@ import {
 	isWorkspaceLocation,
 	removeSite,
 	removeWorkspace,
+	saveRemoteWorkspace,
 	saveWorkspace,
 	setDefaultFolder,
 	setWorkspaceFlags,
@@ -143,5 +144,46 @@ describe("isWorkspaceLocation", () => {
 		expect(isWorkspaceLocation(store, join(dir, "project"))).toBe(true);
 		expect(isWorkspaceLocation(store, join(dir, "project", ".diffra", "worktrees", "x"))).toBe(true);
 		expect(isWorkspaceLocation(store, dir)).toBe(false);
+	});
+});
+
+describe("remote workspaces", () => {
+	it("keep their machine and folder there, with a local stand-in that is never missing", () => {
+		const standIn = join(dir, "remote", "s1", "srv", "app");
+		const workspace = saveRemoteWorkspace(store, { kind: "ssh", serverId: "s1" }, "/srv/app", standIn, look);
+		expect(toWorkspace(workspace, "Default")).toEqual({
+			id: workspace.id,
+			folder: standIn,
+			name: "Project",
+			icon: "P",
+			color: "#7C3AED",
+			// The stand-in folder is made when a session starts; the remote folder's machine says when it is gone.
+			missing: false,
+			isDefault: false,
+			pinned: false,
+			archivedAt: null,
+			remote: { machineId: "s1", kind: "ssh", path: "/srv/app" },
+		});
+		const distro = saveRemoteWorkspace(store, { kind: "wsl", distro: "Ubuntu" }, "/home/u", join(dir, "w"), look);
+		expect(toWorkspace(distro, "Default").remote).toEqual({ machineId: "wsl:Ubuntu", kind: "wsl", path: "/home/u" });
+		// A workspace on this machine has none.
+		expect(toWorkspace(saveWorkspace(store, join(dir, "project"), look), "Default").remote).toBeNull();
+	});
+
+	it("are added once per machine and folder, the one there moving to the front with the new look", () => {
+		const machine = { kind: "ssh", serverId: "s1" } as const;
+		const first = saveRemoteWorkspace(store, machine, "/srv/app", join(dir, "a"), look);
+		saveWorkspace(store, join(dir, "project"), look);
+		setWorkspaceFlags(store, first.id, { archived: true });
+		const again = saveRemoteWorkspace(store, machine, "/srv/app", join(dir, "a"), { ...look, name: "App" });
+		expect(again.id).toBe(first.id);
+		expect(store.state.workspaces.map(({ id, name, archivedAt }) => [id, name, archivedAt])).toEqual([
+			[first.id, "App", undefined],
+			[expect.any(String), "Project", undefined],
+		]);
+		// Another server's folder of the same path is another workspace.
+		expect(saveRemoteWorkspace(store, { kind: "ssh", serverId: "s2" }, "/srv/app", join(dir, "b"), look).id).not.toBe(
+			first.id,
+		);
 	});
 });

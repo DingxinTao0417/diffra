@@ -4,6 +4,7 @@ import { listSessions } from "../../shared/session-list.ts";
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
+import { workspaceFolder } from "../servers/remote.ts";
 import { RestoreButton, SessionRows } from "../sidebar/SessionList.tsx";
 import { WorkspaceIcon } from "../sidebar/WorkspaceIcon.tsx";
 import { useWorkspaces } from "../streams.ts";
@@ -34,7 +35,7 @@ export function ArchivedPage() {
 										<span className="b ell">{workspace.name}</span>
 										{workspace.missing && <span className="badge b-warn">{t("sidebar.folderMissing")}</span>}
 										<br />
-										<span className="xs faint mono">{workspace.folder}</span>
+										<span className="xs faint mono">{workspaceFolder(workspace)}</span>
 									</span>
 									<button
 										type="button"

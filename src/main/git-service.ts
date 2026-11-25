@@ -4,10 +4,12 @@
 // unstaging and reverting a file or a hunk, committing (with the unstaged changes when asked), pushing, and the
 // setup the error states offer (the author's name and email, a remote, a new repository). It runs git through
 // the app's tool runner. Paths are relative to the repository's root; a hunk is named by its content, and every
-// action reads the diff again and applies git's own hunk, never one a window sends.
+// action reads the diff again and applies git's own hunk, never one a window sends. What git does not say about the
+// files (a new file's text, removing one, the state of a merge) it reads through GitFiles: this machine's, or a
+// remote session's machine (machine-tools.ts), with that machine's path rules.
 import { existsSync, realpathSync } from "node:fs";
 import { open, readFile, rm, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import path, { type PlatformPath } from "node:path";
 import type {
 	ChangedFile,
 	ChangeScope,
@@ -45,6 +47,51 @@ export interface TreeStatus {
 	/** Paths git ignores; folders end in `/`, and git does not list what is inside them. */
 	ignored: Set<string>;
 }
+
+/** The files of the machine a repository is on, for what git does not say about them. */
+export interface GitFiles {
+	/** The machine's path rules: this machine's, or POSIX on a remote one. */
+	path: PlatformPath;
+	exists(path: string): Promise<boolean>;
+	/** A file's size, or null when the path is no file. */
+	size(path: string): Promise<number | null>;
+	/** A file's first `bytes` bytes, or the whole file without them. */
+	read(path: string, bytes?: number): Promise<Buffer>;
+	/** Removes a file; one that is gone already is no error. */
+	remove(path: string): Promise<void>;
+	/** The path with links resolved, or the path itself when it cannot be resolved. */
+	realPath(path: string): Promise<string>;
+}
+
+/** This machine's files. */
+export const localGitFiles: GitFiles = {
+	path,
+	exists: async (file) => existsSync(file),
+	size: async (file) => {
+		const info = await stat(file).catch(() => undefined);
+		return info?.isFile() ? info.size : null;
+	},
+	read: async (file, bytes) => {
+		if (bytes === undefined) return readFile(file);
+		const handle = await open(file, "r");
+		try {
+			const buffer = Buffer.alloc(bytes);
+			const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
+			return buffer.subarray(0, bytesRead);
+		} finally {
+			await handle.close();
+		}
+	},
+	remove: (file) => rm(file, { force: true }),
+	// Native, as git resolves the root: on Windows the long name of an 8.3 temporary folder.
+	realPath: async (file) => {
+		try {
+			return realpathSync.native(file);
+		} catch {
+			return file;
+		}
+	},
+};
 
 /** What a commit message is drafted from: the change's summary and diff, and the latest commit subjects. */
 export interface ChangeForMessage {
@@ -87,11 +134,13 @@ const STALE = "The file changed since the diff was shown; it is shown again now.
 /** git for the Changes pane. */
 export class GitService {
 	private readonly run: ToolRunner;
+	private readonly files: GitFiles;
 	// Changes to one repository go one at a time: each takes git's index lock.
 	private readonly queues = new Map<string, Promise<unknown>>();
 
-	constructor(run: ToolRunner) {
+	constructor(run: ToolRunner, files: GitFiles = localGitFiles) {
 		this.run = run;
+		this.files = files;
 	}
 
 	/** A scope's files and where the repository stands; `lastTurn` are the absolute paths the last turn changed. */
@@ -101,7 +150,7 @@ export class GitService {
 		const { root, gitDir } = found;
 		const [status, remotes] = await Promise.all([this.status(root), this.remotes(root)]);
 		const { branch, entries } = status;
-		const turn = repoPaths(root, lastTurn);
+		const turn = await this.repoPaths(root, lastTurn);
 		const defaultRef = await this.defaultBranch(root);
 		const defaultName = defaultRef?.replace(/^origin\//, "") ?? null;
 		const onDefault = defaultName !== null && branch.head === defaultName;
@@ -117,7 +166,7 @@ export class GitService {
 			pushTo: branch.upstream ?? (remote && branch.head ? `${remote}/${branch.head}` : null),
 			ahead: branch.ahead,
 			defaultBranch: defaultName,
-			operation: operation(gitDir),
+			operation: await this.operation(gitDir),
 			counts: {
 				lastTurn: entries.filter((entry) => turn.has(entry.path)).length,
 				uncommitted: entries.length,
@@ -188,7 +237,7 @@ export class GitService {
 			const entry = await this.requireEntry(root, path);
 			if (entry.kind === "conflicted") throw new Error(`${path} has conflicts; resolve them before reverting it.`);
 			if (entry.kind === "untracked") {
-				await rm(inside(root, path), { force: true });
+				await this.files.remove(this.inside(root, path));
 				return;
 			}
 			if (hunk === null) {
@@ -213,7 +262,7 @@ export class GitService {
 				await this.git(root, ["add", "-A"]);
 				return;
 			}
-			const turn = repoPaths(root, lastTurn);
+			const turn = await this.repoPaths(root, lastTurn);
 			const entries = (await this.status(root)).entries.filter((entry) => turn.has(entry.path));
 			await this.batched(
 				root,
@@ -234,12 +283,12 @@ export class GitService {
 	/** Throws away every change of a working-tree scope; `lastTurn` are the files of Last turn. */
 	revertAll(cwd: string, scope: ChangeScope, lastTurn: string[]): Promise<void> {
 		return this.change(cwd, async (root) => {
-			const turn = repoPaths(root, lastTurn);
+			const turn = await this.repoPaths(root, lastTurn);
 			const entries = (await this.status(root)).entries.filter((entry) => inScope(entry, scope, turn));
 			const tracked = entries.filter((entry) => entry.kind === "tracked");
 			await this.revertFiles(root, scope, tracked);
 			for (const entry of entries) {
-				if (entry.kind === "untracked") await rm(inside(root, entry.path), { force: true });
+				if (entry.kind === "untracked") await this.files.remove(this.inside(root, entry.path));
 			}
 		});
 	}
@@ -373,7 +422,11 @@ export class GitService {
 		if (found.kind !== "repo") return null;
 		const { entries, ignored } = parseStatus(await this.git(found.root, TREE_STATUS));
 		// git names paths from the root; both sides through links, as git resolves the root.
-		const inside = relative(realPath(found.root), realPath(cwd)).split(sep).join("/");
+		const { path: paths, realPath } = this.files;
+		const inside = paths
+			.relative(await realPath(found.root), await realPath(cwd))
+			.split(paths.sep)
+			.join("/");
 		const prefix = inside === "" ? "" : `${inside}/`;
 		const under = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : null);
 		const changed = new Map<string, FileStatus>();
@@ -389,6 +442,12 @@ export class GitService {
 	async repository(cwd: string): Promise<string | null> {
 		const found = await this.find(cwd);
 		return found.kind === "repo" ? found.root : null;
+	}
+
+	/** The branch a folder's repository is on; null outside one, without git or on a detached HEAD. */
+	async branch(cwd: string): Promise<string | null> {
+		const found = await this.find(cwd);
+		return found.kind === "repo" ? (await this.status(found.root)).branch.head : null;
 	}
 
 	private async workingFiles(
@@ -407,7 +466,7 @@ export class GitService {
 			shown.map(async (entry): Promise<ChangedFile> => {
 				const lines =
 					entry.kind === "untracked"
-						? await newFileCounts(inside(root, entry.path))
+						? await this.newFileCounts(this.inside(root, entry.path))
 						: (counts.get(entry.path) ?? { additions: 0, deletions: 0, binary: false });
 				return {
 					path: entry.path,
@@ -453,10 +512,10 @@ export class GitService {
 	}
 
 	private async newFileDiff(root: string, path: string): Promise<FileDiff> {
-		const file = inside(root, path);
-		const counts = await newFileCounts(file);
+		const file = this.inside(root, path);
+		const counts = await this.newFileCounts(file);
 		if (counts.binary) return { kind: "binary" };
-		return { kind: "text", hunks: [addedHunk(await readFile(file, "utf8"))], hidden: 0 };
+		return { kind: "text", hunks: [addedHunk((await this.files.read(file)).toString("utf8"))], hidden: 0 };
 	}
 
 	// What a commit message sees of new files: each as a patch of added lines.
@@ -464,9 +523,11 @@ export class GitService {
 		const untracked = (await this.status(root)).entries.filter((entry) => entry.kind === "untracked");
 		const parts: string[] = [];
 		for (const entry of untracked) {
-			const file = inside(root, entry.path);
-			const counts = await newFileCounts(file);
-			const body = counts.binary ? "Binary file" : (await readFile(file, "utf8")).replace(/^/gm, "+");
+			const file = this.inside(root, entry.path);
+			const counts = await this.newFileCounts(file);
+			const body = counts.binary
+				? "Binary file"
+				: (await this.files.read(file)).toString("utf8").replace(/^/gm, "+");
 			parts.push(`diff --git a/${entry.path} b/${entry.path}\nnew file\n${body}\n`);
 		}
 		return parts.join("");
@@ -592,12 +653,16 @@ export class GitService {
 	}
 
 	private async hasCommitHooks(root: string): Promise<boolean> {
+		const { path: paths, exists } = this.files;
 		const configured = await this.exec(root, ["config", "--get", "core.hooksPath"]);
 		const hooks =
 			configured.kind === "ok"
-				? resolve(root, configured.stdout.trim())
-				: resolve(root, (await this.git(root, ["rev-parse", "--git-path", "hooks"])).trim());
-		return ["pre-commit", "prepare-commit-msg", "commit-msg"].some((name) => existsSync(join(hooks, name)));
+				? paths.resolve(root, configured.stdout.trim())
+				: paths.resolve(root, (await this.git(root, ["rev-parse", "--git-path", "hooks"])).trim());
+		for (const name of ["pre-commit", "prepare-commit-msg", "commit-msg"]) {
+			if (await exists(paths.join(hooks, name))) return true;
+		}
+		return false;
 	}
 
 	private async find(cwd: string): Promise<Found> {
@@ -605,7 +670,56 @@ export class GitService {
 		if (result.kind === "missing") return { kind: "no-git" };
 		if (result.kind === "failed") return { kind: "not-repo" };
 		const [root = "", gitDir = ""] = result.stdout.trim().split("\n");
-		return { kind: "repo", root: resolve(root), gitDir: resolve(gitDir) };
+		const paths = this.files.path;
+		return { kind: "repo", root: paths.resolve(root), gitDir: paths.resolve(gitDir) };
+	}
+
+	// The merge, rebase, cherry-pick or revert that waits for the user, from the files git keeps while it does.
+	private async operation(gitDir: string): Promise<RepoSummary["operation"]> {
+		const { path: paths, exists } = this.files;
+		const has = (name: string) => exists(paths.join(gitDir, name));
+		if ((await has("rebase-merge")) || (await has("rebase-apply"))) return "rebase";
+		if (await has("MERGE_HEAD")) return "merge";
+		if (await has("CHERRY_PICK_HEAD")) return "cherry-pick";
+		if (await has("REVERT_HEAD")) return "revert";
+		return null;
+	}
+
+	// Paths the SDK gives as absolute paths, relative to the repository's root; the ones outside it are left out.
+	// Both sides are resolved through links, as git resolves the root (a temporary folder may sit behind one).
+	private async repoPaths(root: string, files: string[]): Promise<Set<string>> {
+		const { path: paths, realPath } = this.files;
+		const base = await realPath(root);
+		const inRepo = new Set<string>();
+		for (const file of files) {
+			const real = paths.join(await realPath(paths.dirname(file)), paths.basename(file));
+			const relativePath = paths.relative(base, real);
+			if (relativePath === "" || relativePath.startsWith("..") || paths.isAbsolute(relativePath)) continue;
+			inRepo.add(relativePath.split(paths.sep).join("/"));
+		}
+		return inRepo;
+	}
+
+	// Trust boundary: a path from a window must name a file inside the repository.
+	private inside(root: string, file: string): string {
+		const paths = this.files.path;
+		const full = paths.resolve(root, file);
+		const relativePath = paths.relative(root, full);
+		if (relativePath === "" || relativePath.startsWith("..") || paths.isAbsolute(relativePath)) {
+			throw new Error(`${file} is outside the repository.`);
+		}
+		return full;
+	}
+
+	// Lines of a new file, or binary when it has a NUL byte near its start or is too large to read.
+	private async newFileCounts(file: string): Promise<LineCounts> {
+		const binary = { additions: 0, deletions: 0, binary: true };
+		const size = await this.files.size(file);
+		if (size === null || size > MAX_NEW_FILE_BYTES) return binary;
+		if ((await this.files.read(file, Math.min(BINARY_PROBE_BYTES, size))).includes(0)) return binary;
+		const text = (await this.files.read(file)).toString("utf8");
+		const lines = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+		return { additions: lines, deletions: 0, binary: false };
 	}
 
 	private async root(cwd: string): Promise<string> {
@@ -668,64 +782,6 @@ function fileStatus(entry: StatusEntry, scope: ChangeScope): ChangedFile["status
 				: [entry.index, entry.worktree];
 	if (letters[0] === "A") return "added";
 	return letters.includes("D") ? "deleted" : "modified";
-}
-
-// The merge, rebase, cherry-pick or revert that waits for the user, from the files git keeps while it does.
-function operation(gitDir: string): RepoSummary["operation"] {
-	if (existsSync(join(gitDir, "rebase-merge")) || existsSync(join(gitDir, "rebase-apply"))) return "rebase";
-	if (existsSync(join(gitDir, "MERGE_HEAD"))) return "merge";
-	if (existsSync(join(gitDir, "CHERRY_PICK_HEAD"))) return "cherry-pick";
-	if (existsSync(join(gitDir, "REVERT_HEAD"))) return "revert";
-	return null;
-}
-
-// Paths the SDK gives as absolute paths, relative to the repository's root; the ones outside it are left out.
-// Both sides are resolved through links, as git resolves the root (a temporary folder may sit behind one).
-function repoPaths(root: string, paths: string[]): Set<string> {
-	const base = realPath(root);
-	const inRepo = new Set<string>();
-	for (const path of paths) {
-		const relativePath = relative(base, join(realPath(dirname(path)), basename(path)));
-		if (relativePath === "" || relativePath.startsWith("..") || isAbsolute(relativePath)) continue;
-		inRepo.add(relativePath.split(sep).join("/"));
-	}
-	return inRepo;
-}
-
-function realPath(path: string): string {
-	try {
-		return realpathSync.native(path);
-	} catch {
-		return path;
-	}
-}
-
-// Trust boundary: a path from a window must name a file inside the repository.
-function inside(root: string, path: string): string {
-	const full = resolve(root, path);
-	const relativePath = relative(root, full);
-	if (relativePath === "" || relativePath.startsWith("..") || isAbsolute(relativePath)) {
-		throw new Error(`${path} is outside the repository.`);
-	}
-	return full;
-}
-
-// Lines of a new file, or binary when it has a NUL byte near its start or is too large to read.
-async function newFileCounts(file: string): Promise<LineCounts> {
-	const binary = { additions: 0, deletions: 0, binary: true };
-	const info = await stat(file).catch(() => undefined);
-	if (!info?.isFile() || info.size > MAX_NEW_FILE_BYTES) return binary;
-	const handle = await open(file, "r");
-	try {
-		const probe = Buffer.alloc(Math.min(BINARY_PROBE_BYTES, info.size));
-		await handle.read(probe, 0, probe.length, 0);
-		if (probe.includes(0)) return binary;
-	} finally {
-		await handle.close();
-	}
-	const text = await readFile(file, "utf8");
-	const lines = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-	return { additions: lines, deletions: 0, binary: false };
 }
 
 function printed(result: Extract<ToolResult, { kind: "failed" }>): string {

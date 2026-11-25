@@ -36,6 +36,10 @@ export interface SessionDirectoryOptions {
 	trash: (path: string) => Promise<void>;
 	/** What the default workspace is called, in the interface language. */
 	defaultName: () => string;
+	/** Where a workspace's sessions are kept when not in the default folder of their folder: a remote workspace's. */
+	sessionDir: (workspace: StoredWorkspace) => string | undefined;
+	/** Makes the local folder that stands for a remote workspace's folder, when it is gone. */
+	standIn: (workspace: StoredWorkspace) => void;
 	/** Called when what the sidebar lists changed. */
 	onChange: () => void;
 }
@@ -106,6 +110,8 @@ export class SessionDirectory {
 		approval: StartApproval,
 	): Promise<string> {
 		const workspace = await this.workspace(workspaceId);
+		// Worktrees and pull requests are made with this machine's git; a remote folder's sessions run in it.
+		if (workspace.remote && location.kind !== "local") throw new Error("A remote workspace runs in its folder only.");
 		const cwd = await locationFolder(workspace, location);
 		if (cwd !== workspace.folder) addWorktree(this.options.store, workspaceId, cwd);
 		return this.options.host.create(workspaceId, cwd, model, approval);
@@ -116,6 +122,7 @@ export class SessionDirectory {
 		const { host } = this.options;
 		if (host.isOpen(id)) return { kind: "opened" };
 		const entry = this.requireEntry(id);
+		await this.workspace(entry.workspaceId);
 		if (!existsSync(entry.cwd)) return { kind: "missing-folder", folder: entry.cwd };
 		await host.open(entry.path, entry.workspaceId);
 		return { kind: "opened" };
@@ -164,7 +171,8 @@ export class SessionDirectory {
 	async clone(id: string): Promise<string> {
 		const { workspaceId, cwd, path } = this.locate(id);
 		if (!path) return this.options.host.create(workspaceId, cwd);
-		return this.options.host.adopt(workspaceId, SessionManager.forkFrom(path, cwd));
+		const sessionDir = this.options.sessionDir(requireWorkspace(this.options.store, workspaceId));
+		return this.options.host.adopt(workspaceId, SessionManager.forkFrom(path, cwd, sessionDir));
 	}
 
 	/** The user messages a session can be forked before, oldest first; an open session's from its current branch. */
@@ -261,7 +269,8 @@ export class SessionDirectory {
 		return {
 			id,
 			title: entry.title,
-			cwd: entry.cwd,
+			// A remote session's folder is on its machine; the entry's is the local folder that stands for it.
+			cwd: requireWorkspace(this.options.store, entry.workspaceId).remote?.path ?? entry.cwd,
 			file: entry.path,
 			...measureEntries(entries),
 			cacheWarming: null,
@@ -271,6 +280,11 @@ export class SessionDirectory {
 	/** The folder a session runs in. */
 	cwd(id: string): string {
 		return this.locate(id).cwd;
+	}
+
+	/** The workspace a session belongs to. */
+	workspaceOf(id: string): string {
+		return this.locate(id).workspaceId;
 	}
 
 	/**
@@ -321,15 +335,16 @@ export class SessionDirectory {
 		return this.options.store.state.workspaces.flatMap((workspace) =>
 			workspaceLocations(workspace)
 				.filter((cwd) => existsSync(cwd))
-				.map((cwd) => ({ workspaceId: workspace.id, cwd })),
+				.map((cwd) => ({ workspaceId: workspace.id, cwd, sessionDir: this.options.sessionDir(workspace) })),
 		);
 	}
 
 	// A workspace sessions are about to run in. The default folder is made here, before anything runs in it: it
-	// exists from its first session on, not from the app's first start.
+	// exists from its first session on, not from the app's first start. So is a remote workspace's local stand-in.
 	private async workspace(workspaceId: string): Promise<StoredWorkspace> {
 		const workspace = requireWorkspace(this.options.store, workspaceId);
 		if (workspace.default) await mkdir(workspace.folder, { recursive: true });
+		if (workspace.remote) this.options.standIn(workspace);
 		return workspace;
 	}
 

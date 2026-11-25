@@ -42,6 +42,9 @@ import { openChanges } from "../panel/changes-view.ts";
 import type { PanelHost } from "../panel/Panel.tsx";
 import { PullRequestCard } from "../panel/PullRequestCard.tsx";
 import { request } from "../request.ts";
+import { remoteLabel, remoteMachine } from "../servers/remote.ts";
+import { StateDot } from "../servers/ServerRows.tsx";
+import { useServers } from "../streams.ts";
 import { duration, useNow } from "../time.ts";
 import { TIER_ICONS, tierOf } from "./ApprovalControl.tsx";
 import { GOAL_LOOKS } from "./GoalBar.tsx";
@@ -99,7 +102,12 @@ export function Overview({
 			<aside ref={ref} className="ov" aria-label={t("overview.label")} tabIndex={-1} onKeyDown={onKeyDown}>
 				<Progress items={snapshot.items} />
 				<GoalSection snapshot={snapshot} canGoal={canGoal} onGoal={onGoal} />
-				<Outputs sessionId={sessionId} items={snapshot.items} report={host.report} />
+				<Outputs
+					sessionId={sessionId}
+					items={snapshot.items}
+					remote={workspace?.remote != null}
+					report={host.report}
+				/>
 				<Sources sessionId={sessionId} sources={snapshot.sources} host={host} />
 				<Background
 					sessionId={sessionId}
@@ -337,8 +345,10 @@ interface ChangedFile {
 }
 
 // The files the session's turns changed and did not undo, the latest first, with the lines all those turns added
-// and removed.
-function changedFiles(items: TranscriptItem[]): ChangedFile[] {
+// and removed. A remote session records no turns (its files are on its machine, where the SDK keeps no snapshots):
+// its Outputs are the files its edit and write calls changed.
+function changedFiles(items: TranscriptItem[], remote: boolean): ChangedFile[] {
+	if (remote) return calledFiles(items);
 	const files = new Map<string, ChangedFile>();
 	for (let index = items.length - 1; index >= 0; index -= 1) {
 		const item = items[index];
@@ -363,17 +373,43 @@ function changedFiles(items: TranscriptItem[]): ChangedFile[] {
 	return [...files.values()];
 }
 
+// The files a session's edit and write calls changed, the latest first, with what the edits added and removed.
+function calledFiles(items: TranscriptItem[]): ChangedFile[] {
+	const files = new Map<string, ChangedFile>();
+	for (let index = items.length - 1; index >= 0; index -= 1) {
+		const item = items[index];
+		if (item?.kind !== "tool" || item.status !== "done") continue;
+		const step = item.step;
+		if (step.kind !== "edit" && step.kind !== "write") continue;
+		const known = files.get(step.path) ?? {
+			path: step.path,
+			added: 0,
+			removed: 0,
+			turnId: "",
+			document: false,
+		};
+		if (step.kind === "edit" && step.change) {
+			known.added += step.change.added;
+			known.removed += step.change.removed;
+		}
+		files.set(step.path, known);
+	}
+	return [...files.values()];
+}
+
 function Outputs({
 	sessionId,
 	items,
+	remote,
 	report,
 }: {
 	sessionId: string;
 	items: TranscriptItem[];
+	remote: boolean;
 	report: (error: unknown) => void;
 }) {
 	const t = useT();
-	const files = changedFiles(items);
+	const files = changedFiles(items, remote);
 	return (
 		<Section title={t("overview.outputs")}>
 			{files.length === 0 && <Empty text={t("overview.noOutputs")} />}
@@ -651,6 +687,9 @@ function Environment({
 	const t = useT();
 	const branch = useBranch(sessionId, snapshot.running);
 	const local = !workspace || summary.cwd === workspace.folder;
+	const servers = useServers();
+	const remote = workspace?.remote ?? null;
+	const machine = remote && remoteMachine(servers, remote);
 	const { mode, prePlanMode } = snapshot.approval;
 	const tier = mode === "plan" ? (prePlanMode ?? "default") : mode;
 	const statuses = snapshot.statuses.filter((status) => !SHOWN_ELSEWHERE.has(status.key));
@@ -660,9 +699,17 @@ function Environment({
 			<Row
 				icon={Folder}
 				label={summary.cwd.split(/[\\/]/).at(-1) ?? summary.cwd}
-				title={summary.cwd}
-				detail={t(local ? "overview.local" : "overview.worktree")}
+				title={remote ? remote.path : summary.cwd}
+				detail={t(remote ? "overview.remote" : local ? "overview.local" : "overview.worktree")}
 			/>
+			{remote && (
+				<Row
+					icon={Server}
+					label={machine?.name ?? t("sidebar.serverGone")}
+					title={remoteLabel(remote, machine)}
+					detail={machine && <StateDot state={machine.state} />}
+				/>
+			)}
 			{branch && <Row icon={GitBranch} label={branch} />}
 			<Row
 				icon={TIER_ICONS[tierOf(tier)]}
@@ -679,7 +726,8 @@ function Environment({
 					>
 						{t("overview.commitOrPush")}
 					</button>
-					<PullRequestCard sessionId={sessionId} running={snapshot.running} host={host} />
+					{/* Pull requests go through gh on this machine; a remote session's branch has none here (v2). */}
+					{!remote && <PullRequestCard sessionId={sessionId} running={snapshot.running} host={host} />}
 				</>
 			)}
 			{(statuses.length > 0 || widgets.length > 0) && (

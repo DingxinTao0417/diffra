@@ -237,7 +237,12 @@ test("a project's row shows its buttons on hover, and its menu pins, starts a se
 	await side.getByRole("button", { name: "New session", exact: true }).click();
 	await page.getByRole("button", { name: "Workspace: renamed" }).click();
 	const picker = page.getByRole("dialog", { name: "Workspace" });
-	await expect(picker.getByRole("button")).toHaveText([/No folder \(Default\)/, /renamed/, /New workspace/]);
+	await expect(picker.getByRole("button")).toHaveText([
+		/No folder \(Default\)/,
+		/renamed/,
+		/New workspace/,
+		/Open a folder on a server/,
+	]);
 	await page.keyboard.press("Escape");
 
 	// Settings › Archived sessions lists it above the sessions, with Restore; its sessions were not archived.
@@ -292,7 +297,12 @@ test("a session started with No folder runs in the default folder and is listed 
 	await openWorkspace(page);
 	await page.getByRole("button", { name: "Workspace: project" }).click();
 	const picker = page.getByRole("dialog", { name: "Workspace" });
-	await expect(picker.getByRole("button")).toHaveText([/No folder \(Default\)/, /project/, /New workspace/]);
+	await expect(picker.getByRole("button")).toHaveText([
+		/No folder \(Default\)/,
+		/project/,
+		/New workspace/,
+		/Open a folder on a server/,
+	]);
 	await picker.getByRole("button", { name: /No folder \(Default\)/ }).click();
 	await expect(page.getByRole("button", { name: "Workspace: Default" })).toBeVisible();
 	await send(page, "zz later");

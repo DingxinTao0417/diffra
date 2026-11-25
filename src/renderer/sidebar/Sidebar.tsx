@@ -1,6 +1,8 @@
-// The sidebar: the wordmark, Search, New session and Extensions on top; pinned sessions; the projects, each with its
-// sessions (pinned in the project first, then the newest) and, on hover, its menu, New session and a chevron; the
-// Default section with the sessions started without a folder; Settings at the bottom. How the lists are sorted and what is collapsed is the window's view state (view-state.ts).
+// The sidebar: the wordmark, Search, New session, Extensions and SSH on top; pinned sessions; the projects, each with
+// its sessions (pinned in the project first, then the newest) and, on hover, its menu, New session and a chevron; a
+// project on a server or WSL distro marks its icon and shows its machine's state; the Default section with the
+// sessions started without a folder; Settings at the bottom. How the lists are sorted and what is collapsed is the
+// window's view state (view-state.ts).
 import {
 	Blocks,
 	ChevronDown,
@@ -13,6 +15,7 @@ import {
 	Minimize2,
 	Pin,
 	Search,
+	Server,
 	Settings,
 	SquarePen,
 } from "lucide-react";
@@ -21,6 +24,9 @@ import type { SessionSummary, Workspace, WorkspacesSnapshot } from "../../shared
 import type { StringKey } from "../../shared/strings.ts";
 import { useActions, type View } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+import { remoteLabel, remoteMachine } from "../servers/remote.ts";
+import { ConnectionMark } from "../servers/ServerRows.tsx";
+import { useServers } from "../streams.ts";
 import { ago } from "../time.ts";
 import { Menu } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
@@ -119,6 +125,15 @@ export function Sidebar({
 					>
 						<Blocks size={16} strokeWidth={1.7} aria-hidden="true" />
 						{t("sidebar.extensions")}
+					</button>
+					<button
+						type="button"
+						className={view.kind === "servers" ? "sess side-new on" : "sess side-new"}
+						aria-current={view.kind === "servers" ? "page" : undefined}
+						onClick={() => actions.navigate({ kind: "servers" })}
+					>
+						<Server size={16} strokeWidth={1.7} aria-hidden="true" />
+						{t("sidebar.ssh")}
 					</button>
 				</div>
 			</div>
@@ -300,13 +315,16 @@ function ProjectGroup({
 }) {
 	const t = useT();
 	const actions = useActions();
+	const servers = useServers();
+	const remote = workspace.remote;
+	const machine = remote && remoteMachine(servers, remote);
 	return (
 		<section className="grp proj-grp" aria-label={workspace.name}>
 			<div className="proj">
 				<button
 					type="button"
 					className="proj-main"
-					title={workspace.folder}
+					title={remote ? remoteLabel(remote, machine) : workspace.folder}
 					aria-expanded={!collapsed}
 					onClick={onToggle}
 					onContextMenu={(event) => {
@@ -314,8 +332,21 @@ function ProjectGroup({
 						actions.workspaceMenu(workspace, { kind: "point", x: event.clientX, y: event.clientY });
 					}}
 				>
-					<WorkspaceIcon workspace={workspace} />
+					<span className="ws-wrap">
+						<WorkspaceIcon workspace={workspace} />
+						{remote && (
+							<span className="ws-remote" role="img" aria-label={t("sidebar.onServer")}>
+								<Server size={8} strokeWidth={2.4} aria-hidden="true" />
+							</span>
+						)}
+					</span>
 					<span className="grow ell">{workspace.name}</span>
+					{remote &&
+						(machine ? (
+							<ConnectionMark state={machine.state} />
+						) : (
+							<span className="badge b-warn">{t("sidebar.serverGone")}</span>
+						))}
 					{workspace.pinned && (
 						<Pin className="proj-pin" size={13} strokeWidth={1.8} role="img" aria-label={t("sidebar.pinned")} />
 					)}

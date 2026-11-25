@@ -255,6 +255,26 @@ button {
 	font-size: 10px;
 	font-weight: 700;
 }
+/* A project on a server or WSL distro: a small server mark on its icon's corner. */
+.ws-wrap {
+	position: relative;
+	flex: none;
+	display: inline-flex;
+}
+.ws-remote {
+	position: absolute;
+	right: -4px;
+	bottom: -4px;
+	width: 11px;
+	height: 11px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 3px;
+	background: var(--surface);
+	color: var(--text);
+	box-shadow: 0 0 0 1px var(--border);
+}
 .sess {
 	display: flex;
 	align-items: center;

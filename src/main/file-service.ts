@@ -29,12 +29,33 @@ export interface InsidePath {
 	path: string;
 }
 
+/**
+ * What the Files pane reads of a session's folder: the folder on this machine (FileService), or on the session's SSH
+ * server or WSL distro (RemoteFiles, remote-files.ts), where `full` paths are the machine's own.
+ */
+export interface SessionFiles {
+	/** The folder as the pane names it. */
+	readonly folder: string;
+	readonly watching: boolean;
+	follow(): void;
+	unfollow(): void;
+	moved(): void;
+	/** Trust boundary: a path a window or Diffra names, inside the folder; throws otherwise. */
+	resolve(input: string): InsidePath;
+	/** A file to show, inside the folder. */
+	file(input: string): InsidePath;
+	list(path: string): Promise<FolderListing>;
+	read(input: string, head: boolean): Promise<FileView>;
+	search(query: string): Promise<string[]>;
+	dispose(): void;
+}
+
 /** What the viewer makes of a file, from its name, size and first bytes. */
 export type PreviewKind = "image" | "pdf" | "binary" | "large" | "text";
 
-// A folder lists this many entries; a search this many files.
-const MAX_ENTRIES = 2000;
-const SEARCH_LIMIT = 50;
+/** A folder lists this many entries; a search this many files. */
+export const MAX_ENTRIES = 2000;
+export const SEARCH_LIMIT = 50;
 // Text over this size, or with more lines, is too large to preview; its first lines come from this much of it.
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_TEXT_LINES = 10_000;
@@ -58,8 +79,8 @@ const IMAGE_TYPES: Record<string, string> = {
 	svg: "image/svg+xml",
 };
 
-/** One session's files. */
-export class FileService {
+/** One session's files on this machine. */
+export class FileService implements SessionFiles {
 	private readonly options: FileServiceOptions;
 	private readonly watcher: FolderWatcher;
 	private followers = 0;
@@ -138,12 +159,7 @@ export class FileService {
 				outside: kind.outside,
 			});
 		}
-		entries.sort(
-			(a, b) =>
-				Number(b.kind === "folder") - Number(a.kind === "folder") ||
-				a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
-		);
-		return { entries: entries.slice(0, MAX_ENTRIES), more: Math.max(0, entries.length - MAX_ENTRIES) };
+		return folderListing(entries);
 	}
 
 	/** A file for the viewer; `head` reads the first lines of a text file too large to preview. */
@@ -155,33 +171,10 @@ export class FileService {
 		if (!existsSync(named)) return { kind: "missing" };
 		const found = this.file(input);
 		const { size } = await stat(found.full);
-		const probe = await readStart(found.full, BINARY_PROBE_BYTES);
-		switch (previewKind(found.full, size, probe)) {
-			case "image":
-				return {
-					kind: "image",
-					size,
-					mimeType: IMAGE_TYPES[extension(found.full)] ?? "image/png",
-					data: (await readFile(found.full)).toString("base64"),
-				};
-			case "pdf":
-				return { kind: "pdf", size, data: (await readFile(found.full)).toString("base64") };
-			case "binary":
-				return { kind: "binary", size };
-			case "large":
-				if (!head) return { kind: "large", size };
-				return {
-					kind: "text",
-					size,
-					text: firstLines(decode(await readStart(found.full, HEAD_BYTES))),
-					head: true,
-				};
-			case "text": {
-				const text = decode(await readFile(found.full));
-				if (lineCount(text) <= MAX_TEXT_LINES) return { kind: "text", size, text, head: false };
-				return head ? { kind: "text", size, text: firstLines(text), head: true } : { kind: "large", size };
-			}
-		}
+		return fileView(found.full, size, head, {
+			start: (bytes) => readStart(found.full, bytes),
+			whole: () => readFile(found.full),
+		});
 	}
 
 	/** Files whose path contains the query, file name matches first. */
@@ -227,6 +220,40 @@ export function resolveInside(folder: string, input: string): InsidePath {
 	return { full, path: relative(root, full).split(sep).join("/") };
 }
 
+/**
+ * What the viewer shows of a file of `size` bytes named `name`, read through `start` (its first bytes) and `whole`;
+ * `head` reads the first lines of a text file too large to preview.
+ */
+export async function fileView(
+	name: string,
+	size: number,
+	head: boolean,
+	bytes: { start: (count: number) => Promise<Buffer>; whole: () => Promise<Buffer> },
+): Promise<FileView> {
+	const probe = await bytes.start(BINARY_PROBE_BYTES);
+	switch (previewKind(name, size, probe)) {
+		case "image":
+			return {
+				kind: "image",
+				size,
+				mimeType: IMAGE_TYPES[extension(name)] ?? "image/png",
+				data: (await bytes.whole()).toString("base64"),
+			};
+		case "pdf":
+			return { kind: "pdf", size, data: (await bytes.whole()).toString("base64") };
+		case "binary":
+			return { kind: "binary", size };
+		case "large":
+			if (!head) return { kind: "large", size };
+			return { kind: "text", size, text: firstLines(decode(await bytes.start(HEAD_BYTES))), head: true };
+		case "text": {
+			const text = decode(await bytes.whole());
+			if (lineCount(text) <= MAX_TEXT_LINES) return { kind: "text", size, text, head: false };
+			return head ? { kind: "text", size, text: firstLines(text), head: true } : { kind: "large", size };
+		}
+	}
+}
+
 /** What the viewer makes of a file: an image or a PDF to preview, binary, too large, or text. */
 export function previewKind(name: string, size: number, probe: Uint8Array): PreviewKind {
 	const type = extension(name);
@@ -240,6 +267,16 @@ export function previewKind(name: string, size: number, probe: Uint8Array): Prev
 export function opensInDefaultApp(name: string): boolean {
 	const type = extension(name);
 	return type in IMAGE_TYPES || type === "pdf";
+}
+
+/** A folder's entries as the tree lists them: folders first, by name, at most MAX_ENTRIES. */
+export function folderListing(entries: TreeEntry[]): FolderListing {
+	entries.sort(
+		(a, b) =>
+			Number(b.kind === "folder") - Number(a.kind === "folder") ||
+			a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+	);
+	return { entries: entries.slice(0, MAX_ENTRIES), more: Math.max(0, entries.length - MAX_ENTRIES) };
 }
 
 /** The first PREVIEW_LINES lines of a text. */

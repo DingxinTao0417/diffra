@@ -23,9 +23,11 @@ export type ToolRunner = (tool: ToolName, run: ToolRun) => Promise<ToolResult>;
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
-// git never waits for a password in a terminal nobody sees, takes paths literally (a file named `*.ts` is that
-// file), and skips the optional index lock so reading status never blocks the user's own git. gh never prompts.
-const TOOL_ENV: Record<ToolName, Record<string, string>> = {
+/**
+ * git never waits for a password in a terminal nobody sees, takes paths literally (a file named `*.ts` is that
+ * file), and skips the optional index lock so reading status never blocks the user's own git. gh never prompts.
+ */
+export const TOOL_ENV: Record<ToolName, Record<string, string>> = {
 	git: { GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", GIT_OPTIONAL_LOCKS: "0" },
 	gh: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
 };

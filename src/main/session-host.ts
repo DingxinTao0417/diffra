@@ -11,9 +11,11 @@
 // CLI's built-in extensions. What a session's extensions report (load errors, conflicts, errors in their handlers, UI
 // the desktop cannot host) and the MCP tools they registered are read here for the Extensions view. The session tree
 // (labels, moving to another point with a branch summary), the goal (`/goal`, followed through its status line) and
-// loops (`/loop`) go through what the SDK and the CLI's extensions offer hosts.
+// loops (`/loop`) go through what the SDK and the CLI's extensions offer hosts. A session in a workspace on an SSH
+// server or a WSL distro runs its tools, terminal tabs, Files and Changes there (remote-session.ts, remote-tools.ts),
+// untrusted for project resources, with that folder's context files.
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
@@ -81,13 +83,24 @@ import { desktopTools } from "./desktop-tools.ts";
 import { DevServers } from "./dev-servers.ts";
 import { EDITOR_TARGET_VARIABLE, type EditorLaunch, editorShellLine } from "./editor.ts";
 import { FileIndex } from "./file-index.ts";
-import { FileService } from "./file-service.ts";
-import type { ChangeForMessage, TreeStatus } from "./git-service.ts";
+import { FileService, type SessionFiles } from "./file-service.ts";
+import { type ChangeForMessage, GitService, type TreeStatus } from "./git-service.ts";
 import { type ImageData, ImageStore } from "./image-store.ts";
+import { machineGitFiles, machineToolRunner } from "./machine-tools.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
 import { closeTab, newPanel, openTab, popPanel, seeTab, showTab, syncTabs, togglePanel } from "./panel.ts";
 import { samePath } from "./paths.ts";
+import { listRemoteFiles, RemoteFiles } from "./remote-files.ts";
+import {
+	REMOTE_OFF,
+	type RemoteTarget,
+	remoteContextFiles,
+	remoteFolderExtension,
+	remoteShell,
+	remoteSpawn,
+} from "./remote-session.ts";
+import { remoteToolDefinitions } from "./remote-tools.ts";
 import { addComment, type NewComment, removeComment, reviewMessage } from "./review.ts";
 import { firstLine } from "./session-catalog.ts";
 import { cacheWarmingState, measureEntries, sessionUsage } from "./session-details.ts";
@@ -135,12 +148,18 @@ export interface SessionHostOptions {
 	 * file index). Unit tests leave it out: no statuses, and a file index of their own.
 	 */
 	files?: FilesSources;
+	/**
+	 * The SSH server or WSL distro a workspace's sessions run on, connected or not; null for this machine. Unit tests
+	 * leave it out: every session is local.
+	 */
+	remote?: (workspaceId: string) => Promise<RemoteTarget | null>;
 }
 
 /** Where the Files pane gets git's statuses and its name search from. */
 export interface FilesSources {
 	treeStatus: (cwd: string) => Promise<TreeStatus | null>;
-	search: (folder: string, query: string, limit: number) => Promise<string[]>;
+	/** `list` lists a remote folder's files in place of a walk of `folder` on this machine. */
+	search: (folder: string, query: string, limit: number, list?: () => Promise<string[]>) => Promise<string[]>;
 }
 
 /**
@@ -226,11 +245,12 @@ export class SessionHost {
 		model: ModelRef | null = null,
 		approval: StartApproval = { tier: null, plan: false },
 	): Promise<string> {
+		const remote = (await this.options.remote?.(workspaceId)) ?? null;
 		// Refused before the session exists, so a refusal leaves none behind.
-		if (approval.tier === "yolo" && !this.options.trusted(cwd)) {
+		if (approval.tier === "yolo" && (remote !== null || !this.options.trusted(cwd))) {
 			throw new Error("Full access is for trusted projects only.");
 		}
-		const id = await this.start(workspaceId, cwd, SessionManager.create(cwd));
+		const id = await this.start(workspaceId, cwd, SessionManager.create(cwd, remote?.sessionDir), remote);
 		if (model) await this.setModel(id, model);
 		if (approval.tier) this.setApprovalMode(id, approval.tier);
 		if (approval.plan) this.setApprovalMode(id, "plan");
@@ -243,8 +263,9 @@ export class SessionHost {
 	}
 
 	/** Opens the session a session manager holds, such as a fork, and returns its id. */
-	adopt(workspaceId: string, sessionManager: SessionManager): Promise<string> {
-		return this.start(workspaceId, sessionManager.getCwd(), sessionManager);
+	async adopt(workspaceId: string, sessionManager: SessionManager): Promise<string> {
+		const remote = (await this.options.remote?.(workspaceId)) ?? null;
+		return this.start(workspaceId, sessionManager.getCwd(), sessionManager, remote);
 	}
 
 	/** Copies an exported session file into a workspace folder's sessions and opens it. */
@@ -349,7 +370,10 @@ export class SessionHost {
 
 	/** Restores the files a turn changed, unless the SDK refuses; paths come back relative to the session's folder. */
 	async undoTurn(id: string, turnId: string): Promise<UndoResult> {
-		const session = this.require(id).session;
+		const hosted = this.require(id);
+		// The SDK restores files on this machine's disk; a remote session records no turns to undo (v1).
+		if (hosted.remote) throw new Error("Undo works on this machine only.");
+		const session = hosted.session;
 		const result = await session.undoTurn(turnId);
 		if (result.kind === "undone") return { kind: "undone" };
 		const cwd = session.sessionManager.getCwd();
@@ -565,7 +589,8 @@ export class SessionHost {
 		return {
 			id,
 			title,
-			cwd,
+			// A remote session's folder is on its machine; `cwd` is the local folder that stands for it.
+			cwd: hosted.remote?.paths.remoteCwd ?? cwd,
 			file: file ?? null,
 			...measureEntries(session.sessionManager.getEntries()),
 			cacheWarming: { mode: session.settingsManager.getCacheWarmingMode(), state: cacheWarmingState(session) },
@@ -681,8 +706,19 @@ export class SessionHost {
 	}
 
 	/** A session's files, for the Files pane: its folder's tree, reading a file, search, the folder's watcher. */
-	files(id: string): FileService {
+	files(id: string): SessionFiles {
 		return this.require(id).files;
+	}
+
+	/** The machine a session runs on besides this one; null for a session on this machine. */
+	remote(id: string): RemoteTarget | null {
+		return this.require(id).remote;
+	}
+
+	/** git for a remote session's Changes pane, with the remote folder it runs in; null for a session on this machine. */
+	remoteGit(id: string): { git: GitService; cwd: string } | null {
+		const hosted = this.require(id);
+		return hosted.git && hosted.remote && { git: hosted.git, cwd: hosted.remote.paths.remoteCwd };
 	}
 
 	/** The stream of the changes on disk in a session's folder. */
@@ -746,7 +782,8 @@ export class SessionHost {
 	/** Opens a terminal tab in the session's folder, with a shell or the session's own, and shows it. */
 	openTerminal(id: string, shell: ShellKind | null): string {
 		const hosted = this.require(id);
-		const tab = hosted.terminals.open(shell, "user");
+		// The shell windows ask for is this machine's (PowerShell on Windows); a remote session has its machine's only.
+		const tab = hosted.terminals.open(hosted.remote ? null : shell, "user");
 		hosted.showTerminalTab(tab.id);
 		return tab.id;
 	}
@@ -850,13 +887,25 @@ export class SessionHost {
 		await Promise.all(sessions.map((session) => session.dispose()));
 	}
 
-	private async start(workspaceId: string, cwd: string, sessionManager: SessionManager): Promise<string> {
-		const runtime = await createAgentSessionRuntime(this.createRuntime, {
+	private async start(
+		workspaceId: string,
+		cwd: string,
+		sessionManager: SessionManager,
+		remote: RemoteTarget | null,
+	): Promise<string> {
+		const runtime = await createAgentSessionRuntime(this.runtimeFactory(remote), {
 			cwd,
 			agentDir: getAgentDir(),
 			sessionManager,
 		});
-		const session = new HostedSession(workspaceId, runtime, this.options, (from, to) => {
+		// The terminal tabs name the machine's shell; a machine that cannot be reached now gets sh's name.
+		const shell = remote
+			? await remote.machine.facts().then(
+					(facts) => facts.shell,
+					() => "sh",
+				)
+			: null;
+		const session = new HostedSession(workspaceId, runtime, this.options, remote, shell, (from, to) => {
 			this.sessions.delete(from);
 			this.sessions.set(to, session);
 			this.options.onMoved?.(from, to);
@@ -874,14 +923,44 @@ export class SessionHost {
 		return session;
 	}
 
-	// Called for the first session of a runtime and again when the SDK replaces it (new, fork, switch, import).
-	private readonly createRuntime: CreateAgentSessionRuntimeFactory = async ({
-		cwd,
-		agentDir,
-		sessionManager,
-		sessionStartEvent,
-	}) => {
-		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: this.options.trusted(cwd) });
+	// Called for the first session of a runtime and again when the SDK replaces it (new, fork, switch, import). A
+	// remote session's tools act on its machine (they replace the built-in ones by name; PowerShell is this machine's
+	// own), its context files are the remote folder's, and the extensions that act on this machine stay off.
+	private runtimeFactory(remote: RemoteTarget | null): CreateAgentSessionRuntimeFactory {
+		return async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
+			const context = remote && (await this.remoteContext(remote));
+			const created = await this.createRuntime(
+				{ cwd, agentDir, sessionManager, sessionStartEvent },
+				remote && {
+					target: remote,
+					files: context?.kind === "read" ? context.files : [],
+				},
+			);
+			if (context?.kind !== "failed") return created;
+			const message = this.options.t("remote.contextUnread", { name: remote?.name ?? "", error: context.error });
+			return { ...created, diagnostics: [...created.diagnostics, { type: "warning", message }] };
+		};
+	}
+
+	// The remote folder's context files; a machine that cannot be reached leaves them out and the session says so.
+	private async remoteContext(
+		remote: RemoteTarget,
+	): Promise<{ kind: "read"; files: Array<{ path: string; content: string }> } | { kind: "failed"; error: string }> {
+		try {
+			return { kind: "read", files: await remoteContextFiles(remote.machine, remote.paths.remoteCwd) };
+		} catch (error) {
+			return { kind: "failed", error: error instanceof Error ? error.message : String(error) };
+		}
+	}
+
+	private async createRuntime(
+		{ cwd, agentDir, sessionManager, sessionStartEvent }: Parameters<CreateAgentSessionRuntimeFactory>[0],
+		remote: { target: RemoteTarget; files: Array<{ path: string; content: string }> } | null,
+	): ReturnType<CreateAgentSessionRuntimeFactory> {
+		// Remote sessions are untrusted for project resources: the SDK would read them from this machine's disk.
+		const settingsManager = SettingsManager.create(cwd, agentDir, {
+			projectTrusted: remote === null && this.options.trusted(cwd),
+		});
 		const modelRuntimeSignal = AbortSignal.timeout(15_000);
 		// Extra providers go in before the session's extensions add theirs: every credential check the runtime
 		// runs from then on includes them, and none started earlier can overwrite them.
@@ -900,15 +979,41 @@ export class SessionHost {
 			settingsManager,
 			modelRuntime,
 			modelRuntimeSignal,
-			resourceLoaderOptions: { extensionFactories: this.extensionFactories },
+			resourceLoaderOptions: remote
+				? {
+						extensionFactories: [...this.extensionFactories, remoteFolderExtension(remote.target.paths)],
+						disabledBuiltinExtensions: REMOTE_OFF,
+						// The user's own AGENTS.md in the agent folder stays; the local folders' are the stand-in's.
+						agentsFilesOverride: ({ agentsFiles }) => ({
+							agentsFiles: [
+								...agentsFiles.filter((file) => samePath(agentDir)(dirname(file.path))),
+								...remote.files,
+							],
+						}),
+					}
+				: { extensionFactories: this.extensionFactories },
 		});
-		const created = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent });
+		const created = await createAgentSessionFromServices({
+			services,
+			sessionManager,
+			sessionStartEvent,
+			...(remote
+				? {
+						customTools: remoteToolDefinitions({
+							machine: remote.target.machine,
+							paths: remote.target.paths,
+							name: remote.target.name,
+						}),
+						excludeTools: ["powershell"],
+					}
+				: {}),
+		});
 		const extensionErrors = services.resourceLoader.getExtensions().errors.map(({ path, error }) => ({
 			type: "error" as const,
 			message: `Failed to load extension "${path}": ${error}`,
 		}));
 		return { ...created, services, diagnostics: [...services.diagnostics, ...extensionErrors] };
-	};
+	}
 }
 
 /**
@@ -940,7 +1045,10 @@ class HostedSession {
 	// The output streams of terminal tabs windows follow, by tab id.
 	private terminalOutputs = new Map<string, Stream<"terminal">>();
 	// The Files pane's folder and its watcher stay with the runtime and follow its folder.
-	readonly files: FileService;
+	readonly files: SessionFiles;
+	// The SSH server or WSL distro the session runs on, and git there for its Changes pane; null on this machine.
+	readonly remote: RemoteTarget | null;
+	readonly git: GitService | null;
 	// The folder's changes while windows follow them, and the files open in tabs, which belong to the session.
 	private filesChanges: Stream<"files"> | undefined;
 	private filesState: FilesState = { open: [] };
@@ -977,16 +1085,19 @@ class HostedSession {
 		workspaceId: string,
 		runtime: AgentSessionRuntime,
 		options: SessionHostOptions,
+		remote: RemoteTarget | null,
+		shell: string | null,
 		onMoved: (from: string, to: string) => void,
 	) {
 		this.workspaceId = workspaceId;
 		this.runtime = runtime;
 		this.options = options;
+		this.remote = remote;
 		this.onMoved = onMoved;
 		this.id = runtime.session.sessionId;
 		this.images = this.createImages();
 		this.mapper = this.createMapper();
-		this.subagents = new SubagentLogs(this.id, this.session.sessionManager.getCwd());
+		this.subagents = new SubagentLogs(this.id, this.shownCwd());
 		this.decisions = new DecisionQueue((change) => {
 			this.publish(change);
 			this.options.onChange();
@@ -998,9 +1109,14 @@ class HostedSession {
 			this.options.onDecision(this.id, decision);
 		});
 		this.terminals = new TerminalService({
-			cwd: () => this.session.sessionManager.getCwd(),
-			shells: () => findShells(process.platform, this.session.settingsManager.getShellPath()),
-			spawn: options.spawnPty ?? spawnPty,
+			cwd: () => remote?.paths.remoteCwd ?? this.session.sessionManager.getCwd(),
+			shells: () =>
+				remote
+					? [remoteShell(shell ?? "sh")]
+					: findShells(process.platform, this.session.settingsManager.getShellPath()),
+			spawn: remote
+				? remoteSpawn(remote.machine, (error) => (error instanceof Error ? error.message : String(error)))
+				: (options.spawnPty ?? spawnPty),
 			env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", ...options.terminalEnv },
 			t: options.t,
 			readCommand: (commandId) => this.session.readBackgroundOutput(commandId),
@@ -1043,12 +1159,25 @@ class HostedSession {
 			},
 		});
 		const sources = options.files ?? unitTestFiles();
-		this.files = new FileService({
-			cwd: () => this.session.sessionManager.getCwd(),
-			treeStatus: sources.treeStatus,
-			search: sources.search,
-			onChange: (change) => this.filesChanges?.publish(change),
-		});
+		this.git =
+			remote && new GitService(machineToolRunner(remote.machine, remote.name), machineGitFiles(remote.machine));
+		this.files = remote
+			? new RemoteFiles({
+					machine: remote.machine,
+					folder: remote.paths.remoteCwd,
+					treeStatus: () => this.git?.treeStatus(remote.paths.remoteCwd) ?? Promise.resolve(null),
+					// Kept under the stand-in folder, which names this machine's folder in the file index's cache.
+					search: (query, limit) =>
+						sources.search(remote.paths.localCwd, query, limit, () =>
+							listRemoteFiles(remote.machine, remote.paths.remoteCwd),
+						),
+				})
+			: new FileService({
+					cwd: () => this.session.sessionManager.getCwd(),
+					treeStatus: sources.treeStatus,
+					search: sources.search,
+					onChange: (change) => this.filesChanges?.publish(change),
+				});
 		this.snapshot = this.read();
 		this.title = this.titleFromSession();
 		this.stream = new Stream("session", this.id, () => this.snapshot);
@@ -1083,9 +1212,12 @@ class HostedSession {
 		};
 	}
 
-	/** Whether the session's folder is trusted: it loads the project's resources, and Full access is allowed. */
+	/**
+	 * Whether the session's folder is trusted: it loads the project's resources, and Full access is allowed. A remote
+	 * session's never is: the SDK would read its project resources from this machine's disk.
+	 */
 	trusted(): boolean {
-		return this.options.trusted(this.session.sessionManager.getCwd());
+		return this.remote === null && this.options.trusted(this.session.sessionManager.getCwd());
 	}
 
 	/** Subscribes to the current SDK session and binds the desktop's extension UI to it. */
@@ -1554,7 +1686,7 @@ class HostedSession {
 			this.id = id;
 			this.images = this.createImages();
 			this.mapper = this.createMapper();
-			this.subagents = new SubagentLogs(id, this.session.sessionManager.getCwd());
+			this.subagents = new SubagentLogs(id, this.shownCwd());
 			this.comments = [];
 			this.terminalOutputs = new Map();
 			this.filesChanges = undefined;
@@ -1658,10 +1790,15 @@ class HostedSession {
 		this.problems = [...this.problems, problem].slice(-PROBLEM_LIMIT);
 	}
 
+	// The folder the transcript names paths from: the remote folder for a remote session, whose tools take its paths.
+	private shownCwd(): string {
+		return this.remote?.paths.remoteCwd ?? this.session.sessionManager.getCwd();
+	}
+
 	private createMapper(): TranscriptMapper {
 		return new TranscriptMapper({
 			t: this.options.t,
-			cwd: this.session.sessionManager.getCwd(),
+			cwd: this.shownCwd(),
 			images: this.images,
 			lastReply: () => {
 				const branch = this.session.sessionManager.getBranch();
@@ -1886,7 +2023,10 @@ function siteSpec(url: string, site: string): DecisionSpec<"once" | "always" | "
 // Without the app's git service and file index (unit tests): no statuses, and a file index of the session's own.
 function unitTestFiles(): FilesSources {
 	const index = new FileIndex();
-	return { treeStatus: async () => null, search: (folder, query, limit) => index.search(folder, query, limit) };
+	return {
+		treeStatus: async () => null,
+		search: (folder, query, limit, list) => index.search(folder, query, limit, list),
+	};
 }
 
 // The end of a background command's output, as much as the output view keeps.

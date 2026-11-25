@@ -494,3 +494,37 @@
 	overflow-wrap: anywhere;
 	user-select: text;
 }
+
+/* Open a folder on a server: the breadcrumbs and the folders. */
+.rfp .field {
+	margin: 0;
+}
+.rfp-machine {
+	align-items: flex-end;
+}
+.rfp-machine .srv-state {
+	padding-bottom: 10px;
+}
+.rfp-crumbs {
+	gap: 4px;
+	align-items: center;
+}
+.rfp-list {
+	height: 280px;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+.rfp-row {
+	width: 100%;
+	gap: 8px;
+	border: 0;
+	background: none;
+	color: var(--text);
+	text-align: left;
+	cursor: pointer;
+}
+.rfp-row:hover {
+	background: var(--hover);
+}

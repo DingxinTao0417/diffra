@@ -22,7 +22,6 @@ export const PAGE_LABELS: Record<SettingsPage, StringKey> = {
 	worktrees: "settings.worktrees",
 	instructions: "settings.instructions",
 	hooks: "settings.hooks",
-	servers: "settings.servers",
 	about: "settings.about",
 	report: "settings.report",
 };
@@ -56,10 +55,6 @@ const GROUPS: ReadonlyArray<{
 			{ page: "instructions", label: "settings.instructions" },
 			{ page: "hooks", label: "settings.hooks" },
 		],
-	},
-	{
-		label: "settings.groupConnect",
-		pages: [{ page: "servers", label: "settings.servers" }],
 	},
 	{
 		label: "settings.groupDiffra",

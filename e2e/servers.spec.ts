@@ -1,4 +1,5 @@
-// Settings › SSH servers end to end, against an SSH server inside this test process (src/main/ssh-test-server.ts:
+// The SSH view end to end (the sidebar's SSH row; it was Settings › SSH servers), against an SSH server inside this
+// test process (src/main/ssh-test-server.ts:
 // 127.0.0.1, a host key made for the test, exec through this machine's POSIX shell, SFTP from a test folder). The
 // app's home folder is the test's (`dir/home`), so `~/.ssh` is the test's: its config, known_hosts and a key made
 // here; the app gets no ssh agent and the test entry's wsl.exe fails as on a Windows without WSL. Nothing reaches a
@@ -9,7 +10,6 @@ import { expect, type Page, test } from "@playwright/test";
 import { startTestServer, type TestServer, testKeyPair } from "../src/main/ssh-test-server.ts";
 import { type Launched, launch, openedPaths, sidebar } from "./helpers.ts";
 
-const nav = (page: Page) => page.getByRole("navigation", { name: "Settings" });
 const servers = (page: Page) => page.getByRole("region", { name: "Servers" });
 const row = (page: Page, name: string) => servers(page).locator(".srv-row").filter({ hasText: name });
 
@@ -35,12 +35,27 @@ test.afterEach(async () => {
 });
 
 async function openServersPage(page: Page) {
+	await sidebar(page).getByRole("button", { name: "SSH", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "SSH servers", level: 1 })).toBeVisible();
+}
+
+test("the sidebar's SSH row opens the server view, marked while it shows; Settings has no SSH entry", async () => {
+	const { page, errors } = app;
+	const row = sidebar(page).getByRole("button", { name: "SSH", exact: true });
+	// Right under Extensions, in the same group as New session.
+	await expect(row.locator("xpath=preceding-sibling::button[1]")).toHaveText("Extensions");
+	await row.click();
+	await expect(page.getByRole("heading", { name: "SSH servers", level: 1 })).toBeVisible();
+	await expect(row).toHaveAttribute("aria-current", "page");
 	await sidebar(page)
 		.getByRole("button", { name: /^Settings/ })
 		.click();
-	await nav(page).getByRole("button", { name: "SSH servers", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "SSH servers", level: 1 })).toBeVisible();
-}
+	const nav = page.getByRole("navigation", { name: "Settings" });
+	await expect(nav.getByRole("button", { name: "General", exact: true })).toBeVisible();
+	await expect(nav.getByRole("button", { name: "SSH servers", exact: true })).toHaveCount(0);
+	await expect(nav.getByText("Connections")).toHaveCount(0);
+	expect(errors).toEqual([]);
+});
 
 test("the empty page, WSL not installed, and the SSH config opened or made after asking", async () => {
 	const { page, app: electron, errors } = app;

@@ -59,6 +59,29 @@ describe("DesktopStore", () => {
 		expect(DesktopStore.open(file).state.servers).toEqual(servers);
 	});
 
+	it("reads workspaces from before remote ones as this machine's, and keeps a remote workspace's machine", () => {
+		const local = { id: "w1", folder: join(dir, "project") };
+		writeFileSync(
+			file,
+			JSON.stringify({ version: 3, settings: { language: "en" }, workspaces: [local], sessions: {} }),
+		);
+		const store = DesktopStore.open(file);
+		expect(store.opening).toEqual({ kind: "loaded" });
+		expect(store.state.workspaces).toEqual([local]);
+		const remote = {
+			id: "w2",
+			folder: join(dir, "remote", "s1", "srv", "app"),
+			remote: { machine: { kind: "ssh", serverId: "s1" }, path: "/srv/app" },
+		} as const;
+		const distro = {
+			id: "w3",
+			folder: join(dir, "remote", "wsl-Ubuntu", "home", "u"),
+			remote: { machine: { kind: "wsl", distro: "Ubuntu" }, path: "/home/u" },
+		} as const;
+		store.update((state) => ({ ...state, workspaces: [local, remote, distro] }));
+		expect(DesktopStore.open(file).state.workspaces).toEqual([local, remote, distro]);
+	});
+
 	it("keeps the settings pages' desktop settings, and a file without them reads them as unset", () => {
 		const store = DesktopStore.open(file);
 		store.update((state) => ({

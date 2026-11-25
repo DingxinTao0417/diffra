@@ -2,7 +2,7 @@
 // the Changes pane, the sessions' terminal tabs, the browser's profile, the Files pane's editor and file manager,
 // the settings pages (with Hooks), the Extensions view, the app shell (tray,
 // closing the last window, start at login, the question before quitting, notifications), the first-run setup,
-// problem reports, updates, the SSH servers and WSL distros, IPC, menu and windows.
+// problem reports, updates, the SSH servers and WSL distros with the workspaces on them, IPC, menu and windows.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -41,6 +41,7 @@ import type { AppCommand, DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
 import type { FolderChoice } from "../shared/onboarding.ts";
 import type { PanelState } from "../shared/panes.ts";
+import { machineId as machineIdOf, type WorkspaceMachine } from "../shared/servers.ts";
 import type { SettingsFile, SettingsPage } from "../shared/settings.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { type AboutInfo, parseChangelog } from "../shared/support.ts";
@@ -78,6 +79,9 @@ import { Permissions } from "./permission-settings.ts";
 import { ProblemReports, type ReportUploader } from "./problem-reports.ts";
 import { ProjectTrust } from "./project-trust.ts";
 import { type ConfirmQuit, QuitGuard, quitDialog } from "./quitting.ts";
+import { listRemoteFiles } from "./remote-files.ts";
+import { machineRoot, makeLocalFolder, RemotePaths, remoteSessionDir } from "./remote-paths.ts";
+import type { RemoteTarget } from "./remote-session.ts";
 import { createDispatcher } from "./requests.ts";
 import { defaultAgent, Servers } from "./servers.ts";
 import { SessionCatalog } from "./session-catalog.ts";
@@ -85,7 +89,7 @@ import { type RunEnd, SessionHost } from "./session-host.ts";
 import { previewImport, SessionDirectory } from "./sessions.ts";
 import { loginShellPath } from "./shell-path.ts";
 import { SignIns } from "./sign-in.ts";
-import { DesktopStore } from "./store.ts";
+import { DesktopStore, type StoredWorkspace } from "./store.ts";
 import { Stream } from "./streams.ts";
 import { readSubagentFiles } from "./subagent-files.ts";
 import { spawnPty } from "./terminal-service.ts";
@@ -109,6 +113,7 @@ import {
 	removeSite,
 	removeWorkspace,
 	requireWorkspace,
+	saveRemoteWorkspace,
 	saveWorkspace,
 	setDefaultFolder,
 	setWorkspaceFlags,
@@ -331,6 +336,9 @@ function start(options: AppOptions): void {
 			Menu.setApplicationMenu(buildMenu(language, platform, menuActions));
 
 			const agentDir = getAgentDir();
+			// The local folders that stand for remote workspaces' folders, and where their sessions are kept.
+			const remoteRoot = join(app.getPath("userData"), "remote");
+			const remoteSessions = (machine: WorkspaceMachine) => remoteSessionDir(join(agentDir, "sessions"), machine);
 			const trust = new ProjectTrust(agentDir);
 			const settings = new ModelSettings(agentDir);
 			const permissions = new Permissions(agentDir);
@@ -396,8 +404,9 @@ function start(options: AppOptions): void {
 					}),
 				files: {
 					treeStatus: (cwd) => git.treeStatus(cwd),
-					search: (folder, query, limit) => files.search(folder, query, limit),
+					search: (folder, query, limit, list) => files.search(folder, query, limit, list),
 				},
+				remote: (workspaceId) => remoteTarget(requireWorkspace(store, workspaceId)),
 			});
 			// Settings live in a file each session reads once; after a change every session reads it again.
 			const settingsChanged = async () => {
@@ -424,6 +433,10 @@ function start(options: AppOptions): void {
 				files,
 				trash: options.trash ?? ((path) => shell.trashItem(path)),
 				defaultName: () => t("workspace.default"),
+				sessionDir: (workspace) => workspace.remote && remoteSessions(workspace.remote.machine),
+				standIn: (workspace) => {
+					if (workspace.remote) standIn(workspace.remote.machine, workspace.remote.path);
+				},
 				onChange: () => publish(),
 			});
 			const extensions = new Extensions({
@@ -452,6 +465,41 @@ function start(options: AppOptions): void {
 				onChange: () => serversStream.publish(servers.view()),
 			});
 			const serversStream = new Stream("servers", null, () => servers.view());
+			// The local folder that stands for a remote folder, made when it is missing.
+			const standIn = (machine: WorkspaceMachine, path: string) =>
+				makeLocalFolder(machineRoot(remoteRoot, machine), path, process.platform);
+			// The machine a remote workspace's sessions run on, connected or not; null for a workspace on this machine.
+			const remoteTarget = async (workspace: StoredWorkspace): Promise<RemoteTarget | null> => {
+				if (!workspace.remote) return null;
+				const { machine, path } = workspace.remote;
+				const id = machineIdOf(machine);
+				await servers.ready(id);
+				return {
+					machine: servers.handle(id),
+					machineId: id,
+					name: servers.name(id),
+					paths: new RemotePaths(machineRoot(remoteRoot, machine), path),
+					sessionDir: remoteSessions(machine),
+				};
+			};
+			// The remote workspace whose local stand-in a settings page or the trust question names, if it is one.
+			const remoteAt = (folder: string) => {
+				const same = samePath(folder);
+				return store.state.workspaces.find((workspace) => workspace.remote && same(workspace.folder));
+			};
+			// Refuses what opens or changes a remote workspace's folder on this machine (its stand-in is empty).
+			const localOnly = (workspace: StoredWorkspace | undefined) => {
+				if (workspace?.remote) throw new Error(t("remote.localOnly"));
+			};
+			// The session's git: the app's for a session on this machine, its machine's for an open remote one; a remote
+			// session's stand-in folder is never read with this machine's git.
+			const sessionGit = (sessionId: string) => {
+				const remote = host.isOpen(sessionId) ? host.remoteGit(sessionId) : null;
+				if (remote) return remote;
+				localOnly(sessionWorkspace(sessionId));
+				return { git, cwd: directory.cwd(sessionId) };
+			};
+			const sessionWorkspace = (sessionId: string) => requireWorkspace(store, directory.workspaceOf(sessionId));
 			const workspacesStream = new Stream("workspaces", null, () => directory.snapshot());
 			const publish = () => {
 				workspacesStream.publish(directory.snapshot());
@@ -571,13 +619,16 @@ function start(options: AppOptions): void {
 			});
 			// Only the file this window picked may be imported.
 			const pickedImports = new WeakMap<BrowserWindow, string>();
-			// Trust boundary: the settings pages name a project folder, which must be a workspace's folder or worktree.
+			// Trust boundary: the settings pages name a project folder, which must be a workspace's folder or worktree on
+			// this machine (a remote workspace's local stand-in holds nothing to read or write).
 			const requireLocation = (folder: string) => {
 				if (!isWorkspaceLocation(store, folder)) throw new Error(`${folder} is not a workspace folder.`);
+				localOnly(remoteAt(folder));
 			};
-			// The project a settings page names, with what trust says about it.
+			// The project a settings page names, with what trust says about it. A remote workspace's local stand-in is
+			// none: its project settings are on its machine, which its sessions never read.
 			const projectOf = (folder: string | null): ProjectContext | null => {
-				if (folder === null) return null;
+				if (folder === null || remoteAt(folder)) return null;
 				requireLocation(folder);
 				return { folder, trusted: trust.trusted(folder), decided: trust.decided(folder) };
 			};
@@ -679,7 +730,10 @@ function start(options: AppOptions): void {
 					// The projects: the default workspace is no folder to set up, and archived ones are put away.
 					const workspaces = store.state.workspaces.filter(
 						(workspace) =>
-							!workspace.default && workspace.archivedAt === undefined && existsSync(workspace.folder),
+							!workspace.default &&
+							!workspace.remote &&
+							workspace.archivedAt === undefined &&
+							existsSync(workspace.folder),
 					);
 					const choices: Array<Omit<FolderChoice, "branch">> = [
 						...workspaces.map((workspace) => ({
@@ -752,6 +806,23 @@ function start(options: AppOptions): void {
 					await directory.refresh();
 					return toWorkspace(workspace, t("workspace.default"));
 				},
+				"workspace.createRemote": async ({ machineId, path, name, icon, color }) => {
+					await servers.ready(machineId);
+					const machine: WorkspaceMachine = machineId.startsWith("wsl:")
+						? { kind: "wsl", distro: machineId.slice(4) }
+						: { kind: "ssh", serverId: machineId };
+					// Trust boundary: the folder comes from the renderer; it must be a folder there (connecting if needed).
+					const remote = servers.machine(machineId);
+					const folder = await remote.realPath(path);
+					if ((await remote.stat(folder))?.kind !== "directory") throw new Error(`${folder} is not a folder.`);
+					const workspace = saveRemoteWorkspace(store, machine, folder, standIn(machine, folder), {
+						name,
+						icon,
+						color,
+					});
+					await directory.refresh();
+					return toWorkspace(workspace, t("workspace.default"));
+				},
 				"workspace.update": ({ workspaceId, name, icon, color }) => {
 					updateWorkspace(store, workspaceId, { name, icon, color });
 					publish();
@@ -768,7 +839,9 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"workspace.reveal": ({ workspaceId }) => {
-					reveal(requireWorkspace(store, workspaceId).folder);
+					const workspace = requireWorkspace(store, workspaceId);
+					localOnly(workspace);
+					reveal(workspace.folder);
 					return null;
 				},
 				"workspace.setDefaultFolder": async ({ folder }) => {
@@ -778,24 +851,38 @@ function start(options: AppOptions): void {
 					await directory.refresh();
 					return null;
 				},
-				"workspace.git": ({ workspaceId }) => readWorkspaceGit(requireWorkspace(store, workspaceId).folder),
+				// A remote workspace's sessions run in its folder: no branch to switch or worktree to pick before one starts.
+				"workspace.git": ({ workspaceId }) => {
+					const workspace = requireWorkspace(store, workspaceId);
+					return workspace.remote
+						? { branch: null, branches: [], worktrees: [] }
+						: readWorkspaceGit(workspace.folder);
+				},
 				"workspace.commands": ({ workspaceId }) =>
 					extensions.commands(projectOf(requireWorkspace(store, workspaceId).folder)),
 				"workspace.switchBranch": async ({ workspaceId, branch }) => {
-					const { folder } = requireWorkspace(store, workspaceId);
+					const workspace = requireWorkspace(store, workspaceId);
+					localOnly(workspace);
+					const { folder } = workspace;
 					await switchBranch(folder, branch);
 					return readWorkspaceGit(folder);
 				},
 				"workspace.createBranch": async ({ workspaceId, name }) => {
-					const { folder } = requireWorkspace(store, workspaceId);
+					const workspace = requireWorkspace(store, workspaceId);
+					localOnly(workspace);
+					const { folder } = workspace;
 					await createBranch(folder, name);
 					return readWorkspaceGit(folder);
 				},
+				// A remote workspace has no project resources here to trust.
 				"workspace.untrusted": () =>
 					store.state.workspaces
-						.filter((workspace) => existsSync(workspace.folder) && !trust.trusted(workspace.folder))
+						.filter(
+							(workspace) =>
+								!workspace.remote && existsSync(workspace.folder) && !trust.trusted(workspace.folder),
+						)
 						.map(({ id }) => id),
-				"trust.check": ({ folder }) => trust.prompt(folder),
+				"trust.check": ({ folder }) => (remoteAt(folder) ? null : trust.prompt(folder)),
 				"trust.decide": ({ folder, choice }) => {
 					trust.decide(folder, choice);
 					return null;
@@ -866,6 +953,7 @@ function start(options: AppOptions): void {
 				},
 				"session.details": ({ sessionId }) => directory.details(sessionId),
 				"session.openFolder": async ({ sessionId }) => {
+					localOnly(sessionWorkspace(sessionId));
 					const error = await openPath(directory.cwd(sessionId));
 					if (error) throw new Error(error);
 					return null;
@@ -933,7 +1021,10 @@ function start(options: AppOptions): void {
 				"session.forkPoints": ({ sessionId }) => directory.forkPoints(sessionId),
 				"session.fork": ({ sessionId, entryId, position }) => directory.fork(sessionId, entryId, position),
 				"session.commands": ({ sessionId }) => host.commands(sessionId),
-				"session.branch": async ({ sessionId }) => (await readWorkspaceGit(directory.cwd(sessionId))).branch,
+				"session.branch": async ({ sessionId }) => {
+					const { git: service, cwd } = sessionGit(sessionId);
+					return service === git ? (await readWorkspaceGit(cwd)).branch : service.branch(cwd);
+				},
 				"session.stopCommand": ({ sessionId, commandId }) => {
 					host.stopCommand(sessionId, commandId);
 					return null;
@@ -1131,66 +1222,91 @@ function start(options: AppOptions): void {
 					await clearBrowsingData();
 					return null;
 				},
-				"git.read": ({ sessionId, scope }) =>
-					git.read(directory.cwd(sessionId), scope, host.lastTurnFiles(sessionId)),
-				"git.diff": ({ sessionId, scope, path }) => git.diff(directory.cwd(sessionId), scope, path),
+				"git.read": ({ sessionId, scope }) => {
+					const { git: service, cwd } = sessionGit(sessionId);
+					return service.read(cwd, scope, host.lastTurnFiles(sessionId));
+				},
+				"git.diff": ({ sessionId, scope, path }) => {
+					const { git: service, cwd } = sessionGit(sessionId);
+					return service.diff(cwd, scope, path);
+				},
 				"git.stage": async ({ sessionId, path, hunk }) => {
-					await git.stage(directory.cwd(sessionId), path, hunk);
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.stage(cwd, path, hunk);
 					return null;
 				},
 				"git.unstage": async ({ sessionId, path, hunk }) => {
-					await git.unstage(directory.cwd(sessionId), path, hunk);
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.unstage(cwd, path, hunk);
 					return null;
 				},
 				"git.revert": async ({ sessionId, scope, path, hunk }) => {
-					await git.revert(directory.cwd(sessionId), scope, path, hunk);
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.revert(cwd, scope, path, hunk);
 					return null;
 				},
 				"git.stageAll": async ({ sessionId, scope }) => {
-					await git.stageAll(directory.cwd(sessionId), scope, host.lastTurnFiles(sessionId));
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.stageAll(cwd, scope, host.lastTurnFiles(sessionId));
 					return null;
 				},
 				"git.unstageAll": async ({ sessionId }) => {
-					await git.unstageAll(directory.cwd(sessionId));
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.unstageAll(cwd);
 					return null;
 				},
 				"git.revertAll": async ({ sessionId, scope }) => {
-					await git.revertAll(directory.cwd(sessionId), scope, host.lastTurnFiles(sessionId));
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.revertAll(cwd, scope, host.lastTurnFiles(sessionId));
 					return null;
 				},
-				"git.commits": ({ sessionId }) => git.commits(directory.cwd(sessionId)),
-				"git.draftMessage": async ({ sessionId, includeUnstaged }) =>
-					host.draftCommitMessage(
-						sessionId,
-						await git.changeForMessage(directory.cwd(sessionId), includeUnstaged),
-					),
-				"git.commit": ({ sessionId, message, includeUnstaged }) =>
-					git.commit(directory.cwd(sessionId), message, includeUnstaged),
-				"git.push": ({ sessionId }) => git.push(directory.cwd(sessionId)),
+				"git.commits": ({ sessionId }) => {
+					const { git: service, cwd } = sessionGit(sessionId);
+					return service.commits(cwd);
+				},
+				"git.draftMessage": async ({ sessionId, includeUnstaged }) => {
+					const { git: service, cwd } = sessionGit(sessionId);
+					return host.draftCommitMessage(sessionId, await service.changeForMessage(cwd, includeUnstaged));
+				},
+				"git.commit": ({ sessionId, message, includeUnstaged }) => {
+					const { git: service, cwd } = sessionGit(sessionId);
+					return service.commit(cwd, message, includeUnstaged);
+				},
+				"git.push": ({ sessionId }) => {
+					const { git: service, cwd } = sessionGit(sessionId);
+					return service.push(cwd);
+				},
+				// Pull requests go through gh on this machine; a remote session's branch has none here (v2).
 				"git.pullRequest": async ({ sessionId }) => {
+					if (sessionWorkspace(sessionId).remote) return null;
 					const root = await git.repository(directory.cwd(sessionId));
 					return root ? readPullRequest(tools, root) : null;
 				},
 				"git.createPullRequest": async ({ sessionId }) => {
+					localOnly(sessionWorkspace(sessionId));
 					const { root, head, base } = await git.pullRequestBranches(directory.cwd(sessionId));
 					if (!head) return { kind: "failed", failure: { kind: "detached" } };
 					return createPullRequest(tools, root, head, base);
 				},
 				"git.mergePullRequest": async ({ sessionId, number, method }) => {
+					localOnly(sessionWorkspace(sessionId));
 					const root = await git.repository(directory.cwd(sessionId));
 					if (!root) return { kind: "failed", failure: { kind: "not-repo" } };
 					return mergePullRequest(tools, root, number, method);
 				},
 				"git.setIdentity": async ({ sessionId, name, email }) => {
-					await git.setIdentity(directory.cwd(sessionId), name, email);
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.setIdentity(cwd, name, email);
 					return null;
 				},
 				"git.addRemote": async ({ sessionId, name, url }) => {
-					await git.addRemote(directory.cwd(sessionId), name, url);
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.addRemote(cwd, name, url);
 					return null;
 				},
 				"git.init": async ({ sessionId }) => {
-					await git.init(directory.cwd(sessionId));
+					const { git: service, cwd } = sessionGit(sessionId);
+					await service.init(cwd);
 					return null;
 				},
 				"files.list": ({ sessionId, path }) => host.files(sessionId).list(path),
@@ -1209,6 +1325,7 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"files.reveal": ({ sessionId, path }) => {
+					localOnly(sessionWorkspace(sessionId));
 					reveal(host.files(sessionId).resolve(path).full);
 					return null;
 				},
@@ -1217,6 +1334,7 @@ function start(options: AppOptions): void {
 					return { command, terminal: editorLaunch(command, "file", null).kind === "terminal" };
 				},
 				"files.openInEditor": async ({ sessionId, path, line, root }) => {
+					localOnly(sessionWorkspace(sessionId));
 					const folder = host.files(sessionId).folder;
 					// Trust boundary: the Changes pane names paths from the repository's root, the Files pane from the folder.
 					const repository = root === "repository" ? await git.repository(folder) : folder;
@@ -1228,6 +1346,7 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"files.openDefault": async ({ sessionId, path }) => {
+					localOnly(sessionWorkspace(sessionId));
 					// Only images and PDFs: the system's app for a source file may run it (Windows Script Host for .js).
 					const target = host.files(sessionId).file(path);
 					if (!opensInDefaultApp(target.full)) throw new Error(`${target.path} is not an image or a PDF.`);
@@ -1235,12 +1354,20 @@ function start(options: AppOptions): void {
 					if (error) throw new Error(error);
 					return null;
 				},
-				"files.complete": ({ scope, query }) => {
-					const folder =
+				// A remote folder's files are listed by its machine, kept under its local stand-in.
+				"files.complete": async ({ scope, query }) => {
+					const workspace =
 						scope.kind === "session"
-							? directory.cwd(scope.sessionId)
-							: requireWorkspace(store, scope.workspaceId).folder;
-					return files.complete(folder, query, COMPLETION_LIMIT);
+							? sessionWorkspace(scope.sessionId)
+							: requireWorkspace(store, scope.workspaceId);
+					const folder = scope.kind === "session" ? directory.cwd(scope.sessionId) : workspace.folder;
+					const remote = await remoteTarget(workspace);
+					return files.complete(
+						folder,
+						query,
+						COMPLETION_LIMIT,
+						remote ? () => listRemoteFiles(remote.machine, remote.paths.remoteCwd) : undefined,
+					);
 				},
 				"models.list": ({ sessionId }) => (sessionId ? host.models(sessionId) : models.models()),
 				"models.refresh": async ({ sessionId }) => {
@@ -1469,8 +1596,10 @@ function start(options: AppOptions): void {
 				"providers.fetchModels": ({ id, api, baseUrl, apiKey }) => models.fetchModels(id, api, baseUrl, apiKey),
 				"search.query": ({ text, workspaceId }) => directory.search(text, workspaceId),
 				"file.reveal": ({ workspaceId, path }) => {
+					const workspace = requireWorkspace(store, workspaceId);
+					localOnly(workspace);
 					// Trust boundary: the path comes from the renderer; it must stay inside the workspace folder.
-					reveal(resolveInside(requireWorkspace(store, workspaceId).folder, path).full);
+					reveal(resolveInside(workspace.folder, path).full);
 					return null;
 				},
 				"servers.refresh": () => servers.refresh(),

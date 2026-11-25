@@ -26,6 +26,7 @@ export function FileViewer({
 	target,
 	version,
 	items,
+	remote,
 	host,
 }: {
 	sessionId: string;
@@ -34,6 +35,8 @@ export function FileViewer({
 	version: number;
 	/** The session's transcript, for the latest turn's edit of the file. */
 	items: TranscriptItem[];
+	/** The file is on the session's server: no file manager or editor of this machine opens it. */
+	remote: boolean;
 	host: PanelHost;
 }) {
 	const t = useT();
@@ -136,27 +139,33 @@ export function FileViewer({
 				>
 					{copied ? t("files.copied") : t("files.copyPath")}
 				</button>
-				<button
-					type="button"
-					className="btn ghost sm"
-					onClick={() => request("files.reveal", { sessionId, path }).catch(host.report)}
-				>
-					{t(window.diffra.platform === "darwin" ? "files.revealFinder" : "files.revealExplorer")}
-				</button>
-				<span className="split">
-					<button type="button" className="btn sm" onClick={() => openInEditor(marked?.start ?? null)}>
-						{t("files.openInEditor")}
-					</button>
-					<button
-						type="button"
-						className="btn sm icon"
-						aria-label={t("files.editorMenu")}
-						aria-haspopup="menu"
-						onClick={(event) => openMenu({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })}
-					>
-						▾
-					</button>
-				</span>
+				{!remote && (
+					<>
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => request("files.reveal", { sessionId, path }).catch(host.report)}
+						>
+							{t(window.diffra.platform === "darwin" ? "files.revealFinder" : "files.revealExplorer")}
+						</button>
+						<span className="split">
+							<button type="button" className="btn sm" onClick={() => openInEditor(marked?.start ?? null)}>
+								{t("files.openInEditor")}
+							</button>
+							<button
+								type="button"
+								className="btn sm icon"
+								aria-label={t("files.editorMenu")}
+								aria-haspopup="menu"
+								onClick={(event) =>
+									openMenu({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })
+								}
+							>
+								▾
+							</button>
+						</span>
+					</>
+				)}
 			</div>
 			{edited && (
 				<output className="note warn row files-note">
@@ -191,7 +200,7 @@ export function FileViewer({
 				scrollTo={target.lines?.start ?? null}
 				seq={target.seq}
 				onMark={mark}
-				onEditor={() => openInEditor(null)}
+				onEditor={remote ? null : () => openInEditor(null)}
 				onHead={() => setHead(true)}
 			/>
 			{menu && (
@@ -243,7 +252,8 @@ function ViewBody({
 	scrollTo: number | null;
 	seq: number;
 	onMark: (line: number, extend: boolean) => void;
-	onEditor: () => void;
+	/** Null where no editor of this machine opens the file. */
+	onEditor: (() => void) | null;
 	onHead: () => void;
 }) {
 	const t = useT();
@@ -266,9 +276,11 @@ function ViewBody({
 				<div className="chg-state">
 					<p className="sm">{t("files.tooLarge")}</p>
 					<div className="row">
-						<button type="button" className="btn sm" onClick={onEditor}>
-							{t("files.openInEditor")}
-						</button>
+						{onEditor && (
+							<button type="button" className="btn sm" onClick={onEditor}>
+								{t("files.openInEditor")}
+							</button>
+						)}
 						<button type="button" className="btn ghost sm" onClick={onHead}>
 							{t("files.showFirst")}
 						</button>

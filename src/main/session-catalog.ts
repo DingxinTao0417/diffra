@@ -14,10 +14,11 @@ export interface CatalogEntry {
 	messageCount: number;
 }
 
-/** A folder sessions run in, with the workspace it belongs to. */
+/** A folder sessions run in, with the workspace it belongs to and the folder its sessions are kept in when not the default. */
 export interface SessionLocation {
 	workspaceId: string;
 	cwd: string;
+	sessionDir?: string;
 }
 
 /** A session that matched a search, with the text around the match when it was in the messages. */
@@ -110,8 +111,8 @@ export class SessionCatalog {
 
 async function listAll(locations: SessionLocation[]): Promise<Array<{ info: SessionInfo; workspaceId: string }>> {
 	const found: Array<{ info: SessionInfo; workspaceId: string }> = [];
-	for (const { workspaceId, cwd } of locations) {
-		for (const info of await SessionManager.list(cwd)) found.push({ info, workspaceId });
+	for (const { workspaceId, cwd, sessionDir } of locations) {
+		for (const info of await SessionManager.list(cwd, sessionDir)) found.push({ info, workspaceId });
 	}
 	return found;
 }

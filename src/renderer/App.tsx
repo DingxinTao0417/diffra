@@ -73,12 +73,14 @@ export function App() {
 }
 
 // A session window's address ends in #session=<id>, a popped-out panel's in #panel=<id>, and a main window opened at
-// a settings page in #settings=<page>; the Extensions and MCP servers pages left Settings for the Extensions view.
+// a settings page in #settings=<page>; the Extensions and MCP servers pages left Settings for the Extensions view, and
+// SSH servers for the SSH view.
 function windowKind(): { kind: "main"; start: View | null } | { kind: "session" | "panel"; sessionId: string } {
 	const settings = /^#settings=(.+)$/.exec(window.location.hash)?.[1];
 	if (settings === "extensions" || settings === "mcp") {
 		return { kind: "main", start: { kind: "extensions", tab: settings === "mcp" ? "mcp" : "packages" } };
 	}
+	if (settings === "servers") return { kind: "main", start: { kind: "servers" } };
 	if (settings) {
 		const page = SETTINGS_PAGES.find((name) => name === settings);
 		return { kind: "main", start: page ? { kind: "settings", page } : null };

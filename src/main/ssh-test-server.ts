@@ -1,10 +1,13 @@
 // An SSH server for the tests, inside the test's own process (ssh2's Server on 127.0.0.1 with a host key made for
 // it): it signs in with the keys, password and keyboard-interactive answers a test gives it, runs exec requests
 // through this machine's POSIX shell (Git Bash's bash on Windows, as the SDK finds it; /bin/sh elsewhere) with the
-// test's folder as home, accepts a pseudoterminal without making one (the shell then reads its input as a pipe),
+// test's folder as home, accepts a pseudoterminal without making one (the shell then reads its input as a pipe; as a
+// terminal's line discipline does, Enter's carriage return becomes a line feed and each line feed of the output a
+// carriage return and a line feed),
 // serves SFTP from the local file system, and forwards TCP for ProxyJump. On Windows the server's paths are Git
-// Bash's (`/c/Users/...`), so exec and SFTP see the same files. Nothing the app ships imports it; no test reaches
-// a real server.
+// Bash's (`/c/Users/...`), so exec and SFTP see the same files, and git, which Git for Windows has print drive paths
+// (`C:/Users/...`), prints them that way too, as a server's git does. Nothing the app ships imports it; no test
+// reaches a real server.
 import { spawn } from "node:child_process";
 import {
 	chmodSync,
@@ -12,19 +15,23 @@ import {
 	fstatSync,
 	lstatSync,
 	mkdirSync,
+	mkdtempSync,
 	openSync,
 	readdirSync,
 	readSync,
 	realpathSync,
 	renameSync,
 	rmdirSync,
+	rmSync,
 	type Stats,
 	statSync,
 	unlinkSync,
+	writeFileSync,
 	writeSync,
 } from "node:fs";
 import { connect } from "node:net";
-import { join, posix, win32 } from "node:path";
+import { tmpdir } from "node:os";
+import { delimiter, join, posix, win32 } from "node:path";
 import { getShellConfig } from "@diffra-ai/cli";
 // ssh2 is CommonJS whose exports Node cannot name for an ES module import: its values come from the default import.
 import ssh2, {
@@ -64,6 +71,22 @@ export interface TestServer {
 }
 
 const STATUS = ssh2.utils.sftp.STATUS_CODE;
+// Git for Windows' git with the paths of rev-parse as Git Bash names them (`/c/...`), as a POSIX server's git does.
+// The shim is first in PATH: it takes itself off before it runs the real git, and keeps git's exit code.
+const GIT_SHIM = [
+	"#!/bin/sh",
+	// biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's own expansion, not a template
+	"PATH=${PATH#*:}",
+	'case "$1" in',
+	"rev-parse)",
+	'  out=$(git "$@") || exit $?',
+	"  printf '%s\\n' \"$out\" | while IFS= read -r line; do",
+	'    case "$line" in [A-Za-z]:/*) cygpath -u "$line" ;; *) printf \'%s\\n\' "$line" ;; esac',
+	"  done ;;",
+	'*) exec git "$@" ;;',
+	"esac",
+	"",
+].join("\n");
 
 /**
  * An ed25519 key pair in OpenSSH's format, its private half encrypted with `passphrase` when given. ssh2 1.17's
@@ -89,6 +112,8 @@ export async function startTestServer(options: TestServerOptions): Promise<TestS
 	const commands: string[] = [];
 	let connections = 0;
 	const home = toPosix(realpathSync(options.home));
+	const shim = process.platform === "win32" ? mkdtempSync(join(tmpdir(), "diffra-ssh-git-")) : null;
+	if (shim) writeFileSync(join(shim, "git"), GIT_SHIM, { mode: 0o755 });
 
 	const server = new ssh2.Server({ hostKeys: [hostPair.private] }, (client) => {
 		connections += 1;
@@ -99,26 +124,46 @@ export async function startTestServer(options: TestServerOptions): Promise<TestS
 		client.on("ready", () => {
 			client.on("session", (acceptSession) => {
 				const session = acceptSession();
-				session.on("pty", (accept) => accept?.());
+				let terminal = false;
+				session.on("pty", (accept) => {
+					terminal = true;
+					accept?.();
+				});
 				session.on("window-change", (accept) => accept?.());
 				session.on("env", (accept) => accept?.());
 				session.on("signal", (accept) => accept?.());
 				session.on("exec", (accept, _reject, info) => {
 					commands.push(info.command);
 					const channel = accept();
+					// PATH as the process has it now (a test may add a program), the git shim first on Windows.
+					const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
 					const child = spawn(shellProgram(), ["-c", info.command], {
 						cwd: options.home,
 						env: {
 							...process.env,
+							[pathKey]: shim ? `${shim}${delimiter}${process.env[pathKey] ?? ""}` : process.env[pathKey],
 							HOME: home,
 							SHELL: process.platform === "win32" ? "/usr/bin/bash" : "/bin/sh",
 						},
 						windowsHide: true,
 					});
-					child.stdout.pipe(channel, { end: false });
-					child.stderr.pipe(channel.stderr, { end: false });
-					channel.on("data", (chunk: Buffer) => child.stdin.write(chunk));
+					if (terminal) {
+						// A terminal's output has one stream, its lines ending in CR LF.
+						const write = (chunk: Buffer) => channel.write(chunk.toString("utf8").replaceAll("\n", "\r\n"));
+						child.stdout.on("data", write);
+						child.stderr.on("data", write);
+					} else {
+						child.stdout.pipe(channel, { end: false });
+						child.stderr.pipe(channel.stderr, { end: false });
+					}
+					channel.on("data", (chunk: Buffer) =>
+						child.stdin.write(terminal ? chunk.toString("utf8").replaceAll("\r", "\n") : chunk),
+					);
 					channel.on("end", () => child.stdin.end());
+					// A connection that ends takes its commands with it, as sshd's do: a shell waiting for input would stay.
+					channel.on("close", () => {
+						if (child.exitCode === null && child.signalCode === null) child.kill();
+					});
 					child.stdin.on("error", () => {});
 					child.on("error", () => {
 						channel.exit(127);
@@ -153,7 +198,10 @@ export async function startTestServer(options: TestServerOptions): Promise<TestS
 		close: () =>
 			new Promise((resolve) => {
 				for (const client of open) client.end();
-				server.close(() => resolve());
+				server.close(() => {
+					if (shim) rmSync(shim, { recursive: true, force: true });
+					resolve();
+				});
 			}),
 	};
 }

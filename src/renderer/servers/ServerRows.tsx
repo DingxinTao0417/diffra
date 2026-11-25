@@ -1,6 +1,6 @@
 // The rows of the machines besides this one: an SSH server (its name, where it is, a state dot, its last error and
-// what Test found, with Test, Connect or Disconnect, Edit and Remove) and a WSL distro (no Edit or Remove: WSL
-// lists them). Settings › SSH servers lists them now; the sidebar will list the same rows.
+// what Test found, with Open a folder…, Test, Connect or Disconnect, Edit and Remove) and a WSL distro (no Edit or
+// Remove: WSL lists them), as the SSH view lists them; and the state dot the sidebar shows on a remote project.
 import { type ReactNode, useState } from "react";
 import type { ConnectionState, DistroView, ServerTest, ServerView } from "../../shared/servers.ts";
 import type { StringKey } from "../../shared/strings.ts";
@@ -23,6 +23,17 @@ export function StateDot({ state }: { state: ConnectionState }) {
 	);
 }
 
+/** A connection state's dot alone, named by its word, for a row with no room for the word. */
+export function ConnectionMark({ state }: { state: ConnectionState }) {
+	const t = useT();
+	const [label, tone] = stateLook(state);
+	return state.kind === "connecting" ? (
+		<span className="spin" role="img" aria-label={t(label)} title={t(label)} />
+	) : (
+		<span className={`dot ${tone}`} role="img" aria-label={t(label)} title={t(label)} />
+	);
+}
+
 function stateLook(state: ConnectionState): [StringKey, string] {
 	switch (state.kind) {
 		case "connected":
@@ -39,11 +50,13 @@ function stateLook(state: ConnectionState): [StringKey, string] {
 /** An SSH server's row. */
 export function ServerRow({
 	server,
+	onOpenFolder,
 	onEdit,
 	onRemove,
 	fail,
 }: {
 	server: ServerView;
+	onOpenFolder: () => void;
 	onEdit: () => void;
 	onRemove: () => void;
 	fail: (failure: unknown) => void;
@@ -62,6 +75,7 @@ export function ServerRow({
 			detail={where ?? ""}
 			state={server.state}
 			lastError={server.lastError}
+			onOpenFolder={onOpenFolder}
 			fail={fail}
 		>
 			<button
@@ -85,7 +99,15 @@ export function ServerRow({
 }
 
 /** A WSL distro's row. */
-export function DistroRow({ distro, fail }: { distro: DistroView; fail: (failure: unknown) => void }) {
+export function DistroRow({
+	distro,
+	onOpenFolder,
+	fail,
+}: {
+	distro: DistroView;
+	onOpenFolder: () => void;
+	fail: (failure: unknown) => void;
+}) {
 	const t = useT();
 	return (
 		<MachineRow
@@ -94,19 +116,21 @@ export function DistroRow({ distro, fail }: { distro: DistroView; fail: (failure
 			detail={t("servers.wslDistro")}
 			state={distro.state}
 			lastError={distro.lastError}
+			onOpenFolder={onOpenFolder}
 			fail={fail}
 		/>
 	);
 }
 
-// What every machine's row has: the dot, the name and where it is, the last error and Test's result, Test and
-// Connect or Disconnect; `children` adds the row's own actions.
+// What every machine's row has: the dot, the name and where it is, the last error and Test's result, Open a
+// folder…, Test and Connect or Disconnect; `children` adds the row's own actions.
 function MachineRow({
 	id,
 	name,
 	detail,
 	state,
 	lastError,
+	onOpenFolder,
 	fail,
 	children,
 }: {
@@ -115,6 +139,7 @@ function MachineRow({
 	detail: string;
 	state: ConnectionState;
 	lastError: string | null;
+	onOpenFolder: () => void;
 	fail: (failure: unknown) => void;
 	children?: ReactNode;
 }) {
@@ -158,6 +183,14 @@ function MachineRow({
 				)}
 			</div>
 			<div className="row srv-actions">
+				<button
+					type="button"
+					className="btn sm"
+					aria-label={t("servers.openFolderLabel", { name })}
+					onClick={onOpenFolder}
+				>
+					{t("servers.openFolder")}
+				</button>
 				<button
 					type="button"
 					className="btn sm"

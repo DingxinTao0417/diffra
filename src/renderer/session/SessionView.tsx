@@ -8,7 +8,8 @@
 // was popped out into its own window.
 // Diffra Desktop's own `/` commands run here; every other message goes to the session. File links in the transcript
 // and the panel open the session's Files pane, a step's Open full output asks main for the file the SDK kept, and
-// the Files pane's Mention writes into the composer.
+// the Files pane's Mention writes into the composer. A session on a server or WSL distro names its machine and the
+// connection's state under its title.
 import {
 	Folder,
 	GitCompare,
@@ -17,11 +18,13 @@ import {
 	type LucideIcon,
 	MessageCircleQuestion,
 	PanelRight,
+	Server,
 	SquareTerminal,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FileReference } from "../../shared/files.ts";
 import type { QueueAction, SessionSummary, Workspace } from "../../shared/ipc.ts";
+import type { WorkspaceRemote } from "../../shared/servers.ts";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
 import { DecisionArea } from "../decision/DecisionArea.tsx";
@@ -32,7 +35,9 @@ import { Panel, type PanelCover, type PanelHost, usePaneShortcuts } from "../pan
 import { USER_SHELL } from "../panel/panes.ts";
 import { focusNextTerminal } from "../panel/Terminal.tsx";
 import { request } from "../request.ts";
-import { useDesktopSettings, useSession } from "../streams.ts";
+import { remoteLabel, remoteMachine } from "../servers/remote.ts";
+import { StateDot } from "../servers/ServerRows.tsx";
+import { useDesktopSettings, useServers, useSession } from "../streams.ts";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
 import type { ApprovalControls } from "./ApprovalControl.tsx";
 import type { Outgoing } from "./attachments.ts";
@@ -297,11 +302,15 @@ export function SessionView({
 										⋯
 									</button>
 								</div>
-								{workspace && (
-									<span className="xs muted ell" title={summary.cwd}>
-										{workspace.name}
-										{summary.cwd !== workspace.folder && ` · ${summary.cwd.split(/[\\/]/).at(-1)}`}
-									</span>
+								{workspace?.remote ? (
+									<RemoteLine workspace={workspace} remote={workspace.remote} />
+								) : (
+									workspace && (
+										<span className="xs muted ell" title={summary.cwd}>
+											{workspace.name}
+											{summary.cwd !== workspace.folder && ` · ${summary.cwd.split(/[\\/]/).at(-1)}`}
+										</span>
+									)
 								)}
 							</div>
 							<span className="sp" />
@@ -454,4 +463,20 @@ export function SessionView({
 // The text of the latest assistant reply, for Copy last reply.
 function lastReply(items: TranscriptItem[]): string | undefined {
 	return items.findLast((item) => item.kind === "text")?.text;
+}
+
+// Under a remote session's title: its workspace, the machine and where the connection stands (connected, connecting,
+// lost, failed), with `user@host:/path` as its tooltip.
+function RemoteLine({ workspace, remote }: { workspace: Workspace; remote: WorkspaceRemote }) {
+	const t = useT();
+	const machine = remoteMachine(useServers(), remote);
+	return (
+		<span className="row g4 xs muted remote-line" title={remoteLabel(remote, machine)}>
+			<span className="ell">{workspace.name}</span>
+			<span aria-hidden="true">·</span>
+			<Server size={12} strokeWidth={1.8} aria-hidden="true" />
+			<span className="ell">{machine?.name ?? t("sidebar.serverGone")}</span>
+			{machine && <StateDot state={machine.state} />}
+		</span>
+	);
 }

@@ -45,7 +45,7 @@ type Translate = (key: StringKey, values?: Record<string, string>) => string;
 type FailedNote = Extract<ChangesNote, { kind: "failed" }>;
 type DoneNote = Exclude<ChangesNote, { kind: "failed" }>;
 
-export function ChangesPane({ sessionId, snapshot, host }: PaneProps) {
+export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps) {
 	const t = useT();
 	const view = useChangesView(sessionId);
 	const { scope } = view;
@@ -242,7 +242,8 @@ export function ChangesPane({ sessionId, snapshot, host }: PaneProps) {
 				)}
 			</div>
 			<div className="chg-top">
-				<PullRequestCard sessionId={sessionId} running={snapshot.running} host={host} />
+				{/* Pull requests go through gh on this machine; a remote session's branch has none here (v2). */}
+				{!workspace?.remote && <PullRequestCard sessionId={sessionId} running={snapshot.running} host={host} />}
 				{(repo.operation || repo.counts.conflicted > 0) && (
 					<p className="note warn sm">
 						{repo.operation && t(OPERATIONS[repo.operation])}{" "}
@@ -301,7 +302,7 @@ export function ChangesPane({ sessionId, snapshot, host }: PaneProps) {
 									{t("changes.revertFile")}
 								</button>
 							)}
-							{file.status !== "deleted" && (
+							{file.status !== "deleted" && !workspace?.remote && (
 								<button
 									type="button"
 									className="btn ghost sm"

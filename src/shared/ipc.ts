@@ -45,11 +45,13 @@ import {
 	type ImportableHosts,
 	PromptAnswerSchema,
 	type RemoteFolder,
+	RemotePathSchema,
 	ServerNameSchema,
 	ServerSpecSchema,
 	type ServersView,
 	type ServerTest,
 	SSH_ALIAS,
+	type WorkspaceRemote,
 } from "./servers.ts";
 import type {
 	SessionEvent,
@@ -330,6 +332,8 @@ export const requestSchemas = {
 	"window.new": Type.Object({}),
 	"workspace.pickFolder": Type.Object({}),
 	"workspace.create": Type.Object({ folder: Id, ...WorkspaceLook }),
+	/** Adds a workspace for a folder of an SSH server or WSL distro (`machineId` as the servers view names it). */
+	"workspace.createRemote": Type.Object({ machineId: Id, path: RemotePathSchema, ...WorkspaceLook }),
 	"workspace.update": Type.Object({ workspaceId: Id, ...WorkspaceLook }),
 	"workspace.remove": Type.Object({ workspaceId: Id }),
 	/** Pins or archives a project, or undoes it; the default workspace takes neither. */
@@ -852,6 +856,11 @@ export interface Workspace {
 	pinned: boolean;
 	/** When the project was archived, in milliseconds since the epoch; null when it is not archived. */
 	archivedAt: number | null;
+	/**
+	 * Where a workspace on an SSH server or a WSL distro lives; null on this machine. Its `folder` is then the local
+	 * folder that stands for it (sessions need one), and `remote.path` the folder there.
+	 */
+	remote: WorkspaceRemote | null;
 }
 
 /** `waiting` and `question` mean the session waits for an approval or for answers. */
@@ -1068,6 +1077,7 @@ export interface RequestResults {
 	/** The chosen folder, or null when the dialog was cancelled. */
 	"workspace.pickFolder": string | null;
 	"workspace.create": Workspace;
+	"workspace.createRemote": Workspace;
 	"workspace.update": null;
 	"workspace.remove": null;
 	"workspace.flags": null;

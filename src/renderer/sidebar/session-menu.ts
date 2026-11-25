@@ -16,12 +16,16 @@ export interface SessionMenuHandlers {
 	report(error: unknown): void;
 }
 
-/** The entries for one session; Copy last reply appears when the session has a reply to copy. */
+/**
+ * The entries for one session; Copy last reply appears when the session has a reply to copy, and Open folder when
+ * its folder is on this machine (`onServer` says it is on a server or WSL distro).
+ */
 export function sessionMenuEntries(
 	session: SessionSummary,
 	lastReply: string | undefined,
 	t: (key: StringKey) => string,
 	platform: Platform,
+	onServer: boolean,
 	handlers: SessionMenuHandlers,
 ): MenuEntry[] {
 	const flags = (changes: SessionFlagChanges) => () => {
@@ -90,13 +94,17 @@ export function sessionMenuEntries(
 				]
 			: []),
 		{ kind: "item", label: t("menu.session.export"), onSelect: handlers.exportIt },
-		{
-			kind: "item",
-			label: t("menu.session.openFolder"),
-			onSelect: () => {
-				request("session.openFolder", { sessionId: session.id }).catch(handlers.report);
-			},
-		},
+		...(onServer
+			? []
+			: [
+					{
+						kind: "item",
+						label: t("menu.session.openFolder"),
+						onSelect: () => {
+							request("session.openFolder", { sessionId: session.id }).catch(handlers.report);
+						},
+					} satisfies MenuEntry,
+				]),
 		{ kind: "separator" },
 		{
 			kind: "item",

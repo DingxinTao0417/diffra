@@ -136,3 +136,25 @@ export type ConfigOpening = { kind: "opened" } | { kind: "missing"; file: string
 export function distroId(name: string): string {
 	return `wsl:${name}`;
 }
+
+/** The machine a remote workspace lives on: an SSH server by its id, or a WSL distro by its name. */
+export const WorkspaceMachineSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("ssh"), serverId: Type.String({ minLength: 1 }) }),
+	Type.Object({ kind: Type.Literal("wsl"), distro: Type.String({ minLength: 1 }) }),
+]);
+export type WorkspaceMachine = Static<typeof WorkspaceMachineSchema>;
+
+/** An absolute POSIX folder on a machine besides this one. */
+export const RemotePathSchema = Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" });
+
+/** The id of a workspace's machine, as the servers view names it: the server's id, or `wsl:<distro>`. */
+export function machineId(machine: WorkspaceMachine): string {
+	return machine.kind === "ssh" ? machine.serverId : distroId(machine.distro);
+}
+
+/** A workspace on a machine besides this one, as windows see it: the machine's id and kind, and the folder there. */
+export interface WorkspaceRemote {
+	machineId: string;
+	kind: "ssh" | "wsl";
+	path: string;
+}

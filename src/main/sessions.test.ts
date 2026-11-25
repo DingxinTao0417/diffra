@@ -58,6 +58,8 @@ function setup() {
 		files: new FileIndex(),
 		trash,
 		defaultName: () => "Default",
+		sessionDir: () => undefined,
+		standIn: () => {},
 		onChange: changes,
 	});
 	return { store, workspace, host, directory, trash, changes };

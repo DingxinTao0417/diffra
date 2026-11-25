@@ -1,5 +1,6 @@
 // Finds files by name in a workspace folder for the search palette and `@` in the composer: a bounded walk
-// that skips version control, dependencies and build output, kept for a short while so typing reuses one walk.
+// that skips version control, dependencies and build output, kept for a short while so typing reuses one walk. A
+// folder on an SSH server or a WSL distro is listed by its machine instead (`list`), kept under its local stand-in.
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -10,13 +11,16 @@ const CACHE_MS = 30_000;
 export class FileIndex {
 	private readonly cache = new Map<string, { at: number; files: string[] }>();
 
-	/** Paths relative to the folder that contain the text (ignoring case): file name matches first. */
-	async search(folder: string, text: string, limit: number): Promise<string[]> {
+	/**
+	 * Paths relative to the folder that contain the text (ignoring case): file name matches first. `list` lists a
+	 * remote folder's files in place of the walk.
+	 */
+	async search(folder: string, text: string, limit: number, list?: () => Promise<string[]>): Promise<string[]> {
 		const query = text.trim().toLowerCase();
 		if (query === "") return [];
 		const byName: string[] = [];
 		const byFolder: string[] = [];
-		for (const file of await this.files(folder)) {
+		for (const file of await this.files(folder, list)) {
 			const lower = file.toLowerCase();
 			if (!lower.includes(query)) continue;
 			(lower.slice(lower.lastIndexOf("/") + 1).includes(query) ? byName : byFolder).push(file);
@@ -29,9 +33,14 @@ export class FileIndex {
 	 * Files and folders (`docs/`) for `@`: paths that start with the text first, then those whose last part
 	 * does, then those that contain it, shallow ones first. An empty text lists the folder's top level.
 	 */
-	async complete(folder: string, text: string, limit: number): Promise<Array<{ path: string; folder: boolean }>> {
+	async complete(
+		folder: string,
+		text: string,
+		limit: number,
+		list?: () => Promise<string[]>,
+	): Promise<Array<{ path: string; folder: boolean }>> {
 		const query = text.trim().toLowerCase().replaceAll("\\", "/");
-		const files = await this.files(folder);
+		const files = await this.files(folder, list);
 		const folders = new Set<string>();
 		for (const file of files) {
 			for (let end = file.indexOf("/"); end !== -1; end = file.indexOf("/", end + 1))
@@ -63,10 +72,10 @@ export class FileIndex {
 			.map(({ hit }) => hit);
 	}
 
-	private async files(folder: string): Promise<string[]> {
+	private async files(folder: string, list?: () => Promise<string[]>): Promise<string[]> {
 		const cached = this.cache.get(folder);
 		if (cached && Date.now() - cached.at < CACHE_MS) return cached.files;
-		const files = await walk(folder);
+		const files = await (list ? list() : walk(folder));
 		this.cache.set(folder, { at: Date.now(), files });
 		return files;
 	}

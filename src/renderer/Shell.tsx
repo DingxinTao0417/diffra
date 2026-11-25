@@ -1,8 +1,9 @@
 // The window frame: window bar on top, sidebar (or the settings navigation) and the inset main card below
 // it, or the first-run setup in their place until it is finished. It keeps the navigation history and the one menu
 // or dialog that is open, and provides the actions the pages call. The Extensions view is about the folder of the
-// session or new-session page the user works in.
+// session or new-session page the user works in; the SSH view lists the servers and opens folders on them.
 import {
+	Activity,
 	Archive,
 	FolderMinus,
 	ListTree,
@@ -10,7 +11,10 @@ import {
 	PencilLine,
 	Pin,
 	PinOff,
+	Plug,
+	ServerCog,
 	SquareArrowUpRight,
+	Unplug,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { paletteSession } from "../shared/files.ts";
@@ -41,7 +45,11 @@ import { useT } from "./i18n.tsx";
 import { ModelMenu, type ModelMenuTarget } from "./models/ModelMenu.tsx";
 import { Onboarding } from "./onboarding/Onboarding.tsx";
 import { request } from "./request.ts";
+import { FolderPicker, type PickedFolder } from "./servers/FolderPicker.tsx";
+import { remoteMachine } from "./servers/remote.ts";
+import { ServerDialog } from "./servers/ServerDialog.tsx";
 import { ServerPrompts } from "./servers/ServerPrompt.tsx";
+import { ServersPage } from "./servers/ServersPage.tsx";
 import { Home } from "./session/Home.tsx";
 import { mention } from "./session/mentions.ts";
 import { SessionView } from "./session/SessionView.tsx";
@@ -54,7 +62,6 @@ import { MemoryPage } from "./settings/MemoryPage.tsx";
 import { ModelsPage } from "./settings/ModelsPage.tsx";
 import { ModelThinkingDialog } from "./settings/ModelThinkingDialog.tsx";
 import { PermissionsPage } from "./settings/PermissionsPage.tsx";
-import { ServersPage } from "./settings/ServersPage.tsx";
 import { SettingsNav } from "./settings/SettingsNav.tsx";
 import { SubagentsPage } from "./settings/SubagentsPage.tsx";
 import { TrustPage } from "./settings/TrustPage.tsx";
@@ -63,10 +70,10 @@ import { SearchPalette } from "./sidebar/SearchPalette.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { sessionMenuEntries } from "./sidebar/session-menu.ts";
 import { SignInDialog } from "./sign-in/SignInDialog.tsx";
-import { useCommands, useWorkspaces } from "./streams.ts";
+import { useCommands, useServers, useWorkspaces } from "./streams.ts";
 import { AboutPage } from "./support/AboutPage.tsx";
 import { ReportPage } from "./support/ReportPage.tsx";
-import { Menu } from "./ui/Menu.tsx";
+import { Menu, type MenuEntry } from "./ui/Menu.tsx";
 import type { PopoverAnchor } from "./ui/Popover.tsx";
 import { WindowBar } from "./WindowBar.tsx";
 
@@ -75,7 +82,9 @@ type Overlay =
 	| { kind: "none" }
 	| { kind: "session-menu"; session: SessionSummary; anchor: PopoverAnchor; lastReply: string | undefined }
 	| { kind: "workspace-menu"; workspace: Workspace; anchor: PopoverAnchor }
-	| { kind: "workspace"; folder: string; workspace: Workspace | null }
+	| { kind: "workspace"; folder: string; workspace: Workspace | null; remote?: PickedFolder }
+	| { kind: "remote-folder"; machineId: string | null }
+	| { kind: "edit-server"; serverId: string }
 	| { kind: "trust"; prompt: TrustPrompt; done: () => void }
 	| { kind: "missing"; session: SessionSummary; folder: string }
 	| { kind: "rename"; session: SessionSummary }
@@ -140,16 +149,13 @@ export function Shell({
 		[workspaces],
 	);
 	const view = history.entries[history.index] ?? { kind: "home", workspaceId: null };
-	// The view the user works in: the one on screen, or under Settings and Extensions the last one before them.
-	const work =
-		view.kind === "settings" || view.kind === "extensions"
-			? (history.entries
-					.slice(0, history.index)
-					.findLast((entry) => entry.kind !== "settings" && entry.kind !== "extensions") ?? {
-					kind: "home",
-					workspaceId: null,
-				})
-			: view;
+	// The view the user works in: the one on screen, or under Settings, Extensions and SSH the last one before them.
+	const work = AWAY.has(view.kind)
+		? (history.entries.slice(0, history.index).findLast((entry) => !AWAY.has(entry.kind)) ?? {
+				kind: "home",
+				workspaceId: null,
+			})
+		: view;
 	// The workspace the new-session page starts in, which its picker may have changed.
 	const [homeWorkspace, setHomeWorkspace] = useState<string | null>(null);
 	const close = useCallback(() => setOverlay({ kind: "none" }), []);
@@ -195,7 +201,10 @@ export function Shell({
 			openFiles: (workspaceId) => {
 				const sessionId = paletteSession(workspaces?.sessions ?? [], workspaceId, null);
 				if (sessionId === null) {
-					request("workspace.reveal", { workspaceId }).catch(report);
+					// A remote folder is on its machine: its Files pane comes with a session there.
+					const remote = workspaces?.workspaces.find(({ id }) => id === workspaceId)?.remote;
+					if (remote) report(t("remote.filesNeedSession"));
+					else request("workspace.reveal", { workspaceId }).catch(report);
 					return;
 				}
 				open(sessionId)
@@ -203,7 +212,8 @@ export function Shell({
 					.catch(report);
 			},
 			startSession: async (workspace, location, model, approval, message) => {
-				const prompt = await request("trust.check", { folder: workspace.folder });
+				// A remote workspace has no project resources here to trust: its sessions never load them.
+				const prompt = workspace.remote ? null : await request("trust.check", { folder: workspace.folder });
 				if (prompt) await new Promise<void>((done) => setOverlay({ kind: "trust", prompt, done }));
 				const { sessionId } = await request("session.create", {
 					workspaceId: workspace.id,
@@ -235,6 +245,7 @@ export function Shell({
 					})
 					.catch(report);
 			},
+			openRemoteFolder: (machineId) => setOverlay({ kind: "remote-folder", machineId }),
 			search: () => setOverlay({ kind: "search" }),
 			importSession: () => {
 				request("session.importPick", {})
@@ -247,7 +258,7 @@ export function Shell({
 			signIn: (start) => setOverlay({ kind: "sign-in", start: start ?? null }),
 			modelThinking: () => setOverlay({ kind: "model-thinking" }),
 		};
-	}, [workspaces]);
+	}, [workspaces, t]);
 
 	// A session window opens its session once; the actions change with every workspace update.
 	const openedSession = useRef(false);
@@ -369,6 +380,8 @@ export function Shell({
 											field={view.field}
 										/>
 									)
+								) : view.kind === "servers" ? (
+									<ServersPage />
 								) : session && workspaces ? (
 									<SessionView
 										key={session.id}
@@ -440,8 +453,6 @@ function SettingsPageView({
 			return workspaces && <InstructionsPage {...props} />;
 		case "hooks":
 			return workspaces && <HooksPage {...props} />;
-		case "servers":
-			return <ServersPage />;
 		case "about":
 			return <AboutPage field={field} />;
 		case "report":
@@ -479,16 +490,23 @@ function OverlayView({
 					anchor={overlay.anchor}
 					label={t("menu.session")}
 					onClose={close}
-					entries={sessionMenuEntries(overlay.session, overlay.lastReply, t, window.diffra.platform, {
-						rename: () => setOverlay({ kind: "rename", session: overlay.session }),
-						fork: () => setOverlay({ kind: "fork", session: overlay.session }),
-						info: () => setOverlay({ kind: "info", sessionId: overlay.session.id }),
-						tree: () => actions.openTree(overlay.session.id),
-						exportIt: () => setOverlay({ kind: "export", session: overlay.session }),
-						deleteIt: () => setOverlay({ kind: "delete", session: overlay.session }),
-						openSession: actions.openSession,
-						report: actions.report,
-					})}
+					entries={sessionMenuEntries(
+						overlay.session,
+						overlay.lastReply,
+						t,
+						window.diffra.platform,
+						workspaces.some(({ id, remote }) => id === overlay.session.workspaceId && remote !== null),
+						{
+							rename: () => setOverlay({ kind: "rename", session: overlay.session }),
+							fork: () => setOverlay({ kind: "fork", session: overlay.session }),
+							info: () => setOverlay({ kind: "info", sessionId: overlay.session.id }),
+							tree: () => actions.openTree(overlay.session.id),
+							exportIt: () => setOverlay({ kind: "export", session: overlay.session }),
+							deleteIt: () => setOverlay({ kind: "delete", session: overlay.session }),
+							openSession: actions.openSession,
+							report: actions.report,
+						},
+					)}
 				/>
 			);
 		case "workspace-menu":
@@ -500,10 +518,30 @@ function OverlayView({
 					edit={() =>
 						setOverlay({ kind: "workspace", folder: overlay.workspace.folder, workspace: overlay.workspace })
 					}
+					editServer={(serverId) => setOverlay({ kind: "edit-server", serverId })}
 				/>
 			);
 		case "workspace":
-			return <WorkspaceDialog folder={overlay.folder} workspace={overlay.workspace} onClose={close} />;
+			return (
+				<WorkspaceDialog
+					folder={overlay.folder}
+					workspace={overlay.workspace}
+					remote={overlay.remote ?? null}
+					onClose={close}
+				/>
+			);
+		case "remote-folder":
+			return (
+				<FolderPicker
+					machineId={overlay.machineId}
+					onPick={(picked) =>
+						setOverlay({ kind: "workspace", folder: picked.path, workspace: null, remote: picked })
+					}
+					onClose={close}
+				/>
+			);
+		case "edit-server":
+			return <EditServer serverId={overlay.serverId} onClose={close} />;
 		case "trust":
 			return (
 				<TrustDialog
@@ -546,22 +584,71 @@ function OverlayView({
 	}
 }
 
+// The project menu; a project on a server or WSL distro has its machine's actions too, and no Files or Show in
+// Explorer of a local folder without a session (its folder is there, not here).
 function WorkspaceMenu({
 	workspace,
 	overlay,
 	close,
 	edit,
+	editServer,
 }: {
 	workspace: Workspace;
 	overlay: { anchor: PopoverAnchor };
 	close: () => void;
 	edit: () => void;
+	editServer: (serverId: string) => void;
 }) {
 	const t = useT();
 	const actions = useActions();
+	const servers = useServers();
 	const flags = (changes: WorkspaceFlagChanges) => () => {
 		request("workspace.flags", { workspaceId: workspace.id, flags: changes }).catch(actions.report);
 	};
+	const remote = workspace.remote;
+	const machine = remote && remoteMachine(servers, remote);
+	const machineEntries: MenuEntry[] =
+		remote && machine
+			? [
+					{ kind: "separator" },
+					machine.state.kind === "connected"
+						? {
+								kind: "item",
+								icon: Unplug,
+								label: t("menu.workspace.disconnect", { name: machine.name }),
+								onSelect: () =>
+									request("servers.disconnect", { serverId: remote.machineId }).catch(actions.report),
+							}
+						: {
+								kind: "item",
+								icon: Plug,
+								label: t("menu.workspace.connect", { name: machine.name }),
+								// A failed connection shows on the project's dot, as the SSH view shows it on the row.
+								onSelect: () => request("servers.connect", { serverId: remote.machineId }).catch(() => {}),
+							},
+					{
+						kind: "item",
+						icon: Activity,
+						label: t("menu.workspace.test", { name: machine.name }),
+						onSelect: () =>
+							request("servers.test", { serverId: remote.machineId })
+								.then((result) =>
+									actions.report(t("servers.testedOn", { name: machine.name, uname: result.uname })),
+								)
+								.catch(actions.report),
+					},
+					...(remote.kind === "ssh"
+						? [
+								{
+									kind: "item",
+									icon: ServerCog,
+									label: t("menu.workspace.editServer"),
+									onSelect: () => editServer(remote.machineId),
+								} satisfies MenuEntry,
+							]
+						: []),
+				]
+			: [];
 	return (
 		<Menu
 			anchor={overlay.anchor}
@@ -586,16 +673,24 @@ function WorkspaceMenu({
 					label: t("menu.workspace.files"),
 					onSelect: () => actions.openFiles(workspace.id),
 				},
-				{
-					kind: "item",
-					icon: SquareArrowUpRight,
-					label: t(
-						window.diffra.platform === "darwin" ? "menu.workspace.revealFinder" : "menu.workspace.revealExplorer",
-					),
-					disabled: workspace.missing,
-					onSelect: () => request("workspace.reveal", { workspaceId: workspace.id }).catch(actions.report),
-				},
+				...(remote
+					? []
+					: [
+							{
+								kind: "item",
+								icon: SquareArrowUpRight,
+								label: t(
+									window.diffra.platform === "darwin"
+										? "menu.workspace.revealFinder"
+										: "menu.workspace.revealExplorer",
+								),
+								disabled: workspace.missing,
+								onSelect: () =>
+									request("workspace.reveal", { workspaceId: workspace.id }).catch(actions.report),
+							} satisfies MenuEntry,
+						]),
 				{ kind: "item", icon: PencilLine, label: t("menu.workspace.edit"), onSelect: edit },
+				...machineEntries,
 				{ kind: "separator" },
 				{ kind: "item", icon: Archive, label: t("menu.workspace.archive"), onSelect: flags({ archived: true }) },
 				{
@@ -610,6 +705,16 @@ function WorkspaceMenu({
 		/>
 	);
 }
+
+// The edit dialog of a server a project's menu names, once the servers view has it.
+function EditServer({ serverId, onClose }: { serverId: string; onClose: () => void }) {
+	const server = useServers()?.servers.find(({ id }) => id === serverId);
+	return server ? <ServerDialog mode={{ kind: "edit", server }} onClose={onClose} onOpenConfig={() => {}} /> : null;
+}
+
+// The views the user goes to away from their work: under them the Extensions view and Settings' Project scope are
+// about the view before.
+const AWAY = new Set<View["kind"]>(["settings", "extensions", "servers"]);
 
 /** The workspace a new session should start in: the one of the session on screen, or the default. */
 function currentWorkspaceId(view: View, sessions: SessionSummary[]): string | null {

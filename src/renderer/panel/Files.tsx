@@ -22,7 +22,7 @@ const INDENT = 14;
 const FIRST_INDENT = 6;
 const ICON = { size: 15, strokeWidth: 1.7, "aria-hidden": true } as const;
 
-export function FilesPane({ sessionId, snapshot, host }: PaneProps) {
+export function FilesPane({ sessionId, snapshot, workspace, host }: PaneProps) {
 	const t = useT();
 	const view = useFilesView(sessionId);
 	// The file opened last: the tree marks it and opens the folders around it.
@@ -234,13 +234,13 @@ export function FilesPane({ sessionId, snapshot, host }: PaneProps) {
 					</ul>
 				)}
 			</div>
-			<WatchNote watch={watch} />
+			<WatchNote watch={watch} remote={workspace?.remote != null} />
 		</div>
 	);
 }
 
 /** A file's tab: the viewer of one open file, which reads the file again when it changes on disk. */
-export function FilePane({ sessionId, snapshot, host, target }: PaneProps & { target: FileTarget }) {
+export function FilePane({ sessionId, snapshot, workspace, host, target }: PaneProps & { target: FileTarget }) {
 	// Bumped when the file changed on disk, so the viewer reads it again.
 	const [version, setVersion] = useState(0);
 	const watch = useFilesWatch(sessionId, host.report, (change) => {
@@ -250,8 +250,15 @@ export function FilePane({ sessionId, snapshot, host, target }: PaneProps & { ta
 	});
 	return (
 		<div className="files">
-			<FileViewer sessionId={sessionId} target={target} version={version} items={snapshot.items} host={host} />
-			<WatchNote watch={watch} />
+			<FileViewer
+				sessionId={sessionId}
+				target={target}
+				version={version}
+				items={snapshot.items}
+				remote={workspace?.remote != null}
+				host={host}
+			/>
+			<WatchNote watch={watch} remote={workspace?.remote != null} />
 		</div>
 	);
 }
@@ -290,9 +297,10 @@ function useFilesWatch(
 }
 
 // What reloads by itself and what Open in editor starts, under the tree and under a file.
-function WatchNote({ watch }: { watch: FilesWatch | null }) {
+// A folder on a server is read when the pane asks: no watcher, and no editor of this machine opens its files.
+function WatchNote({ watch, remote }: { watch: FilesWatch | null; remote: boolean }) {
 	const t = useT();
-	const note = t(watch?.watching === false ? "files.notWatching" : "files.footer");
+	const note = t(remote ? "files.remoteNote" : watch?.watching === false ? "files.notWatching" : "files.footer");
 	return (
 		<div className="tool-f">
 			<span className="grow" title={note}>

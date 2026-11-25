@@ -12,6 +12,7 @@ const workspace = (id: string, folder: string, missing = false): Workspace => ({
 	isDefault: false,
 	pinned: false,
 	archivedAt: null,
+	remote: null,
 });
 
 const snapshot: WorkspacesSnapshot = {
@@ -68,5 +69,35 @@ describe("settingsProject", () => {
 	it("is none for a workspace whose folder is missing, or without workspaces", () => {
 		expect(settingsProject({ kind: "workspace", workspaceId: "gone" }, snapshot)).toBeNull();
 		expect(settingsProject({ kind: "workspace", workspaceId: null }, { workspaces: [], sessions: [] })).toBeNull();
+	});
+
+	it("names no project for a workspace on a server, whose project settings are on its machine", () => {
+		const remote = {
+			...workspace("r1", "/stand-in/r1"),
+			remote: { machineId: "s1", kind: "ssh", path: "/srv" },
+		} as const;
+		const local = workspace("l1", "/local");
+		const snapshot: WorkspacesSnapshot = {
+			workspaces: [remote, local],
+			sessions: [
+				{
+					id: "s",
+					workspaceId: "r1",
+					title: null,
+					state: "idle",
+					cwd: "/stand-in/r1",
+					modified: 0,
+					messageCount: 0,
+					pinned: false,
+					pinnedInWorkspace: false,
+					unread: false,
+					archivedAt: null,
+				},
+			],
+		};
+		expect(settingsProject({ kind: "session", sessionId: "s" }, snapshot)).toBeNull();
+		expect(settingsProject({ kind: "workspace", workspaceId: "r1" }, snapshot)).toBeNull();
+		// Without a workspace named, the most recent project on this machine.
+		expect(settingsProject({ kind: "workspace", workspaceId: null }, snapshot)?.folder).toBe("/local");
 	});
 });

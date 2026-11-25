@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
-import { ServerSpecSchema } from "../shared/servers.ts";
+import { ServerSpecSchema, WorkspaceMachineSchema } from "../shared/servers.ts";
 import {
 	ACCENTS,
 	APPEARANCES,
@@ -67,6 +67,11 @@ const Workspace = Type.Object({
 	pinned: Type.Optional(Type.Boolean()),
 	/** When the project was archived; it and its sessions are listed only on Settings › Archived sessions. */
 	archivedAt: Type.Optional(Type.Number()),
+	/**
+	 * A workspace on an SSH server or a WSL distro: the machine and the POSIX folder there; `folder` is then the local
+	 * folder that stands for it. Files from before it have none: their workspaces are on this machine.
+	 */
+	remote: Type.Optional(Type.Object({ machine: WorkspaceMachineSchema, path: Type.String({ minLength: 1 }) })),
 });
 
 const SessionFlags = Type.Object({
