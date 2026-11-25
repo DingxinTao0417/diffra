@@ -524,3 +524,188 @@
 .rfp-row:hover {
 	background: var(--hover);
 }
+
+/* The model dialog opened from the model menu (models/ModelMenu) is over that menu: the window dims, menu included.
+   It is a little narrower than a dialog's own width. */
+.scrim:has(.cm-group) {
+	z-index: 70;
+}
+.scrim:has(.cm-group) .dialog {
+	max-width: 480px;
+}
+/* A models.json model's dialog and its row in the providers list (settings/CustomModelDialog,
+   settings/CustomProvidersPanel): groups of fields under their own small titles, numbers with their unit at the
+   field's right edge, the thinking levels folding out under their switch, and the actions of a row on hover. */
+.cm-group {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.cm-group + .cm-group {
+	margin-top: 6px;
+	padding-top: 14px;
+	border-top: 1px solid var(--border);
+}
+.cm-title {
+	margin: 0;
+	color: var(--faint);
+	font-size: 11.5px;
+	font-weight: 620;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+}
+.cm-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+.cm-num {
+	position: relative;
+	display: block;
+}
+.cm-num .input {
+	padding-right: 64px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+.cm-unit {
+	position: absolute;
+	top: 50%;
+	right: 10px;
+	transform: translateY(-50%);
+	color: var(--faint);
+	font-size: 11.5px;
+	pointer-events: none;
+}
+.cm-chips {
+	gap: 6px;
+}
+.cm-chips .chip {
+	height: 24px;
+	padding: 0 9px;
+	font-size: 11.5px;
+}
+.cm-chips .chip.on {
+	border-color: var(--accent);
+	background: var(--accent-bg);
+	color: var(--accent);
+}
+.cm-levels {
+	align-self: flex-start;
+}
+/* The levels fold open and shut by their own height, under the switch that governs them. */
+.cm-more {
+	display: grid;
+	grid-template-rows: 0fr;
+	opacity: 0;
+	transition:
+		grid-template-rows 0.18s ease,
+		opacity 0.18s ease;
+}
+.cm-more.open {
+	grid-template-rows: 1fr;
+	opacity: 1;
+}
+.cm-more > div {
+	overflow: hidden;
+	min-height: 0;
+}
+/* The price group's title is also its disclosure. */
+.cm-more-btn {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--faint);
+	font: inherit;
+	font-size: 11.5px;
+	font-weight: 620;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.cm-more-btn:hover {
+	color: var(--text);
+}
+.cm-more-btn .caret {
+	transition: transform 0.12s ease;
+}
+.cm-more-btn[aria-expanded="true"] .caret {
+	transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+	.cm-more,
+	.cm-more-btn .caret,
+	.cm-model-acts {
+		transition: none;
+	}
+}
+
+.cm-provider {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 6px;
+}
+.cm-models {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+.cm-model {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 26px;
+	padding: 0 6px;
+	border-radius: 6px;
+	font-size: 12.5px;
+}
+.cm-model:hover,
+.cm-model:focus-within {
+	background: var(--hover);
+}
+.cm-model > svg {
+	flex: none;
+	color: var(--faint);
+}
+.cm-model-id {
+	max-width: 40%;
+}
+.cm-model-ctx {
+	margin-left: auto;
+	color: var(--faint);
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+}
+.cm-model-acts {
+	display: flex;
+	gap: 2px;
+	margin-left: auto;
+	opacity: 0;
+	transition: opacity 0.12s ease;
+}
+.cm-model-ctx + .cm-model-acts {
+	margin-left: 0;
+}
+.cm-model:hover .cm-model-acts,
+.cm-model:focus-within .cm-model-acts {
+	opacity: 1;
+}
+.cm-add {
+	padding: 0 6px;
+	color: var(--muted);
+}
+/* The ids an endpoint listed, to pick the ones the provider keeps (settings/CustomProvidersPanel). */
+.cm-pick {
+	max-height: 220px;
+	overflow-y: auto;
+}
+.cm-pick .li {
+	gap: 8px;
+	padding: 4px 12px;
+}

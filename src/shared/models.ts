@@ -65,6 +65,43 @@ export interface ModelDefaults {
 	cacheWarming: CacheWarming;
 }
 
+/** What a models.json model entry says about itself; null where the entry leaves a field out. */
+export interface CustomModel {
+	id: string;
+	/** Display name; null when the entry has none. */
+	name: string | null;
+	/** Tokens; null when the entry leaves the SDK's default. */
+	contextWindow: number | null;
+	maxTokens: number | null;
+	reasoning: boolean;
+	/** The thinking levels the model supports, worked out as the SDK works them out; ["off"] when it does not think. */
+	thinkingLevels: ThinkingLevel[];
+	/** Whether it reads images. */
+	image: boolean;
+	/** USD per million tokens; null when the entry sets no price. */
+	cost: CustomModelCost | null;
+}
+
+/** What a model costs per million tokens, as models.json writes it. */
+export interface CustomModelCost {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
+/** A model entry to save: null leaves a field out of the entry. */
+export interface CustomModelEntry {
+	id: string;
+	name: string | null;
+	contextWindow: number | null;
+	maxTokens: number | null;
+	reasoning: boolean;
+	thinkingLevels: ThinkingLevel[];
+	image: boolean;
+	cost: CustomModelCost | null;
+}
+
 /** What the settings page can't use in a models.json entry. */
 export type CustomProviderProblem = "bad-base-url";
 
@@ -73,7 +110,8 @@ export interface CustomProvider {
 	id: string;
 	api: string | null;
 	baseUrl: string | null;
-	models: number;
+	/** Its model entries, in the file's order. */
+	models: CustomModel[];
 	/** Whether a key is stored or configured for it. */
 	hasKey: boolean;
 	problems: CustomProviderProblem[];

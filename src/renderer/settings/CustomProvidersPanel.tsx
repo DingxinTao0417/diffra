@@ -1,11 +1,20 @@
 // Custom providers: the providers in models.json with what is wrong with them, and a form to add one (name,
 // OpenAI- or Anthropic-compatible API, base URL, key) or change one, with Fetch models to fill its model list
 // from the endpoint. The key goes to auth.json and is read from the field only when it is sent.
+import { Brain, Image as ImageIcon, Plus } from "lucide-react";
 import { useRef, useState } from "react";
-import { CUSTOM_APIS, type CustomApi, type CustomProvider, type CustomProviders } from "../../shared/models.ts";
+import {
+	CUSTOM_APIS,
+	type CustomApi,
+	type CustomModel,
+	type CustomProvider,
+	type CustomProviders,
+} from "../../shared/models.ts";
 import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
+import { contextText } from "../models/model-text.ts";
 import { request } from "../request.ts";
+import { CustomModelDialog } from "./CustomModelDialog.tsx";
 
 const API_LABELS: Record<CustomApi, StringKey> = {
 	"openai-completions": "custom.openai",
@@ -16,6 +25,17 @@ export function CustomProvidersPanel({ custom, error }: { custom: CustomProvider
 	const t = useT();
 	// The entry the form edits; null adds a new one.
 	const [editing, setEditing] = useState<CustomProvider | null>(null);
+	// The model the dialog edits, and the provider it belongs to; a null model adds one.
+	const [editingModel, setEditingModel] = useState<{ provider: CustomProvider; model: CustomModel | null } | null>(
+		null,
+	);
+	const [problem, setProblem] = useState<string | null>(null);
+	const removeModel = (providerId: string, modelId: string) => {
+		setProblem(null);
+		request("providers.removeCustomModel", { providerId, modelId }).catch((failure: unknown) =>
+			setProblem(failure instanceof Error ? failure.message : String(failure)),
+		);
+	};
 	if (custom.kind === "unreadable") {
 		return (
 			<>
@@ -37,31 +57,96 @@ export function CustomProvidersPanel({ custom, error }: { custom: CustomProvider
 					{custom.providers.length === 0 ? (
 						<p className="faint list-empty">{t("custom.none")}</p>
 					) : (
-						<ul className="list" aria-label={t("custom.tab")}>
-							{custom.providers.map((provider) => (
-								<li key={provider.id} className={editing?.id === provider.id ? "li sel" : "li"}>
-									<span className="grow col g4 custom-row">
-										<span className="row g4">
-											<span className="b">{provider.id}</span>
-											<span className="badge">{apiLabel(provider.api, t)}</span>
-										</span>
-										{provider.problems.includes("bad-base-url") ? (
-											<span className="err xs">{t("custom.badBaseUrl")}</span>
-										) : (
-											<span className="mono xs faint ell">
-												{t("custom.summary", {
-													url: provider.baseUrl ?? t("custom.noBaseUrl"),
-													count: String(provider.models),
-												})}
+						<>
+							<ul className="list" aria-label={t("custom.tab")}>
+								{custom.providers.map((provider) => (
+									<li
+										key={provider.id}
+										className={editing?.id === provider.id ? "li sel cm-provider" : "li cm-provider"}
+									>
+										<div className="row g8">
+											<span className="grow col g4 custom-row">
+												<span className="row g4">
+													<span className="b">{provider.id}</span>
+													<span className="badge">{apiLabel(provider.api, t)}</span>
+												</span>
+												{provider.problems.includes("bad-base-url") ? (
+													<span className="err xs">{t("custom.badBaseUrl")}</span>
+												) : (
+													<span className="mono xs faint ell">
+														{t("custom.summary", {
+															url: provider.baseUrl ?? t("custom.noBaseUrl"),
+															count: String(provider.models.length),
+														})}
+													</span>
+												)}
 											</span>
-										)}
-									</span>
-									<button type="button" className="btn ghost sm" onClick={() => setEditing(provider)}>
-										{t(provider.problems.length > 0 ? "custom.fix" : "custom.edit")}
-									</button>
-								</li>
-							))}
-						</ul>
+											<button type="button" className="btn ghost sm" onClick={() => setEditing(provider)}>
+												{t(provider.problems.length > 0 ? "custom.fix" : "custom.edit")}
+											</button>
+										</div>
+										<ul className="cm-models" aria-label={t("customModel.models")}>
+											{provider.models.map((model) => (
+												<li key={model.id} className="cm-model">
+													<span className="cm-model-name ell">{model.name ?? model.id}</span>
+													{model.name !== null && (
+														<span className="mono xs faint ell cm-model-id">{model.id}</span>
+													)}
+													{model.contextWindow !== null && (
+														<span className="cm-model-ctx">{contextText(model.contextWindow)}</span>
+													)}
+													{model.reasoning && (
+														<Brain
+															size={13}
+															strokeWidth={1.7}
+															role="img"
+															aria-label={t("models.abilityThinking")}
+														/>
+													)}
+													{model.image && (
+														<ImageIcon
+															size={13}
+															strokeWidth={1.7}
+															role="img"
+															aria-label={t("models.abilityImage")}
+														/>
+													)}
+													<span className="cm-model-acts">
+														<button
+															type="button"
+															className="btn ghost sm"
+															aria-label={t("custom.editTitle", { name: model.id })}
+															onClick={() => setEditingModel({ provider, model })}
+														>
+															{t("custom.edit")}
+														</button>
+														<button
+															type="button"
+															className="btn ghost sm danger"
+															aria-label={t("custom.removeModel", { id: model.id })}
+															onClick={() => removeModel(provider.id, model.id)}
+														>
+															{t("custom.remove")}
+														</button>
+													</span>
+												</li>
+											))}
+											<li className="cm-model">
+												<button
+													type="button"
+													className="btn ghost sm cm-add"
+													onClick={() => setEditingModel({ provider, model: null })}
+												>
+													<Plus size={13} strokeWidth={1.9} aria-hidden="true" />
+													{t("customModel.addModel")}
+												</button>
+											</li>
+										</ul>
+									</li>
+								))}
+							</ul>
+							{problem !== null && <p className="err xs">{problem}</p>}
+						</>
 					)}
 					<div className="box-b">
 						<p className="xs faint">{t("custom.where")}</p>
@@ -69,6 +154,15 @@ export function CustomProvidersPanel({ custom, error }: { custom: CustomProvider
 				</div>
 				<CustomProviderForm key={editing?.id ?? ""} entry={editing} onDone={() => setEditing(null)} />
 			</div>
+			{editingModel !== null && (
+				<CustomModelDialog
+					key={`${editingModel.provider.id}/${editingModel.model?.id ?? ""}`}
+					providerId={editingModel.provider.id}
+					models={editingModel.provider.models}
+					model={editingModel.model}
+					onClose={() => setEditingModel(null)}
+				/>
+			)}
 		</>
 	);
 }
@@ -85,6 +179,9 @@ function CustomProviderForm({ entry, onDone }: { entry: CustomProvider | null; o
 	const [api, setApi] = useState<string>(entry?.api ?? "openai-completions");
 	const [baseUrl, setBaseUrl] = useState(entry?.baseUrl ?? "");
 	const [fetched, setFetched] = useState<FetchState>({ kind: "idle" });
+	// Which of the ids the endpoint listed the provider keeps: those it already has, or all of them for one without
+	// models yet. Saving sends them in the endpoint's order.
+	const [picked, setPicked] = useState<Set<string>>(new Set());
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const key = useRef<HTMLInputElement>(null);
@@ -103,7 +200,16 @@ function CustomProviderForm({ entry, onDone }: { entry: CustomProvider | null; o
 			baseUrl: baseUrl.trim(),
 			apiKey: takeKey(),
 		})
-			.then((models) => setFetched({ kind: "found", models }))
+			.then((models) => {
+				setFetched({ kind: "found", models });
+				setPicked(
+					new Set(
+						entry === null || entry.models.length === 0
+							? models
+							: models.filter((id) => entry.models.some((model) => model.id === id)),
+					),
+				);
+			})
 			.catch((failure: unknown) =>
 				setFetched({ kind: "failed", message: failure instanceof Error ? failure.message : String(failure) }),
 			);
@@ -132,7 +238,7 @@ function CustomProviderForm({ entry, onDone }: { entry: CustomProvider | null; o
 				api: customApi,
 				baseUrl: baseUrl.trim(),
 				apiKey,
-				models: fetched.kind === "found" ? fetched.models : null,
+				models: fetched.kind === "found" ? fetched.models.filter((id) => picked.has(id)) : null,
 			}),
 		);
 	};
@@ -230,6 +336,43 @@ function CustomProviderForm({ entry, onDone }: { entry: CustomProvider | null; o
 						{t("common.save")}
 					</button>
 				</div>
+				{fetched.kind === "found" && (
+					<div className="col g6">
+						<div className="row g8">
+							<span className="grow xs faint">{t("custom.pickHint")}</span>
+							<button type="button" className="btn ghost sm" onClick={() => setPicked(new Set(fetched.models))}>
+								{t("custom.pickAll")}
+							</button>
+							<button type="button" className="btn ghost sm" onClick={() => setPicked(new Set())}>
+								{t("custom.pickNone")}
+							</button>
+						</div>
+						<ul className="list box cm-pick" aria-label={t("custom.pickLabel")}>
+							{fetched.models.map((id) => (
+								<li key={id} className="li">
+									<label className="row sm grow choose-row">
+										<input
+											type="checkbox"
+											checked={picked.has(id)}
+											onChange={(event) =>
+												setPicked((current) => {
+													const next = new Set(current);
+													if (event.target.checked) next.add(id);
+													else next.delete(id);
+													return next;
+												})
+											}
+										/>
+										<span className="mono ell">{id}</span>
+									</label>
+									{entry?.models.some((model) => model.id === id) && (
+										<span className="xs faint">{t("custom.pickKept")}</span>
+									)}
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
 				{error && <p className="dlg-error">{error}</p>}
 			</div>
 		</section>

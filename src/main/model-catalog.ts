@@ -7,6 +7,7 @@ import { ModelRuntime } from "@diffra-ai/cli";
 import type {
 	CatalogRefresh,
 	CustomApi,
+	CustomModelEntry,
 	ModelSummary,
 	ModelsSnapshot,
 	ProviderStatus,
@@ -17,7 +18,9 @@ import {
 	type CustomProviderEntry,
 	fetchEndpointModels,
 	readCustomProviders,
+	removeCustomModel,
 	removeCustomProvider,
+	saveCustomModel,
 	saveCustomProvider,
 	storeApiKey,
 } from "./custom-providers.ts";
@@ -108,6 +111,18 @@ export class ModelCatalog {
 		saveCustomProvider(this.modelsPath, entry);
 		await this.runtime.refresh({ allowNetwork: false });
 		if (apiKey) await storeApiKey(this.runtime, entry.id, apiKey);
+	}
+
+	/** Adds a model to a models.json provider or changes one, and reads the file again. */
+	async saveCustomModel(providerId: string, originalId: string | null, model: CustomModelEntry): Promise<void> {
+		saveCustomModel(this.modelsPath, providerId, originalId, model);
+		await this.runtime.refresh({ allowNetwork: false });
+	}
+
+	/** Removes a model from a models.json provider, and reads the file again. */
+	async removeCustomModel(providerId: string, modelId: string): Promise<void> {
+		removeCustomModel(this.modelsPath, providerId, modelId);
+		await this.runtime.refresh({ allowNetwork: false });
 	}
 
 	/** Removes a models.json provider and the key Diffra stored for it. */

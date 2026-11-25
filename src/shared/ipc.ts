@@ -175,6 +175,28 @@ const CustomEndpoint = {
 };
 // Provider ids that models.json can hold and the settings page creates: no spaces or slashes.
 const CustomProviderId = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" });
+// A model entry's id, as the endpoint names it.
+const CustomModelId = Type.String({ minLength: 1, maxLength: 300 });
+// The fields of a models.json model entry the settings dialog edits; the file's other fields stay as they are.
+const CustomModelEntrySchema = Type.Object({
+	id: CustomModelId,
+	name: Type.Union([Type.String({ maxLength: 200 }), Type.Null()]),
+	contextWindow: Type.Union([Type.Integer({ minimum: 1, maximum: 100_000_000 }), Type.Null()]),
+	maxTokens: Type.Union([Type.Integer({ minimum: 1, maximum: 100_000_000 }), Type.Null()]),
+	reasoning: Type.Boolean(),
+	thinkingLevels: Type.Array(ThinkingLevelSchema, { maxItems: THINKING_LEVELS.length }),
+	image: Type.Boolean(),
+	// USD per million tokens; the SDK wants all four rates when a cost is written.
+	cost: Type.Union([
+		Type.Object({
+			input: Type.Number({ minimum: 0, maximum: 1_000_000 }),
+			output: Type.Number({ minimum: 0, maximum: 1_000_000 }),
+			cacheRead: Type.Number({ minimum: 0, maximum: 1_000_000 }),
+			cacheWrite: Type.Number({ minimum: 0, maximum: 1_000_000 }),
+		}),
+		Type.Null(),
+	]),
+});
 const ApprovalTierSchema = Type.Enum([...APPROVAL_TIERS]);
 const PaneSchema = Type.Enum([...BUILT_PANES]);
 // Feedback, own answers and editor text: long enough for a paragraph or a pasted file, bounded for IPC.
@@ -788,6 +810,13 @@ export const requestSchemas = {
 		models: Type.Union([Type.Array(Type.String({ minLength: 1, maxLength: 300 }), { maxItems: 2000 }), Type.Null()]),
 	}),
 	"providers.removeCustom": Type.Object({ id: CustomProviderId }),
+	/** Adds a model to a models.json provider or changes one; a null `originalId` adds it. */
+	"providers.saveCustomModel": Type.Object({
+		providerId: CustomProviderId,
+		originalId: Type.Union([CustomModelId, Type.Null()]),
+		model: CustomModelEntrySchema,
+	}),
+	"providers.removeCustomModel": Type.Object({ providerId: CustomProviderId, modelId: CustomModelId }),
 	/** Lists an endpoint's models; without a key it uses the stored key of `id`. */
 	"providers.fetchModels": Type.Object({
 		id: Type.Union([CustomProviderId, Type.Null()]),
@@ -1262,6 +1291,8 @@ export interface RequestResults {
 	"auth.signOut": null;
 	"providers.saveCustom": null;
 	"providers.removeCustom": null;
+	"providers.saveCustomModel": null;
+	"providers.removeCustomModel": null;
 	/** The model ids the endpoint lists. */
 	"providers.fetchModels": string[];
 	"search.query": SearchResults;

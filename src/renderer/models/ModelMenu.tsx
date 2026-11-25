@@ -7,6 +7,7 @@ import { Box, Check, CircleCheck, Search, Settings } from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	type CatalogRefresh,
+	type CustomModel,
 	type ModelRef,
 	type ModelSummary,
 	modelKey,
@@ -15,6 +16,7 @@ import {
 import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
+import { CustomModelDialog } from "../settings/CustomModelDialog.tsx";
 import { useModels, useSession } from "../streams.ts";
 import { Popover, type PopoverAnchor } from "../ui/Popover.tsx";
 import { same } from "./ModelTable.tsx";
@@ -49,6 +51,8 @@ export function ModelMenu({
 	const showError = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
 	const list = useRef<HTMLDivElement>(null);
 	const card = useRef<HTMLElement>(null);
+	// The model config dialog, open over the menu; the menu keeps its place under it until it closes.
+	const [config, setConfig] = useState(false);
 
 	useEffect(() => {
 		let current = true;
@@ -94,6 +98,12 @@ export function ModelMenu({
 		: sorted;
 	const active =
 		shown.find((model) => same(model, highlight)) ?? shown.find((model) => same(model, current)) ?? shown[0];
+	// A model of a custom provider: its models.json entry holds what the card shows and the dialog edits.
+	const customProvider =
+		active === undefined || catalog?.custom.kind !== "ok"
+			? null
+			: (catalog.custom.providers.find(({ id }) => id === active.provider) ?? null);
+	const entry = active === undefined ? null : (customProvider?.models.find(({ id }) => id === active.id) ?? null);
 
 	const use = (model: ModelSummary) => {
 		const ref = { provider: model.provider, id: model.id };
@@ -159,7 +169,15 @@ export function ModelMenu({
 	}, [activeKey, models, refresh, anchor]);
 
 	return (
-		<Popover anchor={anchor} label={t("models.menu")} className="model-menu" onClose={onClose}>
+		<Popover
+			anchor={anchor}
+			label={t("models.menu")}
+			className="model-menu"
+			// A press in the dialog over the menu is outside the menu, and must not take the menu away.
+			onClose={() => {
+				if (!config) onClose();
+			}}
+		>
 			<div className="mm-search">
 				<Search size={15} strokeWidth={1.7} aria-hidden="true" />
 				<input
@@ -233,15 +251,36 @@ export function ModelMenu({
 			</button>
 			{active && (
 				<section ref={card} className="mm-card" aria-label={active.id}>
-					{(active.image || thinks(active)) && <span className="b">{t("models.abilities")}</span>}
-					{active.image && <Ability label={t("models.abilityImage")} />}
-					{thinks(active) && <Ability label={t("models.abilityThinking")} />}
-					<dl className="mm-facts">
-						<dt>{t("models.context")}</dt>
-						<dd>{contextText(active.contextWindow)}</dd>
-						<dt>{t("models.price")}</dt>
-						<dd>{priceText(active.price)}</dd>
-					</dl>
+					{entry !== null ? (
+						<dl className="mm-facts">
+							<dt>{t("models.context")}</dt>
+							<dd>{entry.contextWindow === null ? t("models.unset") : contextText(entry.contextWindow)}</dd>
+							<dt>{t("customModel.maxTokens")}</dt>
+							<dd>{entry.maxTokens === null ? t("models.unset") : contextText(entry.maxTokens)}</dd>
+							<dt>{t("models.abilityThinking")}</dt>
+							<dd>{entry.reasoning ? levelNames(entry.thinkingLevels, t) : t("models.unsupported")}</dd>
+							<dt>{t("models.imagesFact")}</dt>
+							<dd>{entry.image ? t("models.yes") : t("models.no")}</dd>
+							<dt>{t("models.priceFact")}</dt>
+							<dd>
+								{entry.cost === null
+									? t("models.unset")
+									: priceText({ input: entry.cost.input, output: entry.cost.output })}
+							</dd>
+						</dl>
+					) : (
+						<>
+							{(active.image || thinks(active)) && <span className="b">{t("models.abilities")}</span>}
+							{active.image && <Ability label={t("models.abilityImage")} />}
+							{thinks(active) && <Ability label={t("models.abilityThinking")} />}
+							<dl className="mm-facts">
+								<dt>{t("models.context")}</dt>
+								<dd>{contextText(active.contextWindow)}</dd>
+								<dt>{t("models.price")}</dt>
+								<dd>{priceText(active.price)}</dd>
+							</dl>
+						</>
+					)}
 					{thinks(active) && (
 						<>
 							<hr className="pop-sep" />
@@ -260,6 +299,11 @@ export function ModelMenu({
 							</fieldset>
 							<span className="xs faint">{t("models.thinkingHint")}</span>
 						</>
+					)}
+					{entry !== null && (
+						<button type="button" className="btn sm" onClick={() => setConfig(true)}>
+							{t("models.editConfig")}
+						</button>
 					)}
 					{target.kind !== "default" && (
 						<>
@@ -280,8 +324,24 @@ export function ModelMenu({
 					)}
 				</section>
 			)}
+			{config && customProvider !== null && entry !== null && (
+				<CustomModelDialog
+					providerId={customProvider.id}
+					models={customProvider.models}
+					model={entry}
+					onClose={() => setConfig(false)}
+				/>
+			)}
 		</Popover>
 	);
+}
+
+/** The thinking levels a custom model offers, without "off": "low · medium · high". */
+function levelNames(levels: CustomModel["thinkingLevels"], t: ReturnType<typeof useT>): string {
+	return levels
+		.filter((level) => level !== "off")
+		.map((level) => t(THINKING_KEYS[level]))
+		.join(" · ");
 }
 
 // The card's distance from the list, and from the window's edges.

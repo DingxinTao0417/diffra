@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	fetchEndpointModels,
 	readCustomProviders,
+	removeCustomModel,
 	removeCustomProvider,
+	saveCustomModel,
 	saveCustomProvider,
 } from "./custom-providers.ts";
 
@@ -34,7 +36,10 @@ describe("readCustomProviders", () => {
 					"my-gateway": {
 						api: "openai-completions",
 						baseUrl: "https://llm.internal.example/v1",
-						models: [{ id: "a" }, { id: "b" }],
+						models: [
+							{ id: "a", name: "A", contextWindow: 128000, reasoning: true, input: ["text", "image"] },
+							{ id: "b" },
+						],
 					},
 					ollama: { api: "openai-completions", baseUrl: "localhost:11434" },
 					anthropic: { baseUrl: "https://proxy.example.com" },
@@ -48,7 +53,28 @@ describe("readCustomProviders", () => {
 					id: "my-gateway",
 					api: "openai-completions",
 					baseUrl: "https://llm.internal.example/v1",
-					models: 2,
+					models: [
+						{
+							id: "a",
+							name: "A",
+							contextWindow: 128000,
+							maxTokens: null,
+							reasoning: true,
+							thinkingLevels: ["off", "minimal", "low", "medium", "high"],
+							image: true,
+							cost: null,
+						},
+						{
+							id: "b",
+							name: null,
+							contextWindow: null,
+							maxTokens: null,
+							reasoning: false,
+							thinkingLevels: ["off"],
+							image: false,
+							cost: null,
+						},
+					],
 					hasKey: true,
 					problems: [],
 				},
@@ -56,7 +82,7 @@ describe("readCustomProviders", () => {
 					id: "ollama",
 					api: "openai-completions",
 					baseUrl: "localhost:11434",
-					models: 0,
+					models: [],
 					hasKey: false,
 					problems: ["bad-base-url"],
 				},
@@ -64,7 +90,7 @@ describe("readCustomProviders", () => {
 					id: "anthropic",
 					api: null,
 					baseUrl: "https://proxy.example.com",
-					models: 0,
+					models: [],
 					hasKey: false,
 					problems: [],
 				},
@@ -195,5 +221,182 @@ describe("fetchEndpointModels", () => {
 		await expect(fetchEndpointModels("openai-completions", "https://llm.example/v1", undefined)).rejects.toThrow(
 			"did not answer with a model list",
 		);
+	});
+});
+
+describe("saveCustomModel and removeCustomModel", () => {
+	const entry = {
+		id: "qwen3-coder",
+		name: "Qwen 3 Coder",
+		contextWindow: 262144,
+		maxTokens: 32768,
+		reasoning: true,
+		thinkingLevels: ["off", "low", "high"] as ["off", "low", "high"],
+		image: true,
+		cost: { input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.3 },
+	};
+	const file = (models: unknown[]) => ({
+		$schema: "https://pi.dev/schemas/models.schema.json",
+		providers: {
+			gw: { api: "openai-completions", baseUrl: "https://llm.example/v1", headers: { "x-team": "a" }, models },
+			other: { baseUrl: "https://other.example", models: [{ id: "kept" }] },
+		},
+	});
+
+	it("edits the one entry it was given, keeping the rest of the file as it was", () => {
+		writeFileSync(
+			path,
+			JSON.stringify(
+				file([
+					{ id: "kept", name: "Kept", contextWindow: 64000, compat: { requiresThinkingAsText: true } },
+					{ id: "qwen3-coder", name: "Old name", maxTokens: 8192, headers: { "x-model": "b" } },
+					{ id: "last" },
+				]),
+			),
+		);
+		saveCustomModel(path, "gw", "qwen3-coder", {
+			...entry,
+			thinkingLevels: ["off", "low", "medium", "high", "xhigh"],
+		});
+		const data = read();
+		expect(data).toEqual(
+			file([
+				{ id: "kept", name: "Kept", contextWindow: 64000, compat: { requiresThinkingAsText: true } },
+				{
+					id: "qwen3-coder",
+					name: "Qwen 3 Coder",
+					maxTokens: 32768,
+					headers: { "x-model": "b" },
+					contextWindow: 262144,
+					reasoning: true,
+					input: ["text", "image"],
+					cost: { input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.3 },
+					thinkingLevelMap: { minimal: null, xhigh: "xhigh", max: null },
+				},
+				{ id: "last" },
+			]),
+		);
+		// The provider's own fields are left alone as well.
+		expect(data.providers.gw.headers).toEqual({ "x-team": "a" });
+		expect(data.providers.other).toEqual({ baseUrl: "https://other.example", models: [{ id: "kept" }] });
+	});
+
+	it("adds a model at the end, renames one in place, and writes the levels as nulls", () => {
+		writeFileSync(path, JSON.stringify(file([{ id: "a" }, { id: "b" }])));
+		saveCustomModel(path, "gw", null, { ...entry, id: "c", name: null, cost: null, reasoning: false, image: false });
+		saveCustomModel(path, "gw", "a", { ...entry, id: "renamed", image: false, thinkingLevels: ["off", "high"] });
+		const models = read().providers.gw.models;
+		expect(models.map((model: { id: string }) => model.id)).toEqual(["renamed", "b", "c"]);
+		expect(models[0]).toEqual({
+			id: "renamed",
+			name: "Qwen 3 Coder",
+			contextWindow: 262144,
+			maxTokens: 32768,
+			reasoning: true,
+			cost: { input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.3 },
+			thinkingLevelMap: {
+				minimal: null,
+				low: null,
+				medium: null,
+				xhigh: null,
+				max: null,
+			},
+		});
+		// A model that does not think keeps no level map, and no price stays out of the file.
+		expect(models[2]).toEqual({ id: "c", contextWindow: 262144, maxTokens: 32768 });
+	});
+
+	it("keeps a model's levels while it does not think, and gives them back when it does", () => {
+		writeFileSync(path, JSON.stringify(file([{ id: "a", reasoning: true, thinkingLevelMap: { minimal: null } }])));
+		saveCustomModel(path, "gw", "a", { ...entry, id: "a", reasoning: false, image: false, cost: null });
+		expect(read().providers.gw.models[0]).toEqual({
+			id: "a",
+			name: "Qwen 3 Coder",
+			contextWindow: 262144,
+			maxTokens: 32768,
+			thinkingLevelMap: { minimal: null },
+		});
+		saveCustomModel(path, "gw", "a", { ...entry, id: "a", thinkingLevels: ["off", "medium"] });
+		expect(read().providers.gw.models[0].thinkingLevelMap).toEqual({
+			minimal: null,
+			low: null,
+			high: null,
+			xhigh: null,
+			max: null,
+		});
+	});
+
+	it("refuses numbers that are not positive whole ones, a duplicate id, and a provider it does not have", () => {
+		writeFileSync(path, JSON.stringify(file([{ id: "a" }])));
+		expect(() => saveCustomModel(path, "gw", null, { ...entry, id: "b", contextWindow: 0 })).toThrow("contextWindow");
+		expect(() => saveCustomModel(path, "gw", null, { ...entry, id: "b", maxTokens: 1.5 })).toThrow("maxTokens");
+		expect(() => saveCustomModel(path, "gw", null, { ...entry, id: "a" })).toThrow("already has a model a");
+		expect(() => saveCustomModel(path, "gw", "missing", entry)).toThrow("no model missing");
+		expect(() => saveCustomModel(path, "nope", null, entry)).toThrow("no provider nope");
+		expect(() => removeCustomModel(path, "gw", "missing")).toThrow("no model missing");
+		expect(read().providers.gw.models).toEqual([{ id: "a" }]);
+	});
+
+	it("removes one model and refuses a file it cannot edit as plain JSON", () => {
+		writeFileSync(path, JSON.stringify(file([{ id: "a" }, { id: "b" }])));
+		removeCustomModel(path, "gw", "a");
+		expect(read().providers.gw.models).toEqual([{ id: "b" }]);
+		writeFileSync(path, '{ // mine\n "providers": {} }');
+		expect(() => saveCustomModel(path, "gw", null, entry)).toThrow("plain JSON");
+		expect(() => removeCustomModel(path, "gw", "b")).toThrow("plain JSON");
+		expect(readFileSync(path, "utf8")).toBe('{ // mine\n "providers": {} }');
+	});
+});
+
+describe("model entries as the settings page reads them", () => {
+	it("works out the levels the SDK supports, the image input and the price", () => {
+		writeFileSync(
+			path,
+			JSON.stringify({
+				providers: {
+					gw: {
+						models: [
+							{ id: "plain" },
+							{
+								id: "partial-cost",
+								cost: { input: 1 },
+							},
+							{
+								id: "levels",
+								reasoning: true,
+								thinkingLevelMap: { off: null, minimal: null, high: null, xhigh: "xhigh" },
+								input: ["image"],
+							},
+						],
+					},
+				},
+			}),
+		);
+		const providers = readCustomProviders(path, noKey);
+		expect(providers).toMatchObject({
+			kind: "ok",
+			providers: [
+				{
+					models: [
+						{
+							id: "plain",
+							reasoning: false,
+							thinkingLevels: ["off"],
+							image: false,
+							cost: null,
+							name: null,
+							contextWindow: null,
+						},
+						{ id: "partial-cost", cost: null },
+						{
+							id: "levels",
+							reasoning: true,
+							thinkingLevels: ["low", "medium", "xhigh"],
+							image: true,
+						},
+					],
+				},
+			],
+		});
 	});
 });

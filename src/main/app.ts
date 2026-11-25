@@ -1637,6 +1637,18 @@ function start(options: AppOptions): void {
 					await models.update();
 					return null;
 				},
+				"providers.saveCustomModel": async ({ providerId, originalId, model }) => {
+					await models.saveCustomModel(providerId, originalId, model);
+					await host.syncModels();
+					await models.update();
+					return null;
+				},
+				"providers.removeCustomModel": async ({ providerId, modelId }) => {
+					await models.removeCustomModel(providerId, modelId);
+					await host.syncModels();
+					await models.update();
+					return null;
+				},
 				"providers.fetchModels": ({ id, api, baseUrl, apiKey }) => models.fetchModels(id, api, baseUrl, apiKey),
 				"search.query": ({ text, workspaceId }) => directory.search(text, workspaceId),
 				"file.reveal": ({ workspaceId, path }) => {
