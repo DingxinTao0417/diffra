@@ -236,6 +236,7 @@ The desktop tools are inline extensions registered through `DefaultResourceLoade
 ## 9. Renderer
 
 - One React tree per window. Each session's state is a store fed by its IPC stream and read with `useSyncExternalStore`; no state library.
+- The composer keeps unsent text and attachments in the window's memory (`session/drafts.ts`), by session id, with a separate draft for the new-session page. Switching sessions or opening another page does not discard drafts. Submitting clears only that draft; text and attachments added while a new session starts go with it. Drafts are not written to disk or shared across windows.
 - Components follow the canvas boards. Colors, spacing and radii are the canvas tokens as CSS variables; light and dark follow the system unless Settings › Appearance sets one (`nativeTheme.themeSource`, so the system's window controls follow too). The accent, the fonts and the density are attributes on the document (`data-accent`, `data-ui-font`, `data-code-font`, `data-density`) that pick the variables.
 - Strings come from `zh-CN` and `en` tables; the language follows the system unless set, and changing it in Settings switches windows, the menu and main's strings at once.
 - Inter, JetBrains Mono and Noto Sans SC are bundled; nothing loads from the network. The interface's Chinese glyphs come from Noto Sans SC's variable axis, so the fractional weights the boards use (520, 620, …) render the same on macOS and Windows instead of rounding to each system's Chinese font faces.

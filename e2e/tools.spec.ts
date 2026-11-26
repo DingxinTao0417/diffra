@@ -17,6 +17,7 @@ async function reply(page: Page, text: string) {
 
 test("opens the tree from the session menu, filters and labels it, and moves to another branch with a summary", async () => {
 	const { page, errors, close } = await launch();
+	const mod = process.platform === "darwin" ? "Meta" : "Control";
 	await startSession(page, "first idea");
 	await reply(page, "Echo: first idea");
 	await send(page, "second idea");
@@ -62,7 +63,7 @@ test("opens the tree from the session menu, filters and labels it, and moves to 
 	// A new message makes a second branch; going back to the first branch's reply summarizes the one left.
 	await send(page, "third idea");
 	await reply(page, "Echo: third idea");
-	await page.keyboard.press("Control+Shift+T");
+	await page.keyboard.press(`${mod}+Shift+T`);
 	await rows.filter({ hasText: "Echo: second idea" }).click();
 	await page
 		.getByRole("region", { name: "Selected entry" })
@@ -74,7 +75,7 @@ test("opens the tree from the session menu, filters and labels it, and moves to 
 	await expect(transcript(page).locator(".umsg")).toHaveText(["first idea", "second idea"]);
 	await expect(box(page)).toHaveValue("");
 
-	await page.keyboard.press("Control+Shift+T");
+	await page.keyboard.press(`${mod}+Shift+T`);
 	await expect(rows.filter({ hasText: "[branch summary]" })).toHaveCount(1);
 	await page.getByRole("button", { name: "All", exact: true }).click();
 	await expect(rows.filter({ hasText: "[label: idea-2]" })).toHaveCount(1);

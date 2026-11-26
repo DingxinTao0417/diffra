@@ -45,10 +45,10 @@ import type { CompletionSource } from "./Completion.tsx";
 import { Composer, type McpServersSource } from "./Composer.tsx";
 import { Conversation, type ConversationHandle } from "./Conversation.tsx";
 import { DESKTOP_COMMANDS, desktopCommand } from "./commands.ts";
-import { takeDraft } from "./drafts.ts";
+import { updateDraft } from "./drafts.ts";
 import { FileLinks } from "./file-links.ts";
 import { GoalBar } from "./GoalBar.tsx";
-import { mention, useMentions } from "./mentions.ts";
+import { mention } from "./mentions.ts";
 import { Overview, useOverviewOpen } from "./Overview.tsx";
 import { SessionStatus } from "./SessionStatus.tsx";
 import { SubagentTitle, SubagentView } from "./SubagentView.tsx";
@@ -75,14 +75,6 @@ export function SessionView({
 	const snapshot = useSession(summary.id);
 	const settings = useDesktopSettings();
 	const conversation = useRef<ConversationHandle>(null);
-	// What the box holds, so it comes back after a subagent's view took the transcript's place.
-	const typed = useRef<string | null>(null);
-	typed.current ??= takeDraft(summary.id);
-	const keepTyped = useCallback((text: string) => {
-		typed.current = text;
-	}, []);
-	// What the Files pane mentioned last, for the composer to add; the number tells two mentions of one file apart.
-	const [inserted, setInserted] = useState<{ text: string; id: number } | null>(null);
 	const [goalDialog, setGoalDialog] = useState<"set" | "edit" | null>(null);
 	const [overview, setOverview] = useOverviewOpen();
 	// The card hides in a column narrower than OVERVIEW_MIN_WIDTH (session.css); the button says what is on screen.
@@ -112,7 +104,6 @@ export function SessionView({
 	const sessionId = summary.id;
 	const detail = settings?.transcriptDetail ?? "normal";
 	usePaneShortcuts(sessionId, actions.report);
-	useMentions(sessionId, (text) => setInserted((old) => ({ text, id: (old?.id ?? 0) + 1 })));
 
 	// Ctrl Shift T (Cmd Shift T on macOS) opens the session's tree, as the session menu's Tree does.
 	useEffect(() => {
@@ -234,7 +225,7 @@ export function SessionView({
 	};
 	const backFromTree = (text: string | null) => {
 		// A user message's text goes back into the box unless something is typed there, as in the CLI.
-		if (text !== null && (typed.current ?? "").trim() === "") typed.current = text;
+		if (text !== null) updateDraft(sessionId, (draft) => (draft.text.trim() === "" ? { ...draft, text } : draft));
 		actions.navigate({ kind: "session", sessionId });
 	};
 	const goal = snapshot?.goal;
@@ -430,9 +421,7 @@ export function SessionView({
 									run={snapshot?.running ? { onQueue: send("session.followUp"), onStop: stop } : null}
 									completion={completion}
 									mcp={mcp}
-									draft={typed.current}
-									inserted={inserted}
-									onTyped={keepTyped}
+									sessionId={sessionId}
 									onSend={send("session.prompt")}
 								/>
 							</>

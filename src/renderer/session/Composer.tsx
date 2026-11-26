@@ -31,6 +31,8 @@ import { ApprovalControl, type ApprovalControls } from "./ApprovalControl.tsx";
 import { type AttachFailure, type Attachment, foldPaste, type Outgoing, outgoing, readFiles } from "./attachments.ts";
 import { CompletionList, type CompletionSource, type Edit, useCompletion } from "./Completion.tsx";
 import type { CommandOption } from "./commands.ts";
+import { clearDraft, draftOf, updateDraft, useDraft } from "./drafts.ts";
+import { useMentions } from "./mentions.ts";
 
 /** The model control: its text ("opus-5-5 · High"), what opens the model menu, and whether it reads images. */
 export interface ModelControl {
@@ -67,9 +69,7 @@ export function Composer({
 	completion,
 	mcp = null,
 	placeholder,
-	draft,
-	inserted = null,
-	onTyped,
+	sessionId,
 	onSend,
 }: {
 	disabled: boolean;
@@ -103,12 +103,8 @@ export function Composer({
 	mcp?: McpServersSource | null;
 	/** The empty box's hint where it differs: the new-session page has no commands to complete yet. */
 	placeholder?: string;
-	/** Text the box starts with, such as the message a fork was made before. */
-	draft: string;
-	/** Text to add to the box, such as a file the Files pane mentions; a new number adds it again. */
-	inserted?: { text: string; id: number } | null;
-	/** Hears what is in the box, as it changes. */
-	onTyped?: (text: string) => void;
+	/** The draft's session, or null for the new-session page. */
+	sessionId: string | null;
 	onSend: (message: Outgoing) => void;
 }) {
 	const t = useT();
@@ -117,9 +113,8 @@ export function Composer({
 	const followUp = settings?.sendWhileRunning === "follow-up";
 	const modEnter = settings?.enterKey === "mod-enter";
 	const sendKey = modEnter ? `${window.diffra.platform === "darwin" ? "⌘" : "Ctrl"} Enter` : "Enter";
-	const [text, setText] = useState(draft);
-	const [caret, setCaret] = useState(draft.length);
-	const [attachments, setAttachments] = useState<Attachment[]>([]);
+	const { text, attachments } = useDraft(sessionId);
+	const [caret, setCaret] = useState(text.length);
 	const [failures, setFailures] = useState<AttachFailure[]>([]);
 	// Files are being dragged over the window: the box shows where they go.
 	const [dragging, setDragging] = useState(false);
@@ -148,7 +143,9 @@ export function Composer({
 		else approval?.setMode("plan");
 	};
 
-	useEffect(() => onTyped?.(text), [text, onTyped]);
+	const setText = (text: string) => updateDraft(sessionId, (draft) => ({ ...draft, text }));
+	const setAttachments = (change: (current: readonly Attachment[]) => Attachment[]) =>
+		updateDraft(sessionId, (draft) => ({ ...draft, attachments: change(draft.attachments) }));
 
 	// The box grows with what is typed up to ten lines and scrolls after that (the stylesheet's --cin-lines); where
 	// more text is out of sight, the edge it lies past fades it out instead of cutting the line.
@@ -180,16 +177,13 @@ export function Composer({
 		return () => cancelAnimationFrame(frame);
 	}, [text, updateFade]);
 
-	// A mention goes at the end of what is typed, with a space after it, and the box takes the focus to go on. A lone
-	// `@` gets no space and the caret after it, so the list of files opens for the user to pick one.
-	useEffect(() => {
-		if (!inserted) return;
-		pendingCaret.current = Number.MAX_SAFE_INTEGER;
-		setCaret(Number.MAX_SAFE_INTEGER);
-		const after = inserted.text === "@" ? "" : " ";
-		setText((current) => `${current}${current === "" || /\s$/.test(current) ? "" : " "}${inserted.text}${after}`);
+	// A mention updates the draft even if the composer is hidden. When visible, take focus at its end.
+	useMentions(sessionId, () => {
+		const end = draftOf(sessionId).text.length;
 		input.current?.focus();
-	}, [inserted]);
+		pendingCaret.current = end;
+		setCaret(end);
+	});
 
 	useLayoutEffect(() => {
 		const element = input.current;
@@ -278,9 +272,8 @@ export function Composer({
 	const submit = (queueIt: boolean, typed = text) => {
 		const sent = outgoing(typed, attachments);
 		if (!sent || disabled || waiting || starting) return;
-		setText("");
+		clearDraft(sessionId);
 		setCaret(0);
-		setAttachments([]);
 		setFailures([]);
 		if (queueIt && run) run.onQueue(sent);
 		else onSend(sent);
@@ -349,7 +342,7 @@ export function Composer({
 		takeQueue?.(action)
 			.then((texts) => {
 				if (texts.length === 0) return;
-				const next = [...texts, text].filter((part) => part.trim() !== "").join("\n\n");
+				const next = [...texts, draftOf(sessionId).text].filter((part) => part.trim() !== "").join("\n\n");
 				edit({ text: next, caret: next.length });
 			})
 			.catch((error: unknown) => console.error("Taking messages off the queue failed", error));

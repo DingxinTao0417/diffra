@@ -1,9 +1,10 @@
 // The composer end to end: `/` and `@` completion, the ＋ menu with prompt templates, attaching an image
-// (picked or dropped), the warning when the model can't read images, and a long paste folded into a chip.
+// (picked or dropped), the warning when the model can't read images, a long paste folded into a chip,
+// and drafts that stay with their session when the composer unmounts.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { launch, openWorkspace, send, startSession, transcript } from "./helpers.ts";
+import { launch, openPane, openWorkspace, send, sidebar, startSession, transcript } from "./helpers.ts";
 
 // A 1×1 PNG.
 const PIXEL = Buffer.from(
@@ -13,6 +14,84 @@ const PIXEL = Buffer.from(
 const box = (page: Page) => page.getByRole("textbox", { name: "Message" });
 const suggestions = (page: Page) => page.getByRole("listbox", { name: "Suggestions" });
 const attachments = (page: Page) => page.getByRole("list", { name: "Attachments" });
+
+test("keeps each session's unsent draft across sessions, Settings and the tree", async () => {
+	const { page, errors, close } = await launch();
+	try {
+		const side = sidebar(page);
+		const first = "Unsent prompt A\n第二行 ";
+		const second = "Unsent prompt B";
+		await startSession(page, "Draft session A");
+		await expect(transcript(page).getByText("Echo: Draft session A")).toBeVisible();
+		await box(page).fill(first);
+		await page
+			.locator('input[type="file"]')
+			.setInputFiles({ name: "draft.png", mimeType: "image/png", buffer: PIXEL });
+		await expect(attachments(page).getByText("draft.png")).toBeVisible();
+
+		await side.getByRole("button", { name: "New session", exact: true }).click();
+		await expect(box(page)).toHaveValue("");
+		await send(page, "Draft session B");
+		await expect(transcript(page).getByText("Echo: Draft session B")).toBeVisible();
+		await box(page).fill(second);
+		await side.getByRole("button", { name: "Settings", exact: true }).click();
+		await expect(box(page)).toBeHidden();
+		await page.getByRole("button", { name: "← Back to sessions" }).click();
+		await expect(box(page)).toHaveValue(second);
+		await expect(attachments(page)).toBeHidden();
+
+		const switchTo = (name: string) => side.getByRole("button", { name: new RegExp(name) }).click();
+		await switchTo("Draft session A");
+		await expect(box(page)).toHaveValue(first);
+		await expect(attachments(page).getByText("draft.png")).toBeVisible();
+		await openPane(page, "Files");
+		await page.getByRole("button", { name: "hello.txt", exact: true }).click();
+		await page.getByRole("button", { name: "@ Mention" }).click();
+		const mentioned = `${first}@hello.txt `;
+		await expect(box(page)).toHaveValue(mentioned);
+		await page.getByRole("button", { name: "Session menu" }).click();
+		await page.getByRole("menuitem", { name: /Tree/ }).click();
+		await expect(box(page)).toBeHidden();
+		await page.getByRole("button", { name: "Back to the session" }).click();
+		await expect(box(page)).toHaveValue(mentioned);
+		await expect(attachments(page).getByText("draft.png")).toBeVisible();
+
+		await page.getByRole("button", { name: "Send", exact: true }).click();
+		await expect(box(page)).toHaveValue("");
+		await expect(attachments(page)).toBeHidden();
+		await switchTo("Draft session B");
+		await expect(box(page)).toHaveValue(second);
+		await switchTo("Draft session A");
+		await expect(box(page)).toHaveValue("");
+		await expect(attachments(page)).toBeHidden();
+		expect(errors).toEqual([]);
+	} finally {
+		await close();
+	}
+});
+
+test("keeps a separate draft on the new-session page until sent", async () => {
+	const { page, errors, close } = await launch();
+	try {
+		const side = sidebar(page);
+		const newSession = side.getByRole("button", { name: "New session", exact: true });
+		await startSession(page, "Existing session");
+		await expect(transcript(page).getByText("Echo: Existing session")).toBeVisible();
+		await newSession.click();
+		await box(page).fill("First message draft");
+		await side.getByRole("button", { name: /Existing session/ }).click();
+		await expect(box(page)).toHaveValue("");
+		await newSession.click();
+		await expect(box(page)).toHaveValue("First message draft");
+		await box(page).press("Enter");
+		await expect(transcript(page).getByText("Echo: First message draft")).toBeVisible();
+		await newSession.click();
+		await expect(box(page)).toHaveValue("");
+		expect(errors).toEqual([]);
+	} finally {
+		await close();
+	}
+});
 
 test("completes `/` commands and `@` files, and a command picked with Enter is sent", async () => {
 	const { page, errors, close } = await launch();

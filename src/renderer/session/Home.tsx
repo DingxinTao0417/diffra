@@ -2,7 +2,7 @@
 // (a project here or on a server, or no folder: the default workspace; or a folder opened on a server now), the
 // branch or where else the session runs (a new or existing worktree, a pull request's branch), and the model.
 import { Check, ChevronDown, FolderGit2, GitBranch, GitPullRequest, Plus, Server } from "lucide-react";
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useState } from "react";
 import type { ApprovalMode, StartApproval } from "../../shared/decisions.ts";
 import type { RunLocation, Workspace, WorkspaceGit } from "../../shared/ipc.ts";
 import { type ModelSummary, modelKey } from "../../shared/models.ts";
@@ -20,7 +20,7 @@ import type { Outgoing } from "./attachments.ts";
 import type { CompletionSource } from "./Completion.tsx";
 import { Composer } from "./Composer.tsx";
 import type { CommandOption } from "./commands.ts";
-import { leaveDraft } from "./drafts.ts";
+import { moveHomeDraft } from "./drafts.ts";
 
 type Picker = { kind: "workspace"; anchor: PopoverAnchor } | { kind: "location"; anchor: PopoverAnchor } | null;
 
@@ -50,8 +50,6 @@ export function Home({
 	// The mode sessions start in here and whether the folder is trusted; null until read.
 	const [standing, setStanding] = useState<{ mode: ApprovalMode; trusted: boolean } | null>(null);
 	const catalog = useModels();
-	// What is typed while the session starts goes with it into the session's box.
-	const typed = useRef("");
 	const workspace =
 		workspaces.find(({ id }) => id === chosenId) ??
 		workspaces.find(({ isDefault }) => !isDefault) ??
@@ -123,7 +121,7 @@ export function Home({
 				approval,
 				message,
 			);
-			leaveDraft(sessionId, typed.current);
+			moveHomeDraft(sessionId);
 			actions.navigate({ kind: "session", sessionId });
 		} catch (failure) {
 			setError(failure instanceof Error ? failure.message : String(failure));
@@ -206,10 +204,7 @@ export function Home({
 					run={null}
 					completion={completion}
 					placeholder={t("composer.placeholderNew")}
-					draft=""
-					onTyped={(text) => {
-						typed.current = text;
-					}}
+					sessionId={null}
 					onSend={(message) => void start(message)}
 				/>
 			</div>
