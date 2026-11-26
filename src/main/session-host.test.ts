@@ -1585,7 +1585,7 @@ describe("SessionHost terminal", () => {
 		expect(killed).toHaveLength(2);
 	});
 
-	it("gives a background command a read-only tab that the overview card opens again after it was closed", async () => {
+	it("tracks a background command without a tab, and opens its read-only tab on request", async () => {
 		const { host } = start([
 			fauxAssistantMessage([fauxToolCall("bash", { command: "echo started; sleep 30", run_in_background: true })], {
 				stopReason: "toolUse",
@@ -1600,10 +1600,10 @@ describe("SessionHost terminal", () => {
 		});
 		const commandId = view.current().commands[0]?.id ?? "";
 		const tab = { kind: "command", id: `command:${commandId}`, commandId, name: "echo started; sleep 30" };
-		expect(view.current().terminals).toEqual({ tabs: [tab], active: tab.id, unseen: [tab.id] });
-		// The tab is in the strip with its dot; the panel stays hidden until the user shows it.
+		expect(view.current().terminals).toEqual({ tabs: [], active: null, unseen: [] });
+		expect(view.current().panel).toMatchObject({ shown: false, tabs: [], unseen: [] });
 		const strip = { kind: "terminal", id: tab.id };
-		expect(view.current().panel).toMatchObject({ shown: false, tabs: [strip], unseen: [`terminal:${tab.id}`] });
+		host.showCommand(id, commandId);
 		host.closeTab(id, { kind: "terminal", id: tab.id });
 		expect(view.current().terminals.tabs).toEqual([]);
 		expect(view.current().panel.tabs).toEqual([]);

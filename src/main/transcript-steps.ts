@@ -46,7 +46,13 @@ export function startStep(name: string, args: unknown, cwd: string): ToolStep {
 			return { kind: "edit", path: shortPath(value("path"), cwd), change: null };
 		case "bash":
 		case "powershell":
-			return { kind: "command", shell: name, command: value("command"), outcome: null };
+			return {
+				kind: "command",
+				shell: name,
+				command: value("command"),
+				outcome: null,
+				...(field(args, "run_in_background") === true ? { background: true } : {}),
+			};
 		case "grep":
 			return { kind: "search", pattern: value("pattern") };
 		case "find":

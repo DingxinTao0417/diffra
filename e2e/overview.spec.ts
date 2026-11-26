@@ -220,11 +220,10 @@ test("Background follows a running command (its output, Stop), Environment an ex
 	await openOverview(page);
 	const background = section(page, "Background");
 	await expect(background.getByText("$ while true; do echo tick; sleep 0.3; done")).toBeVisible();
-	// The row opens the command's tab in the Terminal pane (terminal.spec.ts).
-	await expect(background.getByRole("button", { name: /^Output of while true/ })).toBeVisible();
+	const output = background.getByRole("button", { name: /^Output of while true/ });
+	await expect(output).toContainText("Running");
 	await background.getByRole("button", { name: /^Stop while true/ }).click();
-	// A command that ended is no longer in the background.
-	await expect(background.getByText("$ while true; do echo tick; sleep 0.3; done")).toBeHidden();
+	await expect(output).toContainText("Stopped");
 	await expect(background.getByRole("button", { name: /^Stop while true/ })).toHaveCount(0);
 
 	await send(page, "/e2e-status");
@@ -241,6 +240,49 @@ test("Background follows a running command (its output, Stop), Environment an ex
 	await expect(transcript(page).getByText(/^Compacted from \d+(\.\d)?k? tokens$/)).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
+});
+
+test("keeps command history and opens output without opening a terminal", async () => {
+	const { page, errors, close } = await launch();
+	try {
+		await startSession(page, "run echo started; sleep 3; echo finished");
+		await openOverview(page);
+		const background = section(page, "Background");
+		await expect(background.getByText("Loops · No loop scheduled")).toBeVisible();
+		const first = background.getByRole("button", { name: /Output of echo started/ });
+		await expect(first).toContainText("Running");
+		await first.click();
+		const output = page.getByRole("dialog", { name: "Command output" });
+		await expect(output.locator("pre")).toContainText("started");
+		await expect(output.locator("pre")).toContainText("finished");
+		await output.getByRole("button", { name: "Close" }).click();
+		await expect(first).toContainText("Completed");
+		await expect(panel(page)).toBeHidden();
+		await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+
+		for (const [prompt, command, status] of [
+			["bg echo background-done", "echo background-done", "Completed"],
+			["bg echo background-failed; exit 7", "echo background-failed; exit 7", "Failed"],
+			["run echo ordinary-failed; exit 9", "echo ordinary-failed; exit 9", "Failed"],
+			["run echo latest", "echo latest", "Completed"],
+		] as const) {
+			await send(page, prompt);
+			await expect(background.getByRole("button", { name: `Output of ${command}`, exact: true })).toContainText(
+				status,
+			);
+			await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+		}
+		await expect(first).toBeHidden();
+		await background.getByRole("button", { name: "See all" }).click();
+		await expect(first).toContainText("Completed");
+		await expect(panel(page)).toBeHidden();
+		// Showing the empty panel would expose any terminal tabs spawned without opening it.
+		await titleButton(page, "Panel").click();
+		await expect(panel(page).getByRole("tab")).toHaveCount(0);
+		expect(errors).toEqual([]);
+	} finally {
+		await close();
+	}
 });
 
 test("the panel has no Monitor and no Plan: a state file that kept their widths loads, and the panel opens at half", async () => {

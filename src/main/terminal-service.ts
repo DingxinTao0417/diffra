@@ -116,9 +116,7 @@ const STOP_GRACE_MS = 3000;
 export class TerminalService {
 	private readonly options: TerminalServiceOptions;
 	private readonly shells = new Map<string, ShellProcess>();
-	// Background commands by id, for their tabs' state; and the ones that ever had a tab, so a closed one stays closed.
 	private readonly commands = new Map<string, BackgroundCommandSummary>();
-	private readonly tabbed = new Set<string>();
 	private found: Shell[] | undefined;
 	private tabs: TerminalTab[] = [];
 	private active: string | null = null;
@@ -294,20 +292,14 @@ export class TerminalService {
 		this.options.onOutput(tabId, { kind: "clear" });
 	}
 
-	/** Follows a background command: a new one gets a read-only tab, with a dot. */
+	/** Records a background command without opening a terminal tab. */
 	followCommand(command: BackgroundCommandSummary): void {
 		this.commands.set(command.id, command);
-		if (this.tabbed.has(command.id)) return;
-		this.tabbed.add(command.id);
-		this.tabs = [...this.tabs, commandTab(command)];
-		this.place(commandTabId(command.id), "diffra");
-		this.changed();
 	}
 
 	/** Starts over with the background commands of the session the SDK put in the runtime's place. */
 	resetCommands(commands: BackgroundCommandSummary[]): void {
 		this.commands.clear();
-		this.tabbed.clear();
 		this.tabs = this.tabs.filter((tab) => tab.kind === "shell");
 		if (this.active !== null && !this.tabs.some((tab) => tab.id === this.active))
 			this.active = this.tabs[0]?.id ?? null;

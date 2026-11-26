@@ -12,6 +12,7 @@ import {
 	Circle,
 	CircleCheck,
 	CircleDot,
+	CircleX,
 	Ellipsis,
 	File,
 	FileText,
@@ -48,6 +49,7 @@ import { StateDot } from "../servers/ServerRows.tsx";
 import { useServers } from "../streams.ts";
 import { duration, useNow } from "../time.ts";
 import { TIER_ICONS, tierOf } from "./ApprovalControl.tsx";
+import { CommandOutput, type CommandRow } from "./CommandOutput.tsx";
 import { GOAL_LOOKS } from "./GoalBar.tsx";
 import { outline } from "./PlanCard.tsx";
 import { isOutput, openOutput } from "./TurnFilesCard.tsx";
@@ -61,6 +63,13 @@ const SHOWN_ROWS = 4;
 // extension's widget lists the background subagents Background lists: Environment's Extensions leaves them out.
 const GOAL_STATUS = "goal";
 const SHOWN_ELSEWHERE = new Set([GOAL_STATUS, "approval-mode", "agents"]);
+
+const COMMAND_MARKS = {
+	running: { icon: SquareTerminal, tone: "accent", name: "overview.commandRunning" },
+	done: { icon: CircleCheck, tone: "ok", name: "overview.commandDone" },
+	failed: { icon: CircleX, tone: "err", name: "overview.commandFailed" },
+	stopped: { icon: Square, tone: "muted", name: "overview.commandStopped" },
+} as const;
 
 const TASK_MARKS: Record<Task["status"], { icon: LucideIcon; tone: string; name: StringKey }> = {
 	done: { icon: CircleCheck, tone: "ok", name: "overview.taskDone" },
@@ -555,11 +564,20 @@ function StopButton({ label, onClick }: { label: string; onClick: () => void }) 
 	);
 }
 
-// What still runs besides the conversation: background commands (a row opens the command's tab in the Terminal
-// pane), dev servers (their Terminal tab), subagents at work (their view; one in the background can be stopped),
-// the browser tabs Diffra drives or the user took over from it (the Browser pane), and loops: that one was scheduled,
-// the list the cron extension prints into the transcript, Cancel all, and why loops are off when they are. ＋ opens
-// New loop. See all opens the Terminal pane, where commands and servers have their tabs.
+function commandKey(row: CommandRow): string {
+	return row.kind === "background" ? `command:${row.command.id}` : `step:${row.item.id}`;
+}
+
+function commandRunning(row: CommandRow): boolean {
+	return (row.kind === "background" ? row.command.status : row.item.status) === "running";
+}
+
+function commandStarted(row: CommandRow): number {
+	return row.kind === "background" ? row.command.startedAt : row.item.startedAt;
+}
+
+// Ordinary shell commands keep their results here; other activities show only while active. Viewing command
+// output is read-only and does not open the Terminal pane. Loops schedule future prompts, not shell processes.
 function Background({
 	sessionId,
 	snapshot,
@@ -572,7 +590,18 @@ function Background({
 	onNewLoop: (() => void) | null;
 }) {
 	const t = useT();
-	const commands = snapshot.commands.filter((command) => command.status === "running");
+	const [selected, select] = useState<string | null>(null);
+	const commands: CommandRow[] = snapshot.commands.map((command) => ({ kind: "background", command }));
+	for (const item of snapshot.items) {
+		if (item.kind !== "tool" || item.step.kind !== "command" || !item.step.command.trim()) continue;
+		// A successful background launch already has its own lifecycle row; the call only starts it.
+		if (item.step.background && item.status !== "failed") continue;
+		commands.push({ kind: "step", item, text: item.step.command });
+	}
+	commands.sort(
+		(a, b) => Number(commandRunning(b)) - Number(commandRunning(a)) || commandStarted(b) - commandStarted(a),
+	);
+	const opened = commands.find((row) => commandKey(row) === selected);
 	const servers = snapshot.browser.servers.filter(
 		(server) => server.status.kind === "running" || server.status.kind === "starting",
 	);
@@ -581,34 +610,60 @@ function Background({
 			item.kind === "agent" && (item.status === "running" || item.status === "background"),
 	);
 	const tabs = snapshot.browser.tabs.filter((tab) => tab.url !== null && tab.control.kind !== "user");
-	const now = useNow(commands.length > 0 || agents.length > 0);
+	const now = useNow(commands.some(commandRunning) || agents.length > 0);
 	const loops = snapshot.loops;
 	const openAgent = host.openAgent;
-	const rows = [
-		...commands.map((command) => {
-			const line = command.command.trim().split("\n")[0] ?? "";
-			return (
+	const commandRows = commands.map((row) => {
+		const bg = row.kind === "background" ? row.command : null;
+		const command = row.kind === "background" ? row.command.command : row.text;
+		const line = command.trim().split("\n")[0] ?? "";
+		const running = commandRunning(row);
+		const status = running
+			? "running"
+			: row.kind === "step"
+				? row.item.status === "done"
+					? "done"
+					: "failed"
+				: row.command.status === "stopped"
+					? "stopped"
+					: row.command.status === "exited" && row.command.exitCode === 0
+						? "done"
+						: "failed";
+		const look = COMMAND_MARKS[status];
+		const key = commandKey(row);
+		return {
+			running,
+			element: (
 				<Row
-					key={`command:${command.id}`}
-					icon={SquareTerminal}
+					key={key}
+					icon={look.icon}
+					tone={look.tone}
 					label={`$ ${line}`}
-					title={command.command}
+					title={command}
 					name={t("overview.outputOf", { command: line })}
-					detail={duration(now - command.startedAt, t)}
+					detail={
+						<span className={look.tone}>
+							{t(look.name)}
+							{running ? ` · ${duration(now - commandStarted(row), t)}` : ""}
+						</span>
+					}
 					mono
-					onClick={() => {
-						request("terminal.showCommand", { sessionId, commandId: command.id }).catch(host.report);
-					}}
+					onClick={() => select(key)}
 				>
-					<StopButton
-						label={t("overview.stopCommand", { command: line })}
-						onClick={() => {
-							request("session.stopCommand", { sessionId, commandId: command.id }).catch(host.report);
-						}}
-					/>
+					{bg && running && (
+						<StopButton
+							label={t("overview.stopCommand", { command: line })}
+							onClick={() => {
+								request("session.stopCommand", { sessionId, commandId: bg.id }).catch(host.report);
+							}}
+						/>
+					)}
 				</Row>
-			);
-		}),
+			),
+		};
+	});
+	const rows = [
+		...commandRows.filter(({ running }) => running).map(({ element }) => element),
 		...servers.map((server) => (
 			<Row
 				key={`server:${server.name}`}
@@ -664,19 +719,19 @@ function Background({
 				}}
 			/>
 		)),
+		...commandRows.filter(({ running }) => !running).map(({ element }) => element),
 	];
+	const { shown, more, less, showAll, showLess } = useShown(rows);
 	const loopCommand = (command: "list" | "clear") => {
 		request("session.loopCommand", { sessionId, command }).catch(host.report);
 	};
 	return (
 		<Section title={t("overview.background")} add={onNewLoop && { label: t("overview.newLoop"), onClick: onNewLoop }}>
-			{rows.slice(0, SHOWN_ROWS)}
-			{rows.length > SHOWN_ROWS && (
-				<SeeAll
-					onClick={() => {
-						request("panel.open", { sessionId, pane: "terminal" }).catch(host.report);
-					}}
-				/>
+			{shown}
+			{more && <SeeAll onClick={showAll} />}
+			{less && <ShowLess onClick={showLess} />}
+			{opened && (
+				<CommandOutput sessionId={sessionId} row={opened} onClose={() => select(null)} report={host.report} />
 			)}
 			{loops.kind === "off" ? (
 				<p className="ov-note">{t(loops.reason === "setting" ? "loop.offSetting" : "loop.offExtension")}</p>
@@ -689,7 +744,10 @@ function Background({
 						</>
 					)}
 					<div className="ov-acts">
-						<span className="grow">{t("overview.loops")}</span>
+						<span className="grow" title={t("overview.loopsHelp")}>
+							{t("overview.loops")}
+							{!loops.scheduled && ` · ${t("overview.noLoops")}`}
+						</span>
 						<button type="button" className="link" onClick={() => loopCommand("list")}>
 							{t("overview.listLoops")}
 						</button>

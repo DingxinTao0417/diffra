@@ -136,12 +136,18 @@ test("terminal_run asks in Ask mode and runs in a tab Diffra opens behind the pa
 	await close();
 });
 
-test("a background command's row in the overview card opens its read-only tab, which closes without stopping it", async () => {
+test("background output only opens a read-only terminal tab on request, and closing the tab does not stop it", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "bg while true; do echo tick; sleep 0.3; done");
 	await openOverview(page);
 	const commands = overview(page).getByRole("region", { name: "Background" });
-	await commands.getByRole("button", { name: /^Output of while true/ }).click();
+	const output = commands.getByRole("button", { name: /^Output of while true/ });
+	await expect(panel(page)).toBeHidden();
+	await output.click();
+	const dialog = page.getByRole("dialog", { name: "Command output" });
+	await expect(dialog.getByText(/^tick/m)).toBeVisible();
+	await expect(panel(page)).toBeHidden();
+	await dialog.getByRole("button", { name: "Open in Terminal" }).click();
 	const tab = tabs(page).getByRole("tab", { selected: true });
 	await expect(tab).toHaveText("while true; do echo tick; sleep 0.3; do…");
 	await expect(row(page, "tick").first()).toBeVisible();
@@ -152,15 +158,16 @@ test("a background command's row in the overview card opens its read-only tab, w
 	// Its tab was the panel's last: the panel hides with it.
 	await expect(panel(page)).toBeHidden();
 
-	// The command still runs, so the card still lists it, and its row opens the tab again.
+	// The command still runs, and the tab can be opened again.
 	await expect(commands.getByRole("button", { name: /^Stop while true/ })).toBeVisible();
-	await commands.getByRole("button", { name: /^Output of while true/ }).click();
-	await expect(tabs(page).getByRole("tab", { selected: true })).toHaveText("while true; do echo tick; sleep 0.3; do…");
+	await output.click();
+	await dialog.getByRole("button", { name: "Open in Terminal" }).click();
+	await expect(tab).toHaveText("while true; do echo tick; sleep 0.3; do…");
 	// The card needs the conversation's room, which the panel has while it shows.
 	await titleButton(page, "Panel").click();
 	await commands.getByRole("button", { name: /^Stop while true/ }).click();
-	// Stopped, it is no longer in the background.
-	await expect(commands.getByRole("button", { name: /^Output of while true/ })).toHaveCount(0);
+	await expect(output).toContainText("Stopped");
+	await expect(commands.getByRole("button", { name: /^Stop while true/ })).toHaveCount(0);
 	expect(errors).toEqual([]);
 	await close();
 });

@@ -145,8 +145,9 @@ export function desktopTools(host: DesktopToolsHost): InlineExtension {
 				defineTool({
 					name: TERMINAL_RUN_TOOL_NAME,
 					label: "Run in terminal",
-					description: `Run a command in a tab of Diffra Desktop's Terminal pane, as if the user typed it: in the tab named, or in a new tab with the session's shell in the session's folder. The user sees it run and can take over. Waits until the shell shows its prompt again or \`timeout\` seconds pass (default ${RUN_TIMEOUT_SECONDS}), and returns what the command printed, without its exit code. A command still running then (a dev server, a prompt waiting for input) keeps running in its tab; read it later with terminal_read. Use bash for commands only you need the result of; use this for commands that belong in the user's terminal.`,
-					promptSnippet: "Run a command in a tab of the desktop's Terminal pane, where the user sees it",
+					description: `Run a command in a tab of Diffra Desktop's Terminal pane, as if the user typed it: in the tab named, or in a new tab with the session's shell in the session's folder. The user sees it run and can take over. Waits until the shell shows its prompt again or \`timeout\` seconds pass (default ${RUN_TIMEOUT_SECONDS}), and returns what the command printed, without its exit code. A command still running then (a dev server, a prompt waiting for input) keeps running in its tab; read it later with terminal_read. Use bash or powershell for ordinary non-interactive commands, including tests, builds and Git; the user can see those commands and their output in Overview → Background without opening a terminal. Use terminal_run only when the user needs to interact with the command or explicitly asks to run it in the terminal.`,
+					promptSnippet:
+						"Run a command in the desktop's Terminal pane when the user needs to interact with it or asks to see it there",
 					parameters: Type.Object({
 						command: Type.String({
 							description: "One command line to type into the tab; join several commands with && or ;",

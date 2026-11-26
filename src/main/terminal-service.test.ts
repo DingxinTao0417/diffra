@@ -251,12 +251,12 @@ describe("TerminalService", () => {
 		// Names match without regard to case.
 		expect(await terminals.read("PWSH 1", 3)).toBe("PS C:\\project> echo two\ntwo\nPS C:\\project>");
 		terminals.followCommand(command("c1"));
+		terminals.showCommand("c1");
 		expect(await terminals.read("npm run dev", 10)).toBe("ready\nbuilding 100%");
 		expect(await terminals.read(undefined, 40)).toBe(
 			[
 				"Terminal tabs of this session:",
 				"- pwsh 1: PowerShell, running, opened by the user",
-				// A new command's tab shows while the user has no terminal on screen.
 				"- npm run dev: background command, running, read-only, shown in the pane",
 			].join("\n"),
 		);
@@ -360,11 +360,13 @@ describe("TerminalService", () => {
 		expect(() => terminals.select("t9")).toThrow("No terminal tab");
 	});
 
-	it("gives background commands read-only tabs that close without stopping them and open again from the overview card", () => {
+	it("opens a read-only background command tab only when explicitly requested", () => {
 		const { terminals, states } = service();
 		terminals.followCommand(command("c1"));
+		expect(terminals.state()).toEqual({ tabs: [], active: null, unseen: [] });
+		terminals.showCommand("c1");
 		const tab = { kind: "command", id: "command:c1", commandId: "c1", name: "npm run dev" };
-		expect(states.at(-1)).toEqual({ tabs: [tab], active: "command:c1", unseen: ["command:c1"] });
+		expect(states.at(-1)).toEqual({ tabs: [tab], active: "command:c1", unseen: [] });
 		expect(() => terminals.target("npm run dev")).toThrow("takes no input");
 		// Its end changes its state, not the tabs.
 		terminals.followCommand(command("c1", "exited"));
@@ -378,6 +380,8 @@ describe("TerminalService", () => {
 		// Another session's commands replace them; the shells stay.
 		terminals.open(null, "user");
 		terminals.resetCommands([command("c2")]);
+		expect(states.at(-1)?.tabs.map((each) => each.id)).toEqual(["t1"]);
+		terminals.showCommand("c2");
 		expect(states.at(-1)?.tabs.map((each) => each.id)).toEqual(["t1", "command:c2"]);
 	});
 });

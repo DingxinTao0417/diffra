@@ -67,7 +67,14 @@ export type ToolStep =
 	| { kind: "skill"; name: string }
 	| { kind: "write"; path: string }
 	| { kind: "edit"; path: string; change: EditDiff | null }
-	| { kind: "command"; shell: "bash" | "powershell"; command: string; outcome: CommandOutcome | null }
+	| {
+			kind: "command";
+			shell: "bash" | "powershell";
+			command: string;
+			outcome: CommandOutcome | null;
+			/** The call launches a separate command tracked by the SDK. */
+			background?: true;
+	  }
 	| { kind: "search"; pattern: string }
 	| { kind: "find"; pattern: string }
 	| { kind: "list"; path: string }
