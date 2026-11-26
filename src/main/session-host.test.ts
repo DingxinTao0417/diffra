@@ -58,6 +58,14 @@ afterEach(async () => {
 // A slow answer streams long enough to steer, queue or stop it.
 const SLOW = Array.from({ length: 40 }, (_, line) => `Line ${line + 1}.`).join("\n");
 
+function heldAnswer() {
+	let resolve: (answer: AssistantMessage) => void = () => {};
+	const promise = new Promise<AssistantMessage>((finish) => {
+		resolve = finish;
+	});
+	return { promise, resolve };
+}
+
 function start(
 	responses: FauxResponseStep[],
 	extensionFactories: InlineExtension[] = [],
@@ -1294,6 +1302,80 @@ describe("SessionHost panel and overview", () => {
 		host.stopAgent(id, agent("Take long")?.id ?? "");
 		await vi.waitFor(() => expect(agent("Take long")).toMatchObject({ status: "cancelled" }), { timeout: 15_000 });
 	});
+
+	it.each(["done", "cancelled", "failed"] as const)(
+		"publishes a background subagent's %s status while the parent is still answering",
+		async (status) => {
+			const parent = heldAnswer();
+			const child = heldAnswer();
+			const parentRequested = vi.fn();
+			const childRequested = vi.fn();
+			const respond: FauxResponseFactory = (context) => {
+				const last = context.messages.at(-1);
+				if (last?.role === "toolResult" && last.toolName === "agent") {
+					parentRequested();
+					return parent.promise;
+				}
+				if (last?.role === "user" && text(last.content) === "check the file") {
+					childRequested();
+					return child.promise;
+				}
+				if (last?.role === "user" && text(last.content) === "delegate") {
+					return fauxAssistantMessage(
+						[
+							fauxToolCall("agent", {
+								description: "Check file",
+								prompt: "check the file",
+								run_in_background: true,
+							}),
+						],
+						{ stopReason: "toolUse" },
+					);
+				}
+				return fauxAssistantMessage("Noted.");
+			};
+			const { host } = start(
+				Array.from({ length: 12 }, () => respond),
+				builtInExtensions.filter(({ name }) => name === "agents"),
+			);
+			const id = await host.create(workspace.id, workspace.folder);
+			const view = watch(host, id);
+			const snapshot = () => view.events.reduce(applySessionEvent, view.initial);
+			const agent = () => snapshot().items.find((item) => item.kind === "agent");
+			const notices = () => snapshot().items.filter((item) => item.kind === "notice");
+			try {
+				host.prompt(id, "delegate");
+				await vi.waitFor(
+					() => {
+						expect(parentRequested).toHaveBeenCalled();
+						expect(childRequested).toHaveBeenCalled();
+						expect(agent()).toMatchObject({ status: "background" });
+					},
+					{ timeout: 10_000 },
+				);
+				if (status === "cancelled") host.stopAgent(id, agent()?.id ?? "");
+				child.resolve(
+					status === "failed"
+						? fauxAssistantMessage("", { stopReason: "error", errorMessage: "Provider unavailable" })
+						: fauxAssistantMessage("File checked."),
+				);
+				await vi.waitFor(() => expect(agent()).toMatchObject({ status, durationMs: expect.any(Number) }), {
+					timeout: 10_000,
+				});
+				expect(snapshot().running).toBe(true);
+				expect(notices()).toHaveLength(0);
+				const finished = agent();
+				parent.resolve(fauxAssistantMessage("Parent answer."));
+				await vi.waitFor(() => expect(snapshot().running).toBe(false), { timeout: 10_000 });
+				expect(notices()).toHaveLength(1);
+				expect(agent()).toEqual(finished);
+			} finally {
+				child.resolve(fauxAssistantMessage("File checked."));
+				parent.resolve(fauxAssistantMessage("Parent answer."));
+			}
+		},
+		30_000,
+	);
 
 	it("answers a side question from a copy of the conversation on the fast model, and Clear forgets it", async () => {
 		writeFileSync(

@@ -1,7 +1,7 @@
 // Subagents in the transcript: an `agent` tool call is a subagent row (its type, its task, where it stands and
-// its latest tool calls) instead of a tool row. A background agent's row ends when its task notification
-// arrives, a message the agents extension adds to the conversation. Arguments come from the model and details
-// from the extension, both typed loosely by the SDK: they are checked before they are used.
+// its latest tool calls) instead of a tool row. Arguments come from the model and details from the extension,
+// both typed loosely by the SDK: they are checked before they are used.
+import type { InlineExtension } from "@diffra-ai/cli";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 import type { AgentStatus, TranscriptItem } from "../shared/session.ts";
@@ -11,6 +11,29 @@ export type AgentItem = Extract<TranscriptItem, { kind: "agent" }>;
 /** The agents extension's tool and the custom message type of its notifications. */
 export const AGENT_TOOL_NAME = "agent";
 export const AGENT_NOTIFICATION_TYPE = "task-notification";
+export const AGENT_ENDED_ENTRY = "diffra.background-agent-ended";
+
+/** The SDK queues the model-facing notification while the parent streams. Record its status separately. */
+export function withBackgroundAgentStatus(extension: InlineExtension): InlineExtension {
+	if (typeof extension === "function" || !extension.builtin || extension.name !== "agents") return extension;
+	return {
+		...extension,
+		factory: (diffra) =>
+			extension.factory({
+				...diffra,
+				sendMessage(message, options) {
+					try {
+						if (message.customType === AGENT_NOTIFICATION_TYPE && agentNotification(message.details)) {
+							diffra.appendEntry(AGENT_ENDED_ENTRY, message.details);
+						}
+					} catch (error) {
+						console.error("Could not record the background agent's status", error);
+					}
+					diffra.sendMessage(message, options);
+				},
+			}),
+	};
+}
 
 const DEFAULT_AGENT_TYPE = "general-purpose";
 
@@ -31,7 +54,7 @@ export function startAgent(id: string, args: unknown, startedAt: number): AgentI
 
 /**
  * The row after a partial or final result. A call that failed without details failed; `taskId` names a
- * background agent, whose row the notification ends.
+ * background agent, whose row ends separately from the tool call.
  */
 export function updateAgent(
 	item: AgentItem,
@@ -58,10 +81,14 @@ export function updateAgent(
 	};
 }
 
+export interface AgentNotification {
+	taskId: string;
+	description: string;
+	status: Exclude<AgentStatus, "running" | "background">;
+}
+
 /** A task notification's agent and how it ended, or undefined when the details are not one's. */
-export function agentNotification(
-	details: unknown,
-): { taskId: string; description: string; status: Exclude<AgentStatus, "running" | "background"> } | undefined {
+export function agentNotification(details: unknown): AgentNotification | undefined {
 	if (!notificationDetails.Check(details)) return undefined;
 	const status = details.status === "completed" ? "done" : details.status === "failed" ? "failed" : "cancelled";
 	return { taskId: details.id, description: details.description, status };

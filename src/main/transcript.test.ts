@@ -12,6 +12,7 @@ import {
 import { translate } from "../shared/strings.ts";
 import { ImageStore } from "./image-store.ts";
 import { TranscriptMapper } from "./transcript.ts";
+import { AGENT_ENDED_ENTRY } from "./transcript-agents.ts";
 
 type AgentMessage = AgentSession["messages"][number];
 type AssistantMessage = Extract<AgentMessage, { role: "assistant" }>;
@@ -93,7 +94,29 @@ function custom(customType: string, details: unknown, content = "", display = tr
 	return { type: "message_start", message: { role: "custom", customType, content, display, details, timestamp: 0 } };
 }
 
+const agentEnd: Extract<SessionEntry, { type: "custom" }> = {
+	type: "custom",
+	id: "end",
+	parentId: null,
+	timestamp: new Date(5_000).toISOString(),
+	customType: AGENT_ENDED_ENTRY,
+	data: { id: "t1", description: "Coverage", status: "completed" },
+};
+
 describe("TranscriptMapper events", () => {
+	it("does not leave a fast subagent running when it finishes before its launch returns", () => {
+		const { snapshot } = play(mapper(), [
+			{ type: "agent_start" },
+			{ type: "tool_execution_start", toolCallId: "g1", toolName: "agent", args: { description: "Coverage" } },
+			{ type: "entry_appended", entry: agentEnd },
+			toolEnd("g1", "agent", {
+				content: [],
+				details: { agentType: "Explore", description: "Coverage", status: "background", taskId: "t1" },
+			}),
+		]);
+		expect(snapshot.running).toBe(true);
+		expect(snapshot.items).toMatchObject([{ kind: "agent", id: "g1", status: "done" }]);
+	});
 	it("turns a streamed turn into a user item, a text item built from deltas, and the reply's row", () => {
 		const { emitted, snapshot } = play(
 			mapper(() => ({ entryId: "e2", at: 5 })),
@@ -581,6 +604,28 @@ describe("TranscriptMapper.itemsFor", () => {
 				modified: [],
 			},
 			{ kind: "user", id: expect.any(String), text: "next", images: [], files: [], skill: null, at: 0 },
+		]);
+	});
+
+	it("rebuilds a background subagent's final status even if its queued notification was never delivered", () => {
+		const items = mapper().itemsFor(
+			[
+				message(fauxAssistantMessage([fauxToolCall("agent", { description: "Coverage" }, { id: "g1" })])),
+				agentEnd,
+				message(
+					toolResult("g1", "agent", "Background agent launched.", {
+						agentType: "Explore",
+						description: "Coverage",
+						status: "background",
+						taskId: "t1",
+					}),
+				),
+			],
+			[],
+			false,
+		);
+		expect(items.filter((item) => item.kind === "agent" || item.kind === "notice")).toMatchObject([
+			{ kind: "agent", id: "g1", status: "done", durationMs: 800 },
 		]);
 	});
 

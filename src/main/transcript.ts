@@ -31,9 +31,11 @@ import { DECISION_ENTRY, type DecisionData, readDecision } from "./decision-reco
 import { contentImages, type ImageStore } from "./image-store.ts";
 import { RunMeter } from "./run-usage.ts";
 import {
+	AGENT_ENDED_ENTRY,
 	AGENT_NOTIFICATION_TYPE,
 	AGENT_TOOL_NAME,
 	type AgentItem,
+	type AgentNotification,
 	agentNotification,
 	startAgent,
 	updateAgent,
@@ -114,6 +116,8 @@ export class TranscriptMapper {
 	private readonly cards = new Map<string, CardItem>();
 	private readonly agents = new Map<string, AgentItem>();
 	private readonly background = new Map<string, AgentItem>();
+	// A fast subagent can finish before its launch result identifies the task id.
+	private readonly earlyAgentEnds = new Map<string, { status: AgentNotification["status"]; at: number }>();
 	private readonly turns = new Set<string>();
 	// The files plans were saved to, by the plan's call id, as their approvals told them this app run.
 	private readonly planFiles = new Map<string, string>();
@@ -148,6 +152,7 @@ export class TranscriptMapper {
 		this.cards.clear();
 		this.agents.clear();
 		this.background.clear();
+		this.earlyAgentEnds.clear();
 		this.turns.clear();
 		this.visuals.clear();
 		this.fullOutputs.clear();
@@ -259,6 +264,11 @@ export class TranscriptMapper {
 					items.push(this.summary("branch", entry.summary, null));
 					break;
 				case "custom": {
+					if (entry.customType === AGENT_ENDED_ENTRY) {
+						const ended = agentNotification(entry.data);
+						const change = ended && this.endBackgroundAgent(ended, Date.parse(entry.timestamp));
+						if (change) apply(change);
+					}
 					// One record per turn that changed files, in the order getTurnFileChanges() lists them.
 					const changes = entry.customType === TURN_FILES_ENTRY ? turns[turn] : undefined;
 					if (changes) {
@@ -335,6 +345,17 @@ export class TranscriptMapper {
 				if (event.parentToolCallId !== undefined) return [];
 				this.run.tool(event.durationMs, Date.now());
 				return this.toolEnd(event.toolCallId, event.result, event.isError);
+			case "entry_appended": {
+				const { entry } = event;
+				if (entry.type !== "custom" || entry.customType !== AGENT_ENDED_ENTRY) return [];
+				const ended = agentNotification(entry.data);
+				if (!ended) return [];
+				const at = Date.parse(entry.timestamp);
+				const change = this.endBackgroundAgent(ended, at);
+				if (change) return [change];
+				if (this.agents.size) this.earlyAgentEnds.set(ended.taskId, { status: ended.status, at });
+				return [];
+			}
 			case "turn_files": {
 				const item = this.turnItem(event.turn);
 				if (this.turns.has(event.turn.turnId)) return [{ kind: "item_changed", item }];
@@ -366,6 +387,7 @@ export class TranscriptMapper {
 				return [{ kind: "run", running: true }];
 			case "agent_settled":
 				this.failure = undefined;
+				this.earlyAgentEnds.clear();
 				return [...this.act({ kind: "none" }), ...this.replyEnd(), { kind: "run", running: false }];
 			case "queue_update":
 				return [{ kind: "queue", queue: { steering: [...event.steering], followUp: [...event.followUp] } }];
@@ -801,7 +823,14 @@ export class TranscriptMapper {
 			this.agents.delete(id);
 			const { item, taskId } = updateAgent(agent, details, isError);
 			const ended: AgentItem = item.status === "running" ? { ...item, status: "done" } : item;
-			if (taskId) this.background.set(taskId, ended);
+			if (taskId && ended.status === "background") {
+				const early = this.earlyAgentEnds.get(taskId);
+				if (early) {
+					this.earlyAgentEnds.delete(taskId);
+					return [{ kind: "item_changed", item: this.finishedAgent(ended, early.status, early.at) }];
+				}
+				this.background.set(taskId, ended);
+			}
 			return [{ kind: "item_changed", item: ended }];
 		}
 		// Only running calls are kept: a finished call never changes again.
@@ -841,8 +870,18 @@ export class TranscriptMapper {
 		);
 	}
 
-	// Notifications about subagents and background commands, and the prompts loops run, are system lines; a
-	// subagent's also ends its row. Other messages show with their type.
+	private finishedAgent(row: AgentItem, status: AgentNotification["status"], at: number): AgentItem {
+		return { ...row, status, durationMs: Math.max(0, at - row.startedAt) };
+	}
+
+	private endBackgroundAgent(ended: AgentNotification, at: number): ItemEvent | undefined {
+		const row = this.background.get(ended.taskId);
+		if (!row) return;
+		this.background.delete(ended.taskId);
+		return { kind: "item_changed", item: this.finishedAgent(row, ended.status, at) };
+	}
+
+	// Notifications are system lines. Older sessions may only have the notification to end the subagent row.
 	private customItems(
 		customType: string,
 		content: CustomMessage["content"],
@@ -853,12 +892,8 @@ export class TranscriptMapper {
 		const ended = customType === AGENT_NOTIFICATION_TYPE ? agentNotification(details) : undefined;
 		if (ended) {
 			const changes: ItemEvent[] = [];
-			const row = this.background.get(ended.taskId);
-			if (row) {
-				this.background.delete(ended.taskId);
-				const item: AgentItem = { ...row, status: ended.status, durationMs: Math.max(0, at - row.startedAt) };
-				changes.push({ kind: "item_changed", item });
-			}
+			const change = this.endBackgroundAgent(ended, at);
+			if (change) changes.push(change);
 			const values = { description: ended.description };
 			if (ended.status === "done") changes.push(this.notice("success", t("notice.agentDone", values)));
 			else if (ended.status === "failed") changes.push(this.notice("error", t("notice.agentFailed", values)));

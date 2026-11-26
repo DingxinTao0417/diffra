@@ -375,6 +375,30 @@ test("opens a subagent in its view from its row and from the overview card, and 
 	await close();
 });
 
+test("stopping a background subagent removes it from Overview while the main answer streams", async () => {
+	const { page, errors, close } = await launch();
+	try {
+		await startSession(page, "delegate-bg slow slowly");
+		await openOverview(page);
+		const card = overview(page);
+		const agent = card.getByRole("button", { name: "Open Explore · slow slowly" });
+		const stop = card.getByRole("button", { name: "Stop Explore · slow slowly" });
+		const mainStop = page.locator(".composer").getByRole("button", { name: "Stop", exact: true });
+		await expect(agent).toBeVisible();
+		await expect(transcript(page).getByText(/Line 1 of a slow answer/)).toBeVisible();
+		await stop.click();
+		await expect(agent).toBeHidden();
+		await expect(stop).toBeHidden();
+		await expect(mainStop).toBeVisible();
+		await expect(transcript(page).getByText("cancelled", { exact: true })).toBeVisible();
+		await expect(transcript(page).getByText(/Line 60 of a slow answer/)).toHaveCount(0);
+		await expect(transcript(page).getByText("Subagent “slow slowly” was cancelled.")).toHaveCount(1);
+		expect(errors).toEqual([]);
+	} finally {
+		await close();
+	}
+});
+
 test("asks a side task a question, sends its answer to the main chat, and Clear forgets it", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "hello");

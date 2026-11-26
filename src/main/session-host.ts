@@ -112,6 +112,7 @@ import { SubagentLogs } from "./subagents.ts";
 import { type RunResult, type SpawnPty, spawnPty, TerminalService } from "./terminal-service.ts";
 import { findShells } from "./terminal-shells.ts";
 import { TranscriptMapper } from "./transcript.ts";
+import { withBackgroundAgentStatus } from "./transcript-agents.ts";
 import { isOutputFile, shortPath } from "./transcript-steps.ts";
 import { scopedTurns, type TurnChange, turnChanges } from "./turn-diff.ts";
 import { createDesktopUIContext } from "./ui-bridge.ts";
@@ -192,7 +193,7 @@ export class SessionHost {
 	constructor(options: SessionHostOptions) {
 		this.options = options;
 		this.extensionFactories = [
-			...(options.extensionFactories ?? builtInExtensions),
+			...(options.extensionFactories ?? builtInExtensions).map(withBackgroundAgentStatus),
 			desktopTools({
 				showPane: (id, pane) => this.sessions.get(id)?.showPane(pane),
 				readTerminal: (id, tab, lines) => this.require(id).terminals.read(tab, lines),
