@@ -412,3 +412,33 @@ button.ctl[aria-expanded="true"] .chev {
 .chips .chip {
 	cursor: default;
 }
+
+/* A visual the agent showed: its page in a sandboxed frame, as tall as the page up to the card's limit */
+.visual-frame {
+	display: block;
+	width: 100%;
+	border: 0;
+	background: var(--surface);
+	color-scheme: light dark;
+}
+.visual-error {
+	border-top: 1px solid var(--border);
+	color: var(--err);
+}
+.dialog.large:has(.visual-large) {
+	width: min(1100px, 100%);
+}
+.visual-large {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: 100%;
+	height: calc(100vh - 200px);
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+}
+.visual-large .visual-frame {
+	flex: 1;
+	min-height: 0;
+}

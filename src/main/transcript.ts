@@ -38,7 +38,7 @@ import {
 	startAgent,
 	updateAgent,
 } from "./transcript-agents.ts";
-import { type CardItem, cardTool, endCard, startCard } from "./transcript-cards.ts";
+import { type CardItem, cardTool, endCard, startCard, visualOf } from "./transcript-cards.ts";
 import {
 	callTarget,
 	contentText,
@@ -117,6 +117,8 @@ export class TranscriptMapper {
 	private readonly turns = new Set<string>();
 	// The files plans were saved to, by the plan's call id, as their approvals told them this app run.
 	private readonly planFiles = new Map<string, string>();
+	// The pages of the visual cards on the branch, by their call id, which main serves to their frames.
+	private readonly visuals = new Map<string, string>();
 	// Whether the run that goes on wrote an assistant message, and the notice of its last failed request.
 	private replied = false;
 	private failure: Extract<TranscriptItem, { kind: "notice" }> | undefined;
@@ -147,6 +149,7 @@ export class TranscriptMapper {
 		this.agents.clear();
 		this.background.clear();
 		this.turns.clear();
+		this.visuals.clear();
 		this.fullOutputs.clear();
 		this.approvals.clear();
 		this.timedOut.clear();
@@ -435,6 +438,16 @@ export class TranscriptMapper {
 		return this.planFiles.get(id);
 	}
 
+	/** The HTML of a visual card on the branch, by its id; undefined once its call failed. */
+	visualHtml(id: string): string | undefined {
+		return this.visuals.get(id);
+	}
+
+	private keepVisual(id: string, name: string, args: unknown): void {
+		const visual = visualOf(name, args);
+		if (visual) this.visuals.set(id, visual.html);
+	}
+
 	// A card with what this run knows besides its call: a plan's file.
 	private known(card: CardItem): CardItem {
 		return card.kind === "plan" ? { ...card, file: this.planFiles.get(card.id) ?? null } : card;
@@ -606,6 +619,7 @@ export class TranscriptMapper {
 			};
 			const card = startCard(block.id, block.name, block.arguments);
 			if (card) {
+				this.keepVisual(block.id, block.name, block.arguments);
 				items.push(this.cardEnd(this.known(card), result));
 				return;
 			}
@@ -721,6 +735,7 @@ export class TranscriptMapper {
 	private toolStart(id: string, name: string, args: unknown): SessionEvent[] {
 		const started = startCard(id, name, args);
 		if (started) {
+			this.keepVisual(id, name, args);
 			const card = this.known(started);
 			this.cards.set(card.id, card);
 			return [{ kind: "item_added", item: card }];
@@ -809,6 +824,7 @@ export class TranscriptMapper {
 	// A card whose call failed, or whose result does not say how it ended, is a tool row like the others.
 	private cardEnd(card: CardItem, result: ToolResult): TranscriptItem {
 		const ended = result.isError ? undefined : endCard(card, result.details, this.timedOut.get(card.id) ?? null);
+		if (!ended) this.visuals.delete(card.id);
 		return (
 			ended ?? {
 				kind: "tool",

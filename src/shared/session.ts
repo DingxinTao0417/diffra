@@ -238,6 +238,11 @@ export type TranscriptItem =
 	| { kind: "questions"; id: string; questions: Question[]; status: QuestionsStatus }
 	/** `file` is the plan file the SDK saved, known for plans this app run asked to approve. */
 	| { kind: "plan"; id: string; plan: string; status: PlanStatus; file: string | null }
+	/**
+	 * A page the agent wrote with `show_visual` (a diagram, an animation, an interactive explanation), shown in a
+	 * sandboxed frame; main serves its HTML at `visualUrl` (shared/visual.ts), so the item carries only its title.
+	 */
+	| { kind: "visual"; id: string; title: string }
 	| { kind: "turn_files"; id: string; turnId: string; files: TurnFile[]; undone: boolean }
 	/** The session entry of the reply, which "fork from here" forks at, when it was written, and what the run used. */
 	| { kind: "actions"; id: string; entryId: string; at: number; usage: RunUsage }

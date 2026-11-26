@@ -175,3 +175,53 @@ test("renders math inline and as a block, and leaves prices and shell variables 
 	expect(errors).toEqual([]);
 	await close();
 });
+
+test("shows a visual in a sandboxed frame that fits its page, runs its scripts, and reaches neither the app nor the network", async () => {
+	const { page, errors, close } = await launch();
+	await startSession(page, "visual");
+	const card = transcript(page).getByRole("region", { name: "Visual: Counter" });
+	await expect(card).toBeVisible({ timeout: 20_000 });
+	const frame = card.locator("iframe.visual-frame");
+	await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+	const inner = frame.contentFrame();
+	await expect(inner.getByRole("heading", { name: "Counter" })).toBeVisible();
+	await expect(inner.getByText("parent: blocked")).toBeVisible();
+	await expect(inner.getByText("fetch: blocked")).toBeVisible();
+	// The app's theme reaches the page through its variables.
+	expect(await inner.locator("h1").evaluate((element) => getComputedStyle(element).color)).toBe("rgb(109, 40, 217)");
+	// The card grows to the page's height.
+	await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThan(400);
+	// The run goes on after the call; the conversation stops scrolling once it ends.
+	await settled(page);
+
+	await inner.getByRole("button", { name: "Add" }).click();
+	await expect(inner.locator("#count")).toHaveText("1");
+	// A link in the page navigates nowhere.
+	await inner.getByRole("link", { name: "away" }).click();
+	await expect(inner.getByRole("button", { name: "Add" })).toBeVisible();
+	await inner.getByRole("button", { name: "Add" }).click();
+	await inner.getByRole("button", { name: "Add" }).click();
+	await expect(card.getByText("The page reported an error:")).toContainText("three");
+	// A script that navigates anyway reaches no other page: the app page's CSP stops the frame.
+	await inner.locator("body").evaluate(() => {
+		location.href = "https://example.com/";
+	});
+	await expect.poll(() => page.frames().map((frame) => frame.url())).toContain("chrome-error://chromewebdata/");
+	expect(page.frames().some((frame) => frame.url().startsWith("https:"))).toBe(false);
+
+	// Reload starts the page over.
+	await card.getByRole("button", { name: "Reload" }).click();
+	await expect(frame.contentFrame().locator("#count")).toHaveText("0");
+	await expect(card.getByText("The page reported an error:")).toBeHidden();
+
+	await card.getByRole("button", { name: "Open large" }).click();
+	const dialog = page.getByRole("dialog", { name: "Counter" });
+	await expect(
+		dialog.locator("iframe.visual-frame").contentFrame().getByRole("button", { name: "Add" }),
+	).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeHidden();
+	// The page threw on purpose and its fetch was blocked by its policy; nothing else went wrong.
+	expect(errors.filter((error) => !/Content Security Policy|^three$/.test(error))).toEqual([]);
+	await close();
+});

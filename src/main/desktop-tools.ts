@@ -4,13 +4,17 @@
 // needs no approval, and it never takes focus from another session or window (see panel.ts). `terminal_read` reads a
 // tab of the Terminal pane (or lists them) and needs no approval either; `terminal_run` types a command into a tab,
 // so the session's approval mode decides about it like about any tool that changes things (see terminal-service.ts).
-// The browser tools are in browser-tools.ts.
+// `show_visual` shows an HTML page the agent wrote (a diagram, an animation, an interactive explanation) as a card
+// in the conversation, in a sandboxed frame that reaches neither the app nor the network (visuals.ts); it changes
+// nothing, so it needs no approval either. The browser tools are in browser-tools.ts.
 import { defineTool, type InlineExtension } from "@diffra-ai/cli";
 import { Type } from "typebox";
 import type { LineRange } from "../shared/files.ts";
 import { AGENT_PANES, type AgentPane } from "../shared/panes.ts";
+import { VISUAL_HTML_LIMIT } from "../shared/visual.ts";
 import { type BrowserToolsHost, registerBrowserTools } from "./browser-tools.ts";
 import type { RunEnd, RunResult } from "./terminal-service.ts";
+import { SHOW_VISUAL_TOOL_NAME } from "./transcript-cards.ts";
 
 /** The `show_pane` tool's name. */
 export const SHOW_PANE_TOOL_NAME = "show_pane";
@@ -36,6 +40,13 @@ export interface DesktopToolsHost extends BrowserToolsHost {
 		onOutput: (tab: string, output: string) => void,
 	): Promise<RunResult>;
 }
+
+const VISUAL_DESCRIPTION = [
+	"Show the user a page you write as a card in the conversation: a diagram, an animation or an interactive explanation of an algorithm, an architecture, a design, a data flow. The card fits the page's height (up to a limit, then it scrolls), can be opened large, and stays in the conversation.",
+	"The page runs in a sandboxed frame: inline <script> and <style> work (SVG, canvas, CSS animations, requestAnimationFrame, buttons, sliders, keyboard), but nothing loads from outside: no URLs, CDNs, fonts or fetch; images only as data: URLs. No alert, forms, pop-ups, storage that lasts or links that navigate.",
+	"Write it self-contained, without libraries. The CSS variables --bg, --surface, --surface2, --text, --muted, --faint, --border, --accent, --accent-bg, --ok, --warn, --err, --info, --font and --mono follow the app's light and dark theme; use them so the page fits both. The body has 16px padding; size content to the width (around 600-900px) rather than fixed widths, and keep it under about 700px tall.",
+	"For a step-by-step explanation, give controls (play/pause, step, reset) and label each step. Write the labels in the user's language.",
+].join(" ");
 
 const PANE_TEXT: Record<AgentPane, string> = {
 	changes:
@@ -167,6 +178,34 @@ export function desktopTools(host: DesktopToolsHost): InlineExtension {
 								{ type: "text", text: `${endText(result.tab, result.end)}\n${result.output || "(no output)"}` },
 							],
 							details: { tab: result.tab, end: result.end.kind },
+						};
+					},
+				}),
+			);
+			diffra.registerTool(
+				defineTool({
+					name: SHOW_VISUAL_TOOL_NAME,
+					label: "Show visual",
+					description: VISUAL_DESCRIPTION,
+					promptSnippet:
+						"Show a self-contained HTML page (diagram, animation, interactive explanation) as a card in the conversation",
+					promptGuidelines: [
+						"When an explanation is clearer drawn, animated or explored than written (how an algorithm runs step by step, a system's architecture, a data flow, a state machine, a comparison), show it with show_visual; for a plain flowchart a mermaid code block is enough.",
+					],
+					parameters: Type.Object({
+						title: Type.String({ description: "A short title for the card, in the user's language" }),
+						html: Type.String({
+							minLength: 1,
+							maxLength: VISUAL_HTML_LIMIT,
+							description:
+								"The page's body: HTML with inline <style> and <script>, self-contained (no external URLs)",
+						}),
+					}),
+					annotations: { readOnlyHint: true },
+					async execute(_toolCallId, { title }) {
+						return {
+							content: [{ type: "text", text: `The visual "${title}" is shown in the conversation as a card.` }],
+							details: { shown: true },
 						};
 					},
 				}),

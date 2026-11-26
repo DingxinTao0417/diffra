@@ -1,19 +1,35 @@
 // The agent's questions and plans as transcript cards: an `ask_user_question` call becomes the record of the
-// questions and the answers, an `exit_plan_mode` call the plan card with its approval. Both are read from the
-// call's arguments and its result's details, whether the call streams in or the session file is opened.
+// questions and the answers, an `exit_plan_mode` call the plan card with its approval, a `show_visual` call the
+// visual's card (its page is served by main, visuals.ts). All are read from the call's arguments and its result's
+// details, whether the call streams in or the session file is opened.
 import { ASK_USER_QUESTION_TOOL_NAME } from "@diffra-ai/cli";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 import { APPROVAL_MODES, type Question } from "../shared/decisions.ts";
 import type { TranscriptItem } from "../shared/session.ts";
+import { VISUAL_HTML_LIMIT } from "../shared/visual.ts";
 
-export type CardItem = Extract<TranscriptItem, { kind: "questions" | "plan" }>;
+export type CardItem = Extract<TranscriptItem, { kind: "questions" | "plan" | "visual" }>;
 
 const EXIT_PLAN_MODE_TOOL_NAME = "exit_plan_mode";
+/** Diffra Desktop's tool that shows an HTML page the agent wrote as a card in the conversation. */
+export const SHOW_VISUAL_TOOL_NAME = "show_visual";
 
 /** The tool whose call a card shows, for the tool row that replaces a card whose call failed. */
 export function cardTool(card: CardItem): string {
-	return card.kind === "questions" ? ASK_USER_QUESTION_TOOL_NAME : EXIT_PLAN_MODE_TOOL_NAME;
+	switch (card.kind) {
+		case "questions":
+			return ASK_USER_QUESTION_TOOL_NAME;
+		case "plan":
+			return EXIT_PLAN_MODE_TOOL_NAME;
+		case "visual":
+			return SHOW_VISUAL_TOOL_NAME;
+	}
+}
+
+/** The page of a `show_visual` call, or undefined for any other call or arguments that do not fit. */
+export function visualOf(toolName: string, args: unknown): { title: string; html: string } | undefined {
+	return toolName === SHOW_VISUAL_TOOL_NAME && visualArgs.Check(args) ? args : undefined;
 }
 
 /** The card a tool call starts as, or undefined for a tool shown as a row. */
@@ -24,7 +40,8 @@ export function startCard(id: string, toolName: string, args: unknown): CardItem
 	if (toolName === EXIT_PLAN_MODE_TOOL_NAME && planArgs.Check(args)) {
 		return { kind: "plan", id, plan: args.plan, status: { kind: "waiting" }, file: null };
 	}
-	return undefined;
+	const visual = visualOf(toolName, args);
+	return visual && { kind: "visual", id, title: visual.title };
 }
 
 /**
@@ -32,6 +49,7 @@ export function startCard(id: string, toolName: string, args: unknown): CardItem
  * countdown's seconds when questions were answered with their recommended options because nobody answered.
  */
 export function endCard(card: CardItem, details: unknown, timedOut: number | null): CardItem | undefined {
+	if (card.kind === "visual") return visualDetails.Check(details) ? card : undefined;
 	if (card.kind === "questions") {
 		if (!questionsDetails.Check(details)) return undefined;
 		if (!details.answered) return { ...card, status: { kind: "dismissed" } };
@@ -76,6 +94,11 @@ const planDetails = Compile(
 		Type.Object({ approved: Type.Literal(false) }),
 	]),
 );
+
+const visualArgs = Compile(
+	Type.Object({ title: Type.String(), html: Type.String({ minLength: 1, maxLength: VISUAL_HTML_LIMIT }) }),
+);
+const visualDetails = Compile(Type.Object({ shown: Type.Literal(true) }));
 
 // As the tool reads its arguments: a recommendation past the last option is dropped.
 function toQuestion(question: Static<typeof QuestionShape>): Question {

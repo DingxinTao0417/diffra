@@ -30,6 +30,7 @@ import {
 	Menu,
 	nativeImage,
 	nativeTheme,
+	protocol,
 	session,
 	shell,
 } from "electron";
@@ -44,6 +45,7 @@ import type { WorkspaceMachine } from "../shared/servers.ts";
 import type { SettingsFile, SettingsPage } from "../shared/settings.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { type AboutInfo, parseChangelog } from "../shared/support.ts";
+import { VISUAL_SCHEME } from "../shared/visual.ts";
 import { BrowserService } from "./browser-service.ts";
 import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
 import { reportGateway, uploadReport } from "./bug-report.ts";
@@ -97,6 +99,7 @@ import { runTool, type ToolRunner } from "./tool-runner.ts";
 import { type CreateTray, createSystemTray, type TrayActions, trayTemplate } from "./tray.ts";
 import { changedFile, turnDiff } from "./turn-diff.ts";
 import { electronUpdaterClient, UPDATE_FEEDS, type UpdateClient, Updater } from "./updater.ts";
+import { visualResponse, visualTarget } from "./visuals.ts";
 import {
 	commandStreams,
 	createMainWindow,
@@ -230,6 +233,9 @@ export function startApp(options: AppOptions): void {
 	app.setPath("userData", defaultDataFolder);
 	applyDataLocation();
 	app.setAppUserModelId(APP_ID);
+	// Before the app is ready, as Electron requires. Standard, so its addresses parse like web ones; secure, so a
+	// visual's page gets the APIs of a secure context. It bypasses no CSP and serves no fetch.
+	protocol.registerSchemesAsPrivileged([{ scheme: VISUAL_SCHEME, privileges: { standard: true, secure: true } }]);
 	if (app.requestSingleInstanceLock()) start(options);
 	else app.quit();
 }
@@ -438,6 +444,11 @@ function start(options: AppOptions): void {
 				await host.reloadSettings();
 				await models.update();
 			};
+			// The default session only: the Browser pane's profile has no visuals.
+			protocol.handle(VISUAL_SCHEME, (request) => {
+				const target = visualTarget(request.url);
+				return visualResponse(target && host.visualHtml(target.sessionId, target.itemId));
+			});
 			const signIns = new SignIns({
 				runtime: models.runtime,
 				deviceId: () => settings.deviceId(),

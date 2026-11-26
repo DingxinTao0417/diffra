@@ -680,6 +680,11 @@ export class SessionHost {
 		return this.require(id).decisions.explain(decisionId, this.options.t("decision.explainLanguage"));
 	}
 
+	/** The HTML of a visual card, by the session and the card's id; undefined when either is not open. */
+	visualHtml(id: string, itemId: string): string | undefined {
+		return this.sessions.get(id)?.visualHtml(itemId);
+	}
+
 	/** The file a plan was saved to, by the plan's id (the call that presented it), as its approval named it. */
 	planFile(id: string, planId: string): string {
 		const file = this.require(id).planFile(planId);
@@ -1485,6 +1490,11 @@ class HostedSession {
 	/** The file of a plan this app run asked to approve. */
 	planFile(planId: string): string | undefined {
 		return this.mapper.fileOfPlan(planId);
+	}
+
+	/** The HTML of a visual card in the conversation. */
+	visualHtml(itemId: string): string | undefined {
+		return this.mapper.visualHtml(itemId);
 	}
 
 	/** The file the SDK kept a step's whole output in. */

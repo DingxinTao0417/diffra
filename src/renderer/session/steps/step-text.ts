@@ -288,8 +288,9 @@ const OTHER_LABELS: Record<string, StringKey> = {
 	tool_search: "step.toolSearch",
 	ask_user_question: "step.questions",
 	exit_plan_mode: "step.plan",
-	// Diffra Desktop's own tool.
+	// Diffra Desktop's own tools.
 	show_pane: "step.showPane",
+	show_visual: "step.visual",
 };
 
 function fileName(path: string): string {

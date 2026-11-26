@@ -122,6 +122,21 @@ const RECOMMENDED_QUESTIONS: JsonObject[] = [
 	},
 ];
 
+// A visual with a button that counts, and what its sandbox must stop: reading the app page, fetching, navigating.
+const VISUAL = [
+	'<h1 style="color: var(--accent)">Counter</h1>',
+	'<button id="add">Add</button> <span id="count">0</span>',
+	'<p id="parent"></p><p id="fetch"></p>',
+	'<a id="away" href="https://example.com/">away</a>',
+	'<div style="height: 400px"></div>',
+	"<script>",
+	"let count = 0;",
+	'document.getElementById("add").onclick = () => { count += 1; document.getElementById("count").textContent = String(count); if (count === 3) throw new Error("three"); };',
+	'try { parent.document.title; document.getElementById("parent").textContent = "parent: open"; } catch { document.getElementById("parent").textContent = "parent: blocked"; }',
+	'fetch("https://example.com/").then(() => { document.getElementById("fetch").textContent = "fetch: open"; }, () => { document.getElementById("fetch").textContent = "fetch: blocked"; });',
+	"</script>",
+].join("\n");
+
 // A diagram, math inline and as a block, and dollars in prose that are not math.
 const DIAGRAM = [
 	"How an approval goes:",
@@ -284,7 +299,7 @@ let flakyCalls = 0;
  * billed <text>" with a cost the provider reports, "flaky" fails once with an overload, "slow" streams for a
  * while, "fail" fails. A tool's result is answered with what it said (slowly when the message ends in
  * "slowly"), a message with images with how many it got. "screens <n>" calls a tool that returns n images, "diagram"
- * answers with a Mermaid diagram, math and dollars in prose ("bad-diagram" with a diagram that does not parse), "ask
+ * answers with a Mermaid diagram ("visual" shows a page with show_visual), math and dollars in prose ("bad-diagram" with a diagram that does not parse), "ask
  * recommended" asks questions that all have a recommended option, "edit-thrice <file>" edits the file three times
  * and fails a fourth edit, and "turn-files <a> <b>" writes two files and runs a command in one turn. Explain's side
  * request gets an explanation, unless the
@@ -348,6 +363,7 @@ function respond(context: TranscriptContext): AssistantMessage | Promise<Assista
 	const screens = /^screens (\d+)$/.exec(prompt);
 	if (screens?.[1]) return call("e2e_screens", { count: Number(screens[1]) });
 	if (prompt === "diagram") return fauxAssistantMessage(DIAGRAM);
+	if (prompt === "visual") return call("show_visual", { title: "Counter", html: VISUAL });
 	if (prompt === "bad-diagram") return fauxAssistantMessage(BAD_DIAGRAM);
 	if (prompt.startsWith("ask recommended")) return call("ask_user_question", { questions: RECOMMENDED_QUESTIONS });
 	// Three edits of one file that go through and a fourth that fails, in one message: one row, then the failed one.

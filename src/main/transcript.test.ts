@@ -805,6 +805,49 @@ describe("TranscriptMapper cards", () => {
 			},
 		]);
 	});
+
+	it("turns a visual into a card whose page main serves, and drops the page of a failed call", () => {
+		const args = { title: "Quicksort", html: "<svg></svg>" };
+		const target = mapper();
+		const started = play(target, [{ type: "tool_execution_start", toolCallId: "v1", toolName: "show_visual", args }]);
+		expect(started.snapshot.items).toEqual([{ kind: "visual", id: "v1", title: "Quicksort" }]);
+		expect(target.visualHtml("v1")).toBe("<svg></svg>");
+		const shown = play(target, [
+			toolEnd("v1", "show_visual", { content: [{ type: "text", text: "Shown" }], details: { shown: true } }),
+		]);
+		expect(shown.emitted).toEqual([{ kind: "item_changed", item: { kind: "visual", id: "v1", title: "Quicksort" } }]);
+
+		const failing = mapper();
+		play(failing, [
+			{ type: "tool_execution_start", toolCallId: "v2", toolName: "show_visual", args },
+			toolEnd("v2", "show_visual", { content: [{ type: "text", text: "Tool not found" }] }, true),
+		]);
+		expect(failing.visualHtml("v2")).toBeUndefined();
+
+		// Arguments that do not fit are a tool row.
+		const odd = play(mapper(), [
+			{ type: "tool_execution_start", toolCallId: "v3", toolName: "show_visual", args: { title: "x" } },
+		]);
+		expect(odd.snapshot.items).toMatchObject([{ kind: "tool", step: { kind: "other", name: "show_visual" } }]);
+	});
+
+	it("rebuilds visual cards from a session's branch with their pages", () => {
+		const target = mapper();
+		const items = target.itemsFor(
+			[
+				message(
+					fauxAssistantMessage([fauxToolCall("show_visual", { title: "Flow", html: "<p>a</p>" }, { id: "v1" })], {
+						stopReason: "toolUse",
+					}),
+				),
+				message(toolResult("v1", "show_visual", "Shown", { shown: true })),
+			],
+			[],
+			false,
+		);
+		expect(items[0]).toEqual({ kind: "visual", id: "v1", title: "Flow" });
+		expect(target.visualHtml("v1")).toBe("<p>a</p>");
+	});
 });
 
 // An assistant message as a provider ends it: with what it used, when its request started and how long it took.

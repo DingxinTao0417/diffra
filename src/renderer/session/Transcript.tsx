@@ -2,7 +2,7 @@
 // group is open while it is the live end of a run ("Working · 39s") and collapses to a one-line summary of what
 // it did when done; one with a failed step stays open at that step. The detail level decides the rest: Normal shows
 // thoughts as one line inside groups, Thinking shows them as blocks of their own, and Verbose also opens every
-// group and step. Subagents, the agent's questions and plans, the files a turn edited, summaries and system lines
+// group and step. Subagents, the agent's questions, plans and visuals, the files a turn edited, summaries and system lines
 // stand between groups. While a run goes on and writes nothing, the last line says what it does. Images show as
 // thumbnails in the user's message and under a collapsed group's line, and consecutive edits of one file as one row.
 // A group with more rows than fit its box scrolls inside that box instead of pushing the conversation down: a long
@@ -25,6 +25,7 @@ import { QuestionsCard } from "./QuestionsCard.tsx";
 import { EditsRow, StepRow, ThinkingBlock, ThoughtRow } from "./steps/StepRow.tsx";
 import { groupSummary } from "./steps/step-text.ts";
 import { TurnFilesCard } from "./TurnFilesCard.tsx";
+import { VisualCard } from "./VisualCard.tsx";
 
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
 type ThinkingItem = Extract<TranscriptItem, { kind: "thinking" }>;
@@ -81,6 +82,8 @@ export function Transcript({
 							return <PlanCard key={item.id} sessionId={sessionId} item={item} />;
 						case "questions":
 							return <QuestionsCard key={item.id} item={item} />;
+						case "visual":
+							return <VisualCard key={item.id} sessionId={sessionId} item={item} />;
 						case "thinking":
 							return (
 								<ThinkingBlock
