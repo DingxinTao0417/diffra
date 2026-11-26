@@ -578,8 +578,11 @@ export const requestSchemas = {
 	}),
 	/** Clears a shell tab's screen and what main keeps of its output. */
 	"terminal.clear": TerminalTab,
-	/** Opens the Terminal pane at a background command's read-only tab. */
-	"terminal.showCommand": Type.Object({ sessionId: Id, commandId: Id }),
+	/** Opens the Terminal pane at a command's read-only tab. */
+	"terminal.showCommand": Type.Object({
+		sessionId: Id,
+		source: Type.Object({ kind: Type.Union([Type.Literal("background"), Type.Literal("step")]), id: Id }),
+	}),
 	/** Places the shown browser tab over the pane's page area in the window that asks, or takes it off with null. */
 	"browser.place": Type.Object({
 		sessionId: Id,

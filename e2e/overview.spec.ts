@@ -242,24 +242,40 @@ test("Background follows a running command (its output, Stop), Environment an ex
 	await close();
 });
 
-test("keeps command history and opens output without opening a terminal", async () => {
+test("keeps command history and opens a read-only terminal only when a command is clicked", async () => {
 	const { page, errors, close } = await launch();
 	try {
-		await startSession(page, "run echo started; sleep 3; echo finished");
+		await startSession(page, "run echo started; sleep 5; echo finished");
 		await openOverview(page);
 		const background = section(page, "Background");
 		await expect(background.getByText("Loops · No loop scheduled")).toBeVisible();
 		const first = background.getByRole("button", { name: /Output of echo started/ });
 		await expect(first).toContainText("Running");
+		await expect(panel(page)).toBeHidden();
 		await first.click();
-		const output = page.getByRole("dialog", { name: "Command output" });
-		await expect(output.locator("pre")).toContainText("started");
-		await expect(output.locator("pre")).toContainText("finished");
-		await output.getByRole("button", { name: "Close" }).click();
+		await expect(page.getByRole("dialog", { name: "Command output" })).toHaveCount(0);
+		const selectedTab = panel(page).getByRole("tab", { selected: true });
+		await expect(selectedTab).toContainText("echo started");
+		const output = panel(page)
+			.getByRole("region", { name: /^Terminal echo started/ })
+			.locator(".xterm-rows");
+		await expect(output).toContainText("started");
+		await expect(output).not.toContainText("finished");
+		await expect(output).toContainText("finished", { timeout: 10_000 });
+		await expect(output.getByText("started", { exact: true })).toHaveCount(1);
+		await expect(panel(page).getByText("Read-only command output")).toBeVisible();
+		const closeOutput = panel(page).getByRole("button", { name: /^Close echo started/ });
+		await closeOutput.click();
 		await expect(first).toContainText("Completed");
 		await expect(panel(page)).toBeHidden();
+		await first.click();
+		await expect(selectedTab).toContainText("echo started");
+		await expect(output).toContainText("finished");
+		await closeOutput.click();
 		await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
 
+		await openPane(page, "Files");
+		await expect(tab(page, "Files")).toHaveAttribute("aria-selected", "true");
 		for (const [prompt, command, status] of [
 			["bg echo background-done", "echo background-done", "Completed"],
 			["bg echo background-failed; exit 7", "echo background-failed; exit 7", "Failed"],
@@ -267,18 +283,24 @@ test("keeps command history and opens output without opening a terminal", async 
 			["run echo latest", "echo latest", "Completed"],
 		] as const) {
 			await send(page, prompt);
+			await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+			await expect(tab(page, "Files")).toHaveAttribute("aria-selected", "true");
+			await expect(panel(page).getByRole("tab")).toHaveCount(1);
+			await titleButton(page, "Panel").click();
 			await expect(background.getByRole("button", { name: `Output of ${command}`, exact: true })).toContainText(
 				status,
 			);
-			await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+			await titleButton(page, "Panel").click();
 		}
+		await titleButton(page, "Panel").click();
 		await expect(first).toBeHidden();
 		await background.getByRole("button", { name: "See all" }).click();
 		await expect(first).toContainText("Completed");
 		await expect(panel(page)).toBeHidden();
-		// Showing the empty panel would expose any terminal tabs spawned without opening it.
-		await titleButton(page, "Panel").click();
-		await expect(panel(page).getByRole("tab")).toHaveCount(0);
+		await first.click();
+		await expect(selectedTab).toContainText("echo started");
+		await expect(panel(page).getByRole("tab")).toHaveCount(2);
+		await expect(output).toContainText("finished");
 		expect(errors).toEqual([]);
 	} finally {
 		await close();

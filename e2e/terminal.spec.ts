@@ -144,14 +144,11 @@ test("background output only opens a read-only terminal tab on request, and clos
 	const output = commands.getByRole("button", { name: /^Output of while true/ });
 	await expect(panel(page)).toBeHidden();
 	await output.click();
-	const dialog = page.getByRole("dialog", { name: "Command output" });
-	await expect(dialog.getByText(/^tick/m)).toBeVisible();
-	await expect(panel(page)).toBeHidden();
-	await dialog.getByRole("button", { name: "Open in Terminal" }).click();
+	await expect(page.getByRole("dialog", { name: "Command output" })).toHaveCount(0);
 	const tab = tabs(page).getByRole("tab", { selected: true });
 	await expect(tab).toHaveText("while true; do echo tick; sleep 0.3; do…");
 	await expect(row(page, "tick").first()).toBeVisible();
-	await expect(terminal(page).getByText("Read-only: the output of a background command")).toBeVisible();
+	await expect(terminal(page).getByText("Read-only command output")).toBeVisible();
 	await tabs(page)
 		.getByRole("button", { name: /^Close while true/ })
 		.click();
@@ -161,13 +158,16 @@ test("background output only opens a read-only terminal tab on request, and clos
 	// The command still runs, and the tab can be opened again.
 	await expect(commands.getByRole("button", { name: /^Stop while true/ })).toBeVisible();
 	await output.click();
-	await dialog.getByRole("button", { name: "Open in Terminal" }).click();
 	await expect(tab).toHaveText("while true; do echo tick; sleep 0.3; do…");
+	await expect(tabs(page).getByRole("tab")).toHaveCount(1);
 	// The card needs the conversation's room, which the panel has while it shows.
 	await titleButton(page, "Panel").click();
 	await commands.getByRole("button", { name: /^Stop while true/ }).click();
 	await expect(output).toContainText("Stopped");
 	await expect(commands.getByRole("button", { name: /^Stop while true/ })).toHaveCount(0);
+	await output.click();
+	await expect(tabs(page).getByRole("tab")).toHaveCount(1);
+	await expect(row(page, "tick").first()).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
 });

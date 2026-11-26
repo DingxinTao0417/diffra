@@ -74,7 +74,7 @@ import {
 } from "../shared/session.ts";
 import type { SessionTree } from "../shared/session-tree.ts";
 import type { StringKey } from "../shared/strings.ts";
-import type { ShellChoice, ShellKind } from "../shared/terminals.ts";
+import type { CommandSource, ShellChoice, ShellKind } from "../shared/terminals.ts";
 import type { BrowserService, BrowserSessionContext } from "./browser-service.ts";
 import { draftCommitMessage } from "./commit-message.ts";
 import { DECISION_ENTRY, type DecisionData } from "./decision-records.ts";
@@ -835,10 +835,9 @@ export class SessionHost {
 		this.require(id).terminals.clear(tabId);
 	}
 
-	/** Shows a background command's read-only tab, opening it again when it was closed. */
-	showCommand(id: string, commandId: string): void {
-		const hosted = this.require(id);
-		hosted.showTerminalTab(hosted.terminals.showCommand(commandId));
+	/** Opens or selects a read-only output tab for a command in this session. */
+	showCommand(id: string, source: CommandSource): void {
+		this.require(id).showCommand(source);
 	}
 
 	/** The stream of a terminal tab's output. */
@@ -1145,7 +1144,10 @@ class HostedSession {
 				: (options.spawnPty ?? spawnPty),
 			env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", ...options.terminalEnv },
 			t: options.t,
-			readCommand: (commandId) => this.session.readBackgroundOutput(commandId),
+			readCommand: (source) =>
+				source.kind === "background"
+					? this.session.readBackgroundOutput(source.id)
+					: this.commandStep(source.id)?.output,
 			watching: () => this.panel.shown && activeTab(this.panel)?.kind === "terminal",
 			// Windows learn the tabs before the panel names them.
 			onChange: (terminals) => {
@@ -1431,6 +1433,23 @@ class HostedSession {
 		else this.changePanel((panel) => openTab(panel, tab));
 	}
 
+	private commandStep(id: string) {
+		const item = this.snapshot.items.find((item) => item.id === id);
+		if (item?.kind !== "tool" || item.step.kind !== "command") return undefined;
+		if (item.step.background && item.status !== "failed") return undefined;
+		return item;
+	}
+
+	showCommand(source: CommandSource): void {
+		if (source.kind === "background") {
+			this.showTerminalTab(this.terminals.showCommand(source.id));
+			return;
+		}
+		const item = this.commandStep(source.id);
+		if (!item || item.step.kind !== "command") throw new Error(`No shell command ${source.id} on this branch.`);
+		this.showTerminalTab(this.terminals.showStep(item.id, item.step.command));
+	}
+
 	/** The user opens or picks a terminal tab: it shows, with the panel, and loses the dot the terminals keep. */
 	showTerminalTab(tabId: string): void {
 		this.terminals.select(tabId);
@@ -1699,6 +1718,7 @@ class HostedSession {
 			});
 			if (result.cancelled) return { kind: "cancelled" };
 			this.publish({ kind: "reset", snapshot: this.read() });
+			this.terminals.keepSteps(new Set(this.snapshot.items.map((item) => item.id)));
 			this.title = this.titleFromSession();
 			this.options.onChange();
 			return { kind: "moved", text: result.editorText ?? null };

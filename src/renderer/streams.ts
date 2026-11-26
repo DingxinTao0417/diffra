@@ -9,7 +9,6 @@ import {
 	applySessionEvent,
 	applySideTaskEvent,
 	applySubagentEvent,
-	COMMAND_OUTPUT_LIMIT,
 	itemKey,
 	type SessionSnapshot,
 	type SideTaskSnapshot,
@@ -142,15 +141,6 @@ export function useSubagent(sessionId: string, agentId: string): SubagentLog | n
 	return useKeyed(subagents, "subagent", itemKey(sessionId, agentId), applySubagentEvent);
 }
 
-const commandOutputs = new Map<string, StreamStore<"output">>();
-
-/** The recent output of a background command; follows it only while the output is open. */
-export function useCommandOutput(sessionId: string, commandId: string): string | null {
-	return useKeyed(commandOutputs, "output", itemKey(sessionId, commandId), (text, chunk) =>
-		(text + chunk).slice(-COMMAND_OUTPUT_LIMIT),
-	);
-}
-
 const sideTasks = new Map<string, StreamStore<"side">>();
 
 /** A session's side task; null until main has sent it. */
@@ -159,7 +149,7 @@ export function useSideTask(sessionId: string): SideTaskSnapshot | null {
 }
 
 // One store per key, kept for later readers; a store holds no state while nobody reads it.
-function useKeyed<S extends "signIn" | "subagent" | "side" | "output">(
+function useKeyed<S extends "signIn" | "subagent" | "side">(
 	stores: Map<string, StreamStore<S>>,
 	stream: S,
 	key: StreamKey<S> & string,

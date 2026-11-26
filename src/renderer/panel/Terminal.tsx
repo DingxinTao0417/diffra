@@ -1,4 +1,4 @@
-// A terminal tab of the panel: a shell in the session's folder or a background command's output (read-only), shown
+// A terminal tab of the panel: a shell in the session's folder or command output (read-only), shown
 // with xterm.js, fitted to the panel and colored with the app's tokens in light and dark. The panel's strip holds
 // the tabs themselves (＋ opens one with the session's shell or another; a tab Diffra started has a dot until the
 // user looks at it). Send selection to chat sends what is selected to the session as a message, and Clear clears
@@ -26,10 +26,14 @@ export function focusNextTerminal(): void {
 	focusNext = true;
 }
 
-export function TerminalPane({ sessionId, host, tab }: PaneProps & { tab: TerminalTab }) {
+export function TerminalPane({ sessionId, snapshot, host, tab }: PaneProps & { tab: TerminalTab }) {
 	const t = useT();
 	const [selection, setSelection] = useState("");
 	const screen = useRef<ScreenHandle | null>(null);
+	const source = tab.kind === "command" ? tab.source : null;
+	const item = source?.kind === "step" ? snapshot.items.find((item) => item.id === source.id) : undefined;
+	const step = item?.kind === "tool" && item.step.kind === "command" ? item : undefined;
+	const background = source?.kind === "background" ? snapshot.commands.find(({ id }) => id === source.id) : undefined;
 
 	const send = () => {
 		const text = selection.replace(/[ \t]+$/gm, "").trim();
@@ -48,15 +52,28 @@ export function TerminalPane({ sessionId, host, tab }: PaneProps & { tab: Termin
 	return (
 		<div className="term-pane">
 			<Screen
-				key={tab.id}
+				key={itemKey(sessionId, tab.id)}
 				sessionId={sessionId}
 				tab={tab}
+				stepOutput={step?.output ?? ""}
 				handle={screen}
 				onSelection={setSelection}
 				report={host.report}
 			/>
 			<div className="tool-f">
-				<span className="grow">{tab.kind === "command" && t("terminal.readOnly")}</span>
+				<span className="grow">
+					{tab.kind === "command" && t("terminal.readOnly")}
+					{background?.error && ` · ${background.error}`}
+				</span>
+				{step?.cut?.full && (
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={() => request("session.openStepOutput", { sessionId, stepId: step.id }).catch(host.report)}
+					>
+						{t("step.openFull")}
+					</button>
+				)}
 				<button type="button" className="btn ghost sm" disabled={selection.trim() === ""} onClick={send}>
 					{t("terminal.sendSelection")}
 				</button>
@@ -68,17 +85,18 @@ export function TerminalPane({ sessionId, host, tab }: PaneProps & { tab: Termin
 	);
 }
 
-// One tab's screen: a shell's output as it streams, with what the user types going to the shell, or a background
-// command's output, read-only. It follows the pane's size and the system's light or dark mode.
+// Shells stream terminal bytes; ordinary tool steps send snapshots and detached commands stream log chunks.
 function Screen({
 	sessionId,
 	tab,
+	stepOutput,
 	handle,
 	onSelection,
 	report,
 }: {
 	sessionId: string;
 	tab: TerminalTab;
+	stepOutput: string;
 	handle: RefObject<ScreenHandle | null>;
 	onSelection: (text: string) => void;
 	report: (error: unknown) => void;
@@ -86,15 +104,16 @@ function Screen({
 	const t = useT();
 	const box = useRef<HTMLElement>(null);
 	const terminal = useRef<Terminal | null>(null);
-	const live = tab.kind === "shell" && tab.status.kind === "running";
+	const shell = tab.kind === "shell";
+	const live = shell && tab.status.kind === "running";
 	const tabId = tab.id;
-	const commandId = tab.kind === "command" ? tab.commandId : null;
+	const commandId = tab.kind === "command" && tab.source.kind === "background" ? tab.source.id : null;
+	const lastStepOutput = useRef("");
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the screen is made once per tab; `live` follows below
 	useEffect(() => {
 		const element = box.current;
 		if (!element) return;
-		const shell = commandId === null;
 		const term = new Terminal({
 			fontFamily: token("--mono"),
 			fontSize: 12,
@@ -103,13 +122,14 @@ function Screen({
 			cursorBlink: false,
 			scrollback: 5000,
 			disableStdin: !live,
-			// A background command's output has bare line feeds; a shell's pseudoterminal sends carriage returns.
+			// Non-interactive commands can emit bare LF; PTY output carries its own line endings.
 			convertEol: !shell,
 			windowsPty: window.diffra.platform === "win32" && shell ? { backend: "conpty" } : undefined,
 		});
 		const fit = new FitAddon();
 		term.loadAddon(fit);
 		terminal.current = term;
+		lastStepOutput.current = "";
 		handle.current = { clear: () => term.clear() };
 		let disposed = false;
 		let opened = false;
@@ -141,11 +161,13 @@ function Screen({
 					else if (update.event.kind === "data") term.write(update.event.data);
 					else term.clear();
 				})
-			: window.diffra.subscribe("output", itemKey(sessionId, commandId), (update) =>
-					term.write(update.kind === "snapshot" ? update.snapshot : update.event),
-				);
+			: commandId !== null
+				? window.diffra.subscribe("output", itemKey(sessionId, commandId), (update) =>
+						term.write(update.kind === "snapshot" ? update.snapshot : update.event),
+					)
+				: null;
 		subscribed
-			.then((unsubscribe) => {
+			?.then((unsubscribe) => {
 				if (disposed) unsubscribe();
 				else stop = unsubscribe;
 			})
@@ -174,7 +196,18 @@ function Screen({
 			terminal.current = null;
 			term.dispose();
 		};
-	}, [sessionId, tabId, commandId]);
+	}, [sessionId, tabId, commandId, shell]);
+
+	useEffect(() => {
+		const term = terminal.current;
+		if (!term || shell || commandId !== null) return;
+		const previous = lastStepOutput.current;
+		if (stepOutput === previous) return;
+		lastStepOutput.current = stepOutput;
+		// SDK updates repeat the current tail. Append only the growth; a shorter/changed tail replaces the screen.
+		// Send the reset through xterm's write queue so it is ordered after any earlier bytes still being parsed.
+		term.write(stepOutput.startsWith(previous) ? stepOutput.slice(previous.length) : `\x1bc\x1b[?25l${stepOutput}`);
+	}, [commandId, shell, stepOutput]);
 
 	useEffect(() => {
 		if (terminal.current) terminal.current.options.disableStdin = !live;

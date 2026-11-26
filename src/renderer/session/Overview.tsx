@@ -49,12 +49,14 @@ import { StateDot } from "../servers/ServerRows.tsx";
 import { useServers } from "../streams.ts";
 import { duration, useNow } from "../time.ts";
 import { TIER_ICONS, tierOf } from "./ApprovalControl.tsx";
-import { CommandOutput, type CommandRow } from "./CommandOutput.tsx";
 import { GOAL_LOOKS } from "./GoalBar.tsx";
 import { outline } from "./PlanCard.tsx";
 import { isOutput, openOutput } from "./TurnFilesCard.tsx";
 
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
+type CommandRow =
+	| { kind: "background"; command: SessionSnapshot["commands"][number] }
+	| { kind: "step"; item: ToolItem; text: string };
 
 // A section lists this many rows; See all has the rest.
 const SHOWN_ROWS = 4;
@@ -576,8 +578,8 @@ function commandStarted(row: CommandRow): number {
 	return row.kind === "background" ? row.command.startedAt : row.item.startedAt;
 }
 
-// Ordinary shell commands keep their results here; other activities show only while active. Viewing command
-// output is read-only and does not open the Terminal pane. Loops schedule future prompts, not shell processes.
+// Ordinary shell commands keep their results here; clicking opens a read-only Terminal tab on demand.
+// Other activities show only while active. Loops schedule future prompts, not shell processes.
 function Background({
 	sessionId,
 	snapshot,
@@ -590,7 +592,6 @@ function Background({
 	onNewLoop: (() => void) | null;
 }) {
 	const t = useT();
-	const [selected, select] = useState<string | null>(null);
 	const commands: CommandRow[] = snapshot.commands.map((command) => ({ kind: "background", command }));
 	for (const item of snapshot.items) {
 		if (item.kind !== "tool" || item.step.kind !== "command" || !item.step.command.trim()) continue;
@@ -601,7 +602,6 @@ function Background({
 	commands.sort(
 		(a, b) => Number(commandRunning(b)) - Number(commandRunning(a)) || commandStarted(b) - commandStarted(a),
 	);
-	const opened = commands.find((row) => commandKey(row) === selected);
 	const servers = snapshot.browser.servers.filter(
 		(server) => server.status.kind === "running" || server.status.kind === "starting",
 	);
@@ -648,7 +648,13 @@ function Background({
 						</span>
 					}
 					mono
-					onClick={() => select(key)}
+					onClick={() => {
+						const source =
+							row.kind === "background"
+								? { kind: "background" as const, id: row.command.id }
+								: { kind: "step" as const, id: row.item.id };
+						request("terminal.showCommand", { sessionId, source }).catch(host.report);
+					}}
 				>
 					{bg && running && (
 						<StopButton
@@ -730,9 +736,6 @@ function Background({
 			{shown}
 			{more && <SeeAll onClick={showAll} />}
 			{less && <ShowLess onClick={showLess} />}
-			{opened && (
-				<CommandOutput sessionId={sessionId} row={opened} onClose={() => select(null)} report={host.report} />
-			)}
 			{loops.kind === "off" ? (
 				<p className="ov-note">{t(loops.reason === "setting" ? "loop.offSetting" : "loop.offExtension")}</p>
 			) : (

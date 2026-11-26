@@ -1199,8 +1199,8 @@ function start(options: AppOptions): void {
 					host.clearTerminal(sessionId, tabId);
 					return null;
 				},
-				"terminal.showCommand": ({ sessionId, commandId }) => {
-					host.showCommand(sessionId, commandId);
+				"terminal.showCommand": ({ sessionId, source }) => {
+					host.showCommand(sessionId, source);
 					return null;
 				},
 				"browser.place": ({ sessionId, bounds }, window) => {

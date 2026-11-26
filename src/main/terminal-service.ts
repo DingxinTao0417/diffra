@@ -1,6 +1,6 @@
 // The Terminal pane's tabs of one session (the TerminalService of design §3): shells in node-pty pseudoterminals
 // (ConPTY on Windows) opened in the session's folder, each with the end of its output kept for windows that open
-// it later and a screen main reads, and the read-only tabs of the session's background commands. It carries out
+// it later and a screen main reads, and read-only tabs for command output. It carries out
 // Diffra's terminal tools: `terminal_run` types a command into a tab and waits until the shell's prompt is back,
 // `terminal_read` reads a tab's last lines or lists the tabs. A dev server runs in a tab of its own, named after it,
 // whose shell exits with the server, and so does a terminal editor the Files pane opens a file in. Tabs end with the
@@ -10,6 +10,7 @@ import { plainOutput } from "../shared/plain-text.ts";
 import type { BackgroundCommandSummary } from "../shared/session.ts";
 import type { StringKey } from "../shared/strings.ts";
 import {
+	type CommandSource,
 	type ShellChoice,
 	type ShellKind,
 	TERMINAL_OUTPUT_LIMIT,
@@ -48,8 +49,8 @@ export interface TerminalServiceOptions {
 	/** The environment shells start with. */
 	env: Record<string, string | undefined>;
 	t: (key: StringKey, values?: Record<string, string>) => string;
-	/** The end of a background command's output, as the SDK keeps it. */
-	readCommand: (commandId: string) => string | undefined;
+	/** The end of a command's output, from the SDK or the transcript. */
+	readCommand: (source: CommandSource) => string | undefined;
 	/** Whether the user has the Terminal pane on screen: a tab Diffra starts then waits behind the one shown. */
 	watching: () => boolean;
 	/** The tabs, the one shown or the dots changed. */
@@ -308,15 +309,34 @@ export class TerminalService {
 		this.changed();
 	}
 
-	/** Shows a background command's tab, opening it again when it was closed; returns the tab's id. */
+	/** Shows a detached command's output, never its shell. */
 	showCommand(commandId: string): string {
 		const command = this.commands.get(commandId);
 		if (!command) throw new Error(`No background command ${commandId}.`);
-		const id = commandTabId(commandId);
-		if (!this.tabs.some((tab) => tab.id === id)) this.tabs = [...this.tabs, commandTab(command)];
-		this.active = id;
-		this.unseen = this.unseen.filter((other) => other !== id);
-		this.changed();
+		return this.showOutput({ kind: "background", id: commandId }, command.command);
+	}
+
+	/** The host has checked that this step on the active branch is a shell command. */
+	showStep(stepId: string, command: string): string {
+		return this.showOutput({ kind: "step", id: stepId }, command);
+	}
+
+	/** Closes output tabs for steps no longer on the active branch. */
+	keepSteps(ids: ReadonlySet<string>): void {
+		for (const tab of this.tabs) {
+			if (tab.kind === "command" && tab.source.kind === "step" && !ids.has(tab.source.id)) this.close(tab.id);
+		}
+	}
+
+	private showOutput(source: CommandSource, command: string): string {
+		const id = `${source.kind === "background" ? "command" : "step"}:${source.id}`;
+		if (!this.tabs.some((tab) => tab.id === id)) {
+			const line = command.trim().split("\n")[0] ?? "";
+			const name = line.length > 40 ? `${line.slice(0, 39)}…` : line;
+			this.tabs = [...this.tabs, { kind: "command", id, source, name }];
+			this.active = id;
+			this.changed();
+		} else this.select(id);
 		return id;
 	}
 
@@ -327,7 +347,7 @@ export class TerminalService {
 	target(name: string | undefined): ShellTab {
 		if (name === undefined) return this.open(null, "diffra");
 		const tab = this.find(name);
-		if (tab.kind === "command") throw new Error(`${tab.name} is a background command's output; it takes no input.`);
+		if (tab.kind === "command") throw new Error(`${tab.name} is read-only command output; it takes no input.`);
 		if (tab.status.kind === "exited") throw new Error(`The shell of ${tab.name} has exited.`);
 		this.place(tab.id, "diffra");
 		this.changed();
@@ -422,7 +442,7 @@ export class TerminalService {
 		if (name === undefined) return this.list();
 		const tab = this.find(name);
 		if (tab.kind === "command") {
-			const lines = plainOutput(this.options.readCommand(tab.commandId) ?? "").split("\n");
+			const lines = plainOutput(this.options.readCommand(tab.source) ?? "").split("\n");
 			while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
 			return clip(lines.slice(-count));
 		}
@@ -475,8 +495,9 @@ export class TerminalService {
 		const lines = this.tabs.map((tab) => {
 			const shown = tab.id === this.active ? ", shown in the pane" : "";
 			if (tab.kind === "command") {
-				const command = this.commands.get(tab.commandId);
-				return `- ${tab.name}: background command, ${command?.status ?? "running"}, read-only${shown}`;
+				const command = tab.source.kind === "background" ? this.commands.get(tab.source.id) : undefined;
+				const state = command ? `background command, ${command.status}` : "command output";
+				return `- ${tab.name}: ${state}, read-only${shown}`;
 			}
 			const status = tab.status.kind === "running" ? "running" : `exited with code ${tab.status.code}`;
 			const opener = tab.openedBy === "user" ? "opened by the user" : "opened by you";
@@ -533,21 +554,6 @@ export class TerminalService {
 	private changed(): void {
 		this.options.onChange(this.state());
 	}
-}
-
-function commandTabId(commandId: string): string {
-	return `command:${commandId}`;
-}
-
-// A background command's tab, named after the command's first line.
-function commandTab(command: BackgroundCommandSummary): TerminalTab {
-	const line = command.command.trim().split("\n")[0] ?? "";
-	return {
-		kind: "command",
-		id: commandTabId(command.id),
-		commandId: command.id,
-		name: line.length > 40 ? `${line.slice(0, 39)}…` : line,
-	};
 }
 
 function end(term: ShellProcess): void {

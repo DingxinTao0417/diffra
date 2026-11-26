@@ -104,7 +104,7 @@ function service(
 		spawn,
 		env: { PATH: "C:\\bin" },
 		t: (key, values) => translate("en", key, values),
-		readCommand: (commandId) => options.commands?.get(commandId),
+		readCommand: (source) => options.commands?.get(source.id),
 		watching: () => watching.value,
 		onChange: (state) => states.push(state),
 		onOutput: (tabId, output) => outputs.push({ tabId, output }),
@@ -365,7 +365,7 @@ describe("TerminalService", () => {
 		terminals.followCommand(command("c1"));
 		expect(terminals.state()).toEqual({ tabs: [], active: null, unseen: [] });
 		terminals.showCommand("c1");
-		const tab = { kind: "command", id: "command:c1", commandId: "c1", name: "npm run dev" };
+		const tab = { kind: "command", id: "command:c1", source: { kind: "background", id: "c1" }, name: "npm run dev" };
 		expect(states.at(-1)).toEqual({ tabs: [tab], active: "command:c1", unseen: [] });
 		expect(() => terminals.target("npm run dev")).toThrow("takes no input");
 		// Its end changes its state, not the tabs.

@@ -1585,6 +1585,54 @@ describe("SessionHost terminal", () => {
 		expect(killed).toHaveLength(2);
 	});
 
+	it("opens a shell step's output without spawning a shell, and drops its tab if the step leaves the branch", async () => {
+		const spawn = vi.fn<SpawnPty>(() => {
+			throw new Error("Unexpected shell");
+		});
+		const { host } = start(
+			[
+				() => fauxAssistantMessage("First reply."),
+				() => fauxAssistantMessage([fauxToolCall("bash", { command: "echo one" })], { stopReason: "toolUse" }),
+				() => fauxAssistantMessage("Printed."),
+			],
+			[],
+			undefined,
+			true,
+			spawn,
+		);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "first idea");
+		await vi.waitFor(() => {
+			expect(shown(view.current()).at(-1)).toMatchObject({ text: "First reply." });
+			expect(view.current().running).toBe(false);
+		});
+		host.prompt(id, "second idea");
+		await vi.waitFor(() => {
+			expect(shown(view.current()).at(-1)).toMatchObject({ text: "Printed." });
+			expect(view.current().running).toBe(false);
+		});
+		const step = view.current().items.find((item) => item.kind === "tool");
+		if (!step) throw new Error("No shell step.");
+		const source = { kind: "step", id: step.id } as const;
+		const tabId = `step:${step.id}`;
+		expect(view.current().panel).toMatchObject({ shown: false, tabs: [] });
+		host.showCommand(id, source);
+		host.showCommand(id, source);
+		expect(view.current().terminals).toEqual({
+			tabs: [{ kind: "command", id: tabId, source, name: "echo one" }],
+			active: tabId,
+			unseen: [],
+		});
+		expect(() => host.writeTerminal(id, tabId, "not a shell")).toThrow("No shell tab");
+		const before = host.tree(id).entries.find((entry) => entry.kind === "user" && entry.text === "second idea");
+		if (!before) throw new Error("No branch point.");
+		await host.navigateTree(id, before.id, null);
+		expect(view.current().panel).toMatchObject({ shown: false, tabs: [] });
+		expect(() => host.showCommand(id, source)).toThrow("on this branch");
+		expect(spawn).not.toHaveBeenCalled();
+	});
+
 	it("tracks a background command without a tab, and opens its read-only tab on request", async () => {
 		const { host } = start([
 			fauxAssistantMessage([fauxToolCall("bash", { command: "echo started; sleep 30", run_in_background: true })], {
@@ -1599,16 +1647,18 @@ describe("SessionHost terminal", () => {
 			timeout: 10_000,
 		});
 		const commandId = view.current().commands[0]?.id ?? "";
-		const tab = { kind: "command", id: `command:${commandId}`, commandId, name: "echo started; sleep 30" };
+		const source = { kind: "background", id: commandId } as const;
+		const tab = { kind: "command", id: `command:${commandId}`, source, name: "echo started; sleep 30" };
 		expect(view.current().terminals).toEqual({ tabs: [], active: null, unseen: [] });
 		expect(view.current().panel).toMatchObject({ shown: false, tabs: [], unseen: [] });
 		const strip = { kind: "terminal", id: tab.id };
-		host.showCommand(id, commandId);
+		host.showCommand(id, source);
 		host.closeTab(id, { kind: "terminal", id: tab.id });
 		expect(view.current().terminals.tabs).toEqual([]);
 		expect(view.current().panel.tabs).toEqual([]);
 		expect(view.current().commands[0]?.status).toBe("running");
-		host.showCommand(id, commandId);
+		host.showCommand(id, source);
+		host.showCommand(id, source);
 		expect(view.current().terminals).toEqual({ tabs: [tab], active: tab.id, unseen: [] });
 		expect(view.current().panel).toMatchObject({
 			shown: true,
