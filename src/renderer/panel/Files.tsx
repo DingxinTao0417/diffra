@@ -10,6 +10,7 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, use
 import type { FilesChange, FilesWatch, FileTarget, FolderListing, TreeEntry } from "../../shared/files.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
+import { FileComparison } from "./FileComparison.tsx";
 import { FileViewer } from "./FileViewer.tsx";
 import { foldersOf, updateFilesView, useFilesView } from "./files-view.ts";
 import { statusBadge } from "./git-text.ts";
@@ -240,25 +241,47 @@ export function FilesPane({ sessionId, snapshot, workspace, host }: PaneProps) {
 }
 
 /** A file's tab: the viewer of one open file, which reads the file again when it changes on disk. */
-export function FilePane({ sessionId, snapshot, workspace, host, target }: PaneProps & { target: FileTarget }) {
+export function FilePane(props: PaneProps & { target: FileTarget }) {
+	const { sessionId, snapshot, workspace, host, target } = props;
+	const comparing = target.comparison && target.mode !== "file";
+	const mode = (mode: "file" | "comparison") =>
+		request("files.comparisonMode", { sessionId, path: target.path, mode }).catch(host.report);
 	// Bumped when the file changed on disk, so the viewer reads it again.
 	const [version, setVersion] = useState(0);
 	const watch = useFilesWatch(sessionId, host.report, (change) => {
-		if (change.kind === "reset" || (change.kind === "changed" && change.paths.includes(target.path))) {
+		if (
+			change.kind === "reset" ||
+			(target.comparison?.source.kind === "git" && change.kind === "status") ||
+			(change.kind === "changed" && change.paths.includes(target.path))
+		) {
 			setVersion((old) => old + 1);
 		}
 	});
 	return (
 		<div className="files">
-			<FileViewer
-				sessionId={sessionId}
-				target={target}
-				version={version}
-				items={snapshot.items}
-				remote={workspace?.remote != null}
-				host={host}
-			/>
-			<WatchNote watch={watch} remote={workspace?.remote != null} />
+			{comparing && target.comparison ? (
+				<FileComparison
+					key={target.seq}
+					{...props}
+					path={target.path}
+					comparison={target.comparison}
+					version={version}
+					onEdit={() => mode("file")}
+				/>
+			) : (
+				<>
+					<FileViewer
+						sessionId={sessionId}
+						target={target}
+						onCompare={target.comparison ? () => mode("comparison") : undefined}
+						version={version}
+						items={snapshot.items}
+						remote={workspace?.remote != null}
+						host={host}
+					/>
+					<WatchNote watch={watch} remote={workspace?.remote != null} />
+				</>
+			)}
 		</div>
 	);
 }

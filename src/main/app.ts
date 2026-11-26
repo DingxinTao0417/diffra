@@ -38,6 +38,7 @@ import { quitQuestion, trayEntries } from "../shared/app-shell.ts";
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
 import type { EditorCandidate, EditorsView } from "../shared/editors.ts";
 import type { McpView } from "../shared/extensions.ts";
+import { insideFolder } from "../shared/files.ts";
 import type { AppCommand, DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
 import type { FolderChoice } from "../shared/onboarding.ts";
@@ -1279,15 +1280,12 @@ function start(options: AppOptions): void {
 					if ((read.kind === "not-repo" || read.kind === "no-git") && host.isOpen(sessionId)) {
 						return { kind: "turns", files: host.turnChanges(sessionId, scope).map(changedFile) };
 					}
+					if (read.kind === "repo" && host.isOpen(sessionId) && !host.remote(sessionId)) {
+						const files = host.turnChanges(sessionId, { kind: "last-turn" }).map(changedFile);
+						const repo = { ...read.repo, counts: { ...read.repo.counts, lastTurn: files.length } };
+						return scope.kind === "last-turn" ? { kind: "repo", repo, files, more: 0 } : { ...read, repo };
+					}
 					return read;
-				},
-				"git.turnDiff": async ({ sessionId, scope, path }) => {
-					const change = host.turnChanges(sessionId, scope).find((found) => found.path === path);
-					return change ? turnDiff(change) : { kind: "none" };
-				},
-				"git.diff": ({ sessionId, scope, path }) => {
-					const { git: service, cwd } = sessionGit(sessionId);
-					return service.diff(cwd, scope, path);
 				},
 				"git.stage": async ({ sessionId, path, hunk }) => {
 					const { git: service, cwd } = sessionGit(sessionId);
@@ -1379,6 +1377,66 @@ function start(options: AppOptions): void {
 					};
 					host.openFile(sessionId, path, range);
 					return null;
+				},
+				"files.openComparison": async ({ sessionId, path, source, fromFolder, edit }) => {
+					const mode = edit ? "file" : "comparison";
+					if (source.kind === "git") {
+						const { git: service, cwd } = sessionGit(sessionId);
+						const compared = fromFolder ? await service.comparisonRepoPath(cwd, path) : path;
+						const current = await service.comparisonPath(cwd, compared);
+						// A repo can be bigger than the session folder. Give those comparisons a tab, but never an editor.
+						host.openComparison(
+							sessionId,
+							current ?? `../${compared}`,
+							{
+								path: compared,
+								source,
+								canOpenCurrent: current !== null,
+							},
+							mode,
+						);
+					} else {
+						const turnId = source.kind === "turn" ? source.turnId : undefined;
+						const change = host
+							.turnChanges(sessionId, { kind: "uncommitted" }, turnId)
+							.find((file) => file.path === path);
+						if (!change) throw new Error(t("changes.historyUnavailable"));
+						host.openComparison(
+							sessionId,
+							path,
+							{ path, source, canOpenCurrent: insideFolder(path) && change.status !== "deleted" },
+							mode,
+						);
+					}
+					return null;
+				},
+				"files.comparisonMode": ({ sessionId, path, mode }) => {
+					host.comparisonMode(sessionId, path, mode);
+					return null;
+				},
+				"files.comparison": async ({ sessionId, path }) => {
+					const { path: compared, source } = host.comparison(sessionId, path);
+					if (source.kind === "git") {
+						const { git: service, cwd } = sessionGit(sessionId);
+						return service.comparison(cwd, source.scope, compared);
+					}
+					const turnId = source.kind === "turn" ? source.turnId : undefined;
+					const change = host
+						.turnChanges(sessionId, { kind: "uncommitted" }, turnId)
+						.find((file) => file.path === compared);
+					if (!change)
+						return {
+							file: {
+								path: compared,
+								status: "modified",
+								staged: null,
+								additions: 0,
+								deletions: 0,
+								binary: false,
+							},
+							diff: { kind: "unavailable" },
+						};
+					return { file: changedFile(change), diff: await turnDiff(change, host.sessionFile(sessionId)) };
 				},
 				"files.copyPath": ({ sessionId, path }) => {
 					copy(host.files(sessionId).resolve(path).full);

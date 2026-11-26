@@ -178,7 +178,7 @@ test("Goal sets a goal from ＋, shows where it stands and opens it", async () =
 	await close();
 });
 
-test("Outputs lists the files the session changed with their lines; a row opens the file's diff in Changes", async () => {
+test("Outputs lists the files the session changed with their lines; a row opens the file's comparison in the editor", async () => {
 	const { page, errors, close, dir, project } = await launch();
 	mkdirSync(join(project, "src"));
 	writeFileSync(join(project, "src", "todo.js"), "export const LIMIT = 10;\nexport const NAME = 'todo';\n");
@@ -199,9 +199,9 @@ test("Outputs lists the files the session changed with their lines; a row opens 
 	await expect(section(page, "Environment")).toContainText("main");
 
 	await outputs.getByRole("button", { name: "Changes in src/todo.js" }).click();
-	await expect(tab(page, "Changes")).toHaveAttribute("aria-selected", "true");
-	const changes = panel(page).getByRole("tabpanel", { name: "Changes" });
-	await expect(changes.getByText("export const MAX_ITEMS = 10;")).toBeVisible();
+	await expect(tab(page, "todo.js")).toHaveAttribute("aria-selected", "true");
+	const comparison = panel(page).getByRole("region", { name: "Compare changes" });
+	await expect(comparison.getByText("export const TITLE = 'todo';")).toBeVisible();
 	// The document the session made opens in a tab of its own from its own button.
 	// The card needs the conversation's room, which the panel has while it shows.
 	await titleButton(page, "Panel").click();

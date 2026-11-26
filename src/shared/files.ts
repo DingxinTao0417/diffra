@@ -3,7 +3,7 @@
 // and sends them in the session stream, so a popped-out panel and the session's windows stay in step; the folder's changes on
 // disk have a `files` stream of their own, which main watches only while a window follows it. Also here: how the
 // transcript, the palette and a turn's documents pick what Files opens.
-import type { FileStatus } from "./changes.ts";
+import type { ChangedFile, ChangeScope, FileDiff, FileStatus } from "./changes.ts";
 import type { SessionSummary } from "./ipc.ts";
 import type { ToolStep, TranscriptItem } from "./session.ts";
 
@@ -19,6 +19,27 @@ export interface FileTarget {
 	lines: LineRange | null;
 	/** Grows with every new target, so the same file and lines shown again scroll into view again. */
 	seq: number;
+	comparison?: FileComparison;
+	mode?: "file" | "comparison";
+}
+
+/** Git paths are repository-relative; turn paths are as recorded in the transcript. */
+export type ComparisonSource =
+	| { kind: "git"; scope: ChangeScope }
+	| { kind: "turn"; turnId: string }
+	| { kind: "session" };
+
+export interface FileComparison {
+	source: ComparisonSource;
+	path: string;
+	/** False for a recorded comparison outside the session's folder. */
+	canOpenCurrent: boolean;
+}
+
+export interface ComparisonView {
+	file: ChangedFile;
+	diff: FileDiff;
+	defaultBranch?: string;
 }
 
 /** The files open in tabs of the panel, each once, with the lines it marks. */

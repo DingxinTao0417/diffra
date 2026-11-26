@@ -244,7 +244,8 @@ Built: the Changes pane (`panel/Changes`, `panel/ChangesDiff`) is in the pane re
 
 Carry-over:
 
-- C25 to C27 (proposed core prerequisites): until they are released, a commit message's draft repeats the SDK's rule for the fast model; Last turn shows the uncommitted diffs of the files the last turn changed (so a file the turn changed is left out once it is committed, an earlier uncommitted change of the file shows with it, and a folder outside git has no Last turn); and the review comments' message shows as its text, not as the board's card.
+- File comparisons now open in the built-in file editor (design §8). Changes is a file list and Git action surface, not a second diff viewer. Review opens an exact turn's snapshots, even after a commit, with read-only comparison and a switch back to the working file; C26 still tracks the need for a public SDK snapshot API. Unavailable snapshots are not reconstructed from Git. SSH turn snapshots still require C60; remote Git comparisons work independently. Windows manual verification remains.
+- C25 and C27 (proposed core prerequisites): a commit message's draft repeats the SDK's rule for the fast model, and the review comments' message shows as its text, not as the board's card.
 - S8 (done in S8): "Open a terminal with gh auth login" when gh is signed out (S7 copies the command).
 - S10 (done in S10): Open in editor in a file's header, with the external editor setting; S7 leaves it out because opening a source file with the system's default app can run it (a `.js` file opens in Windows Script Host).
 - Not built: a check run's own text on the PR card (gh gives check runs no description; a commit status shows its description), watching the repository for changes (the pane reads it again when it shows, the window gains focus, Diffra edits a file, a run or turn ends and after each action), and review comments that outlive the app run.

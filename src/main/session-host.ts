@@ -37,7 +37,7 @@ import type { BrowserState } from "../shared/browser.ts";
 import type { ChangeScope, ReviewComment } from "../shared/changes.ts";
 import type { ApprovalMode, ApprovalState, ApprovalTier, Decision, StartApproval } from "../shared/decisions.ts";
 import type { ExtensionIssue } from "../shared/extensions.ts";
-import type { FilesState, LineRange } from "../shared/files.ts";
+import type { FileComparison, FilesState, FileTarget, LineRange } from "../shared/files.ts";
 import {
 	type GoalBudgets,
 	type GoalCommand,
@@ -443,10 +443,10 @@ export class SessionHost {
 	}
 
 	/** What the session's turns changed in the scope, for a folder without a repository. */
-	turnChanges(id: string, scope: ChangeScope): TurnChange[] {
+	turnChanges(id: string, scope: ChangeScope, turnId?: string): TurnChange[] {
 		const session = this.require(id).session;
 		const manager = session.sessionManager;
-		const turns = scopedTurns(session.getTurnFileChanges(), manager.getBranch(), scope);
+		const turns = scopedTurns(session.getTurnFileChanges(), manager.getBranch(), scope, turnId);
 		return turnChanges(turns, manager.getCwd());
 	}
 
@@ -743,6 +743,22 @@ export class SessionHost {
 	/** The user opens a file (relative to the session's folder) in a tab of its own, at its lines. */
 	openFile(id: string, path: string, lines: LineRange | null): void {
 		this.require(id).openFile(path, lines);
+	}
+
+	openComparison(id: string, path: string, comparison: FileComparison, mode: NonNullable<FileTarget["mode"]>): void {
+		this.require(id).openComparison(path, comparison, mode);
+	}
+
+	comparisonMode(id: string, path: string, mode: NonNullable<FileTarget["mode"]>): void {
+		this.require(id).comparisonMode(path, mode);
+	}
+
+	comparison(id: string, path: string): FileComparison {
+		return this.require(id).comparison(path);
+	}
+
+	sessionFile(id: string): string | undefined {
+		return this.require(id).session.sessionManager.getSessionFile();
 	}
 
 	/** Opens a terminal editor in a Terminal tab of the session, with the file from the environment, and shows it. */
@@ -1542,6 +1558,40 @@ class HostedSession {
 		this.changePanel((panel) => openTab(panel, { kind: "file", path: file }));
 	}
 
+	openComparison(path: string, comparison: FileComparison, mode: NonNullable<FileTarget["mode"]>): void {
+		let current = path;
+		if (comparison.canOpenCurrent) {
+			try {
+				current = this.files.file(path).path;
+			} catch {
+				comparison = { ...comparison, canOpenCurrent: false };
+			}
+		}
+		this.keepTarget({
+			path: current,
+			lines: null,
+			seq: ++this.fileSeq,
+			comparison,
+			mode: comparison.canOpenCurrent ? mode : "comparison",
+		});
+		this.changePanel((panel) => openTab(panel, { kind: "file", path: current }));
+	}
+
+	comparisonMode(path: string, mode: NonNullable<FileTarget["mode"]>): void {
+		const file = this.filesState.open.find((target) => target.path === path);
+		if (!file?.comparison || (mode === "file" && !file.comparison.canOpenCurrent)) {
+			throw new Error("This tab cannot switch to that mode.");
+		}
+		if (mode === "file") this.files.file(path);
+		this.keepTarget({ ...file, mode, seq: ++this.fileSeq });
+	}
+
+	comparison(path: string): FileComparison {
+		const comparison = this.filesState.open.find((file) => file.path === path)?.comparison;
+		if (!comparison) throw new Error("This tab has no comparison.");
+		return comparison;
+	}
+
 	/**
 	 * Diffra shows a file with `show_pane`: in a tab of its own (the file's tab when it is open), behind the tab the
 	 * user has on screen and with a dot. Returns the file's path in the folder.
@@ -1946,8 +1996,12 @@ class HostedSession {
 	// Keeps a file among the open ones, at these lines; windows learn it before the panel names its tab.
 	private keepFile(path: string, lines: LineRange | null): string {
 		const file = { path: this.files.file(path).path, lines, seq: ++this.fileSeq };
-		this.changeFiles({ open: [...this.filesState.open.filter((open) => open.path !== file.path), file] });
+		this.keepTarget(file);
 		return file.path;
+	}
+
+	private keepTarget(file: FileTarget): void {
+		this.changeFiles({ open: [...this.filesState.open.filter((open) => open.path !== file.path), file] });
 	}
 
 	// Trust boundary: a window names a tab of the strip, which must be one the panel has.

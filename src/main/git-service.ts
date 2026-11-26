@@ -22,6 +22,7 @@ import type {
 	GitOutcome,
 	RepoSummary,
 } from "../shared/changes.ts";
+import type { ComparisonView } from "../shared/files.ts";
 import {
 	addedHunk,
 	hunkId,
@@ -199,6 +200,55 @@ export class GitService {
 		if (scope.kind === "unstaged") return this.textDiff(root, [], path);
 		const base = await this.base(root);
 		return this.textDiff(root, scope.kind === "staged" ? ["--cached", base] : [base], path);
+	}
+
+	/** Maps a repository path to a session-folder path, even when the file was deleted. */
+	async comparisonPath(cwd: string, path: string): Promise<string | null> {
+		const root = await this.root(cwd);
+		const { path: paths, realPath } = this.files;
+		const full = this.inside(root, path);
+		const relative = paths.relative(await realPath(cwd), full);
+		return relative && relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative)
+			? relative.split(paths.sep).join("/")
+			: null;
+	}
+
+	/** Maps a checked session-folder path back to the Git namespace. */
+	async comparisonRepoPath(cwd: string, path: string): Promise<string> {
+		const root = await this.root(cwd);
+		const { path: paths, realPath } = this.files;
+		const folder = await realPath(cwd);
+		const full = this.inside(folder, path);
+		return paths.relative(root, this.inside(root, full)).split(paths.sep).join("/");
+	}
+
+	/** The editor's comparison and the current Git status used to choose hunk actions. */
+	async comparison(cwd: string, scope: ChangeScope, path: string): Promise<ComparisonView> {
+		const root = await this.root(cwd);
+		this.inside(root, path);
+		const diff = await this.diff(cwd, scope, path);
+		const working = scope.kind !== "commit" && scope.kind !== "branch";
+		const entry = working ? await this.entry(root, path) : undefined;
+		const defaultBranch =
+			scope.kind === "branch" ? (await this.defaultBranch(root))?.replace(/^origin\//, "") : undefined;
+		return {
+			diff,
+			defaultBranch,
+			file: {
+				path,
+				status: entry ? fileStatus(entry, scope) : "modified",
+				staged: !working
+					? null
+					: entry?.kind !== "tracked" || entry.index === "."
+						? "none"
+						: entry.worktree === "."
+							? "all"
+							: "partly",
+				additions: 0,
+				deletions: 0,
+				binary: diff.kind === "binary",
+			},
+		};
 	}
 
 	/** Stages a file, or one hunk of its unstaged change. */

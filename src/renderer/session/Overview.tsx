@@ -449,7 +449,16 @@ function Outputs({
 							<span className="ok">+{file.added}</span> <span className="err">−{file.removed}</span>
 						</>
 					}
-					onClick={() => openChanges(sessionId, { scope: { kind: "uncommitted" }, file: file.path }).catch(report)}
+					onClick={() =>
+						request("files.openComparison", {
+							sessionId,
+							path: file.path,
+							source: file.turnId
+								? { kind: "turn", turnId: file.turnId }
+								: { kind: "git", scope: { kind: "uncommitted" } },
+							fromFolder: !file.turnId,
+						}).catch(report)
+					}
 				>
 					{file.document && (
 						<button

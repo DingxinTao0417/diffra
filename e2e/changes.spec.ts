@@ -24,6 +24,8 @@ import {
 const panel = (page: Page) => page.getByRole("region", { name: "Side panel" });
 const tab = (page: Page, name: string) => panel(page).getByRole("tab", { name });
 const changes = (page: Page) => panel(page).getByRole("tabpanel", { name: "Changes" });
+const comparison = (page: Page) => panel(page).getByRole("region", { name: "Compare changes" });
+const compare = (page: Page, file: string) => changes(page).getByRole("button", { name: file, exact: true }).click();
 
 const TODO = [
 	"export function listDone(todos) {",
@@ -78,7 +80,8 @@ test("reviews Diffra's edits: the pill and show_pane open Changes, scopes switch
 	await page.getByRole("button", { name: /1 file changed/ }).click();
 	await expect(tab(page, "Changes")).toHaveAttribute("aria-selected", "true");
 	await expect(changes(page).getByRole("list", { name: "Changed files" })).toContainText("src/todo.js");
-	await expect(changes(page).getByText("return todos.filter((todo) => todo.done);")).toBeVisible();
+	await compare(page, "src/todo.js");
+	await expect(comparison(page).getByText("return todos.filter((todo) => todo.done);")).toBeVisible();
 	// The pill goes when the run ends.
 	await expect(page.getByRole("button", { name: /1 file changed/ })).toBeHidden({ timeout: 15_000 });
 
@@ -88,28 +91,36 @@ test("reviews Diffra's edits: the pill and show_pane open Changes, scopes switch
 	await expect(tab(page, "Changes").getByRole("img", { name: "Opened by Diffra" })).toBeVisible();
 	await tab(page, "Changes").click();
 	await send(page, "edit src/todo.js LIMIT MAX_ITEMS");
-	await expect(changes(page).getByRole("button", { name: "Stage hunk" })).toHaveCount(2);
-
+	await expect(transcript(page).getByRole("button", { name: "Review", exact: true })).toHaveCount(2);
 	await scope(page, "Last turn");
-	await expect(changes(page).getByText("export const MAX_ITEMS = 10;")).toBeVisible();
+	await compare(page, "src/todo.js");
+	await expect(comparison(page).getByText("export const MAX_ITEMS = 10;")).toBeVisible();
+	await expect(comparison(page).getByRole("button", { name: "Stage hunk" })).toHaveCount(0);
+	await tab(page, "Changes").click();
 	await scope(page, "Staged");
 	await expect(changes(page).getByText("Nothing staged.")).toBeVisible();
 	await scope(page, "Uncommitted");
 
 	// Stage the first hunk: the file is partly staged, its hunks act under Unstaged and Staged.
-	await changes(page).getByRole("button", { name: "Stage hunk" }).first().click();
+	await compare(page, "src/todo.js");
+	await expect(comparison(page).getByRole("button", { name: "Stage hunk" })).toHaveCount(2);
+	await comparison(page).getByRole("button", { name: "Stage hunk" }).first().click();
+	await expect(comparison(page).getByText(/^Partly staged/)).toBeVisible();
+	await tab(page, "Changes").click();
 	await expect(changes(page).getByRole("checkbox", { name: "Stage src/todo.js" })).toHaveJSProperty(
 		"indeterminate",
 		true,
 	);
-	await expect(changes(page).getByText(/^Partly staged/)).toBeVisible();
 	expect(git(dir, project, "diff", "--cached")).toContain("+\treturn todos.filter((todo) => todo.done);");
 	await scope(page, "Unstaged");
-	await changes(page).getByRole("button", { name: "Revert hunk" }).click();
+	await compare(page, "src/todo.js");
+	await comparison(page).getByRole("button", { name: "Revert hunk" }).click();
 	await page
 		.getByRole("dialog", { name: "Revert this hunk of todo.js?" })
 		.getByRole("button", { name: "Revert" })
 		.click();
+	await expect(comparison(page).getByText("This file has no changes here any more.")).toBeVisible();
+	await tab(page, "Changes").click();
 	await expect(changes(page).getByText("Nothing unstaged.")).toBeVisible();
 	const onDisk = readFileSync(join(project, "src", "todo.js"), "utf8");
 	expect(onDisk).toContain("export const LIMIT = 10;");
@@ -117,16 +128,16 @@ test("reviews Diffra's edits: the pill and show_pane open Changes, scopes switch
 
 	// A comment on the changed line, then sent to Diffra as one message.
 	await scope(page, "Staged");
-	await changes(page).getByRole("button", { name: "Comment on line 2" }).last().click();
-	await changes(page).getByPlaceholder("Leave a comment for Diffra").fill("Keep the negation.");
-	await changes(page).getByRole("button", { name: "Add comment" }).click();
-	await expect(changes(page).getByText("1 comment not sent")).toBeVisible();
-	await changes(page).getByRole("button", { name: "Send comments to Diffra" }).click();
+	await compare(page, "src/todo.js");
+	await comparison(page).getByRole("button", { name: "Comment on line 2" }).last().click();
+	await comparison(page).getByPlaceholder("Leave a comment for Diffra").fill("Keep the negation.");
+	await comparison(page).getByRole("button", { name: "Add comment" }).click();
+	await comparison(page).getByRole("button", { name: "Send comments to Diffra" }).click();
 	const message = transcript(page).locator(".umsg").filter({ hasText: "1 review comment · todo.js" });
 	await expect(message).toContainText("src/todo.js:2");
 	await expect(message).toContainText("Keep the negation.");
-	await expect(changes(page).getByText("sent", { exact: true })).toBeVisible();
-	await expect(changes(page).getByRole("button", { name: "Send comments to Diffra" })).toBeDisabled();
+	await expect(comparison(page).getByText("sent", { exact: true })).toBeVisible();
+	await expect(comparison(page).getByRole("button", { name: "Send comments to Diffra" })).toBeDisabled();
 	expect(errors).toEqual([]);
 	await close();
 });
@@ -142,7 +153,8 @@ test("commits with a drafted message, commits and pushes, and opens a pull reque
 
 	await startSession(page, "edit src/todo.js !todo.done todo.done");
 	await transcript(page).getByRole("button", { name: "Review" }).click();
-	await expect(changes(page).getByRole("button", { name: /^Last turn/ })).toBeVisible();
+	await expect(comparison(page).getByText("This turn · Before → After")).toBeVisible();
+	await openPane(page, "Changes");
 	await changes(page).getByRole("button", { name: "Commit…" }).click();
 	const dialog = page.getByRole("dialog", { name: "Commit" });
 	await expect(dialog.getByText("⎇ feature → origin/feature")).toBeVisible();
@@ -151,9 +163,10 @@ test("commits with a drafted message, commits and pushes, and opens a pull reque
 	await dialog.locator(".dlg-f").getByRole("button", { name: "Commit" }).click();
 	await expect(changes(page).getByText(/^Committed [0-9a-f]{7} · feat: list done todos$/)).toBeVisible();
 	expect(git(dir, project, "log", "-1", "--format=%s").trim()).toBe("feat: list done todos");
+	await expect(changes(page).getByText("No uncommitted changes.")).toBeVisible();
 
 	await send(page, "edit src/todo.js LIMIT MAX_ITEMS");
-	await expect(changes(page).getByText("export const MAX_ITEMS = 10;")).toBeVisible();
+	await expect(changes(page).getByRole("button", { name: "src/todo.js", exact: true })).toBeVisible();
 	await commit(page, "refactor: rename the limit", "Commit and push");
 	await expect(changes(page).getByText("Pushed to origin/feature")).toBeVisible();
 	expect(git(dir, remote, "log", "-1", "--format=%s", "feature").trim()).toBe("refactor: rename the limit");
@@ -191,6 +204,36 @@ test("commits with a drafted message, commits and pushes, and opens a pull reque
 	await close();
 });
 
+test("opens a committed turn's exact comparison and switches to the live file without losing a draft", async () => {
+	const { page, errors, close, dir, project } = await launch();
+	repository(dir, project);
+	await startSession(page, "edit src/todo.js LIMIT MAX_ITEMS");
+	const cards = transcript(page).getByRole("region", { name: "Files this turn edited" });
+	await expect(cards).toHaveCount(1);
+	git(dir, project, "add", ".");
+	git(dir, project, "commit", "-q", "-m", "rename limit");
+	await send(page, "edit src/todo.js MAX_ITEMS FINAL_LIMIT");
+	await expect(cards).toHaveCount(2);
+	const first = cards.first();
+	await first.getByRole("button", { name: "src/todo.js", exact: true }).click();
+	const editor = panel(page).getByRole("textbox", { name: "Edit src/todo.js" });
+	await expect(editor).toContainText("export const FINAL_LIMIT = 10;");
+	await editor.press("End");
+	await page.keyboard.insertText(" // draft");
+	await expect(editor).toContainText("// draft");
+	await first.getByRole("button", { name: "Review", exact: true }).click();
+	await expect(comparison(page).getByText("This turn · Before → After")).toBeVisible();
+	await expect(comparison(page).locator(".dl.add")).toContainText("export const MAX_ITEMS = 10;");
+	await expect(comparison(page)).not.toContainText("FINAL_LIMIT");
+	await expect(comparison(page)).not.toContainText("// draft");
+	await comparison(page).getByRole("button", { name: "Current file" }).click();
+	await expect(editor).toContainText("// draft");
+	await expect(editor).toContainText("export const FINAL_LIMIT = 10;");
+	await expect(tab(page, "todo.js")).toHaveCount(1);
+	expect(errors).toEqual([]);
+	await close();
+});
+
 test("without a repository the pane shows the picked file's diff from the session's own record", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "edit hello.txt hello goodbye");
@@ -201,8 +244,9 @@ test("without a repository the pane shows the picked file's diff from the sessio
 	).toBeVisible();
 	await openOverview(page);
 	await overview(page).getByRole("button", { name: "Changes in hello.txt" }).click();
-	await expect(changes(page).getByText("goodbye from the file")).toBeVisible();
-	// One file's diff: no scope, no file list, no commit, no prompt to create a repository.
+	await expect(comparison(page).getByText("goodbye from the file")).toBeVisible();
+	await expect(comparison(page).getByText("This turn · Before → After")).toBeVisible();
+	// The file opens directly in compare mode, without visiting the list or Git.
 	await expect(changes(page).getByRole("list", { name: "Changed files" })).toHaveCount(0);
 	await expect(changes(page).getByRole("button", { name: "Commit…" })).toHaveCount(0);
 	await expect(changes(page).getByText("This folder isn't a git repository.")).toHaveCount(0);
@@ -253,7 +297,7 @@ test("explains what stops a commit, a push or a pull request: no repository, no 
 	git(dir, project, "checkout", "-q", "-b", "feature");
 	await fakeGh(app, "signed-out");
 	await send(page, "edit hello.txt hello goodbye");
-	await expect(changes(page).getByText("goodbye from the file")).toBeVisible();
+	await expect(changes(page).getByRole("button", { name: "hello.txt", exact: true })).toBeVisible();
 	await commit(page, "goodbye", "Commit and open PR");
 	await expect(changes(page).getByRole("alert")).toContainText("gh is not signed in.");
 	// Signing in opens a terminal that runs gh auth login: the test entry's fake gh, never the real one.
@@ -263,7 +307,7 @@ test("explains what stops a commit, a push or a pull request: no repository, no 
 	await tab(page, "Changes").click();
 	await fakeGh(app, "missing");
 	await send(page, "edit hello.txt goodbye farewell");
-	await expect(changes(page).getByText("farewell from the file")).toBeVisible();
+	await expect(changes(page).getByRole("button", { name: "hello.txt", exact: true })).toBeVisible();
 	await commit(page, "farewell", "Commit and open PR");
 	await expect(changes(page).getByRole("alert")).toContainText("The GitHub CLI isn't installed.");
 	await expect(changes(page).getByRole("link", { name: "Get gh" })).toBeVisible();

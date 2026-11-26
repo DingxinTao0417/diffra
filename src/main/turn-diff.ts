@@ -1,16 +1,17 @@
-// The Changes pane for a folder that is not a git repository: what the session's turns changed, from the SDK's
-// per-turn records (`diffra.turn-files` entries) and the before/after snapshots they name. A file's change is its
-// state before the first turn that touched it against its state after the last one. Only what the edit and write
-// tools changed is recorded, so a file a shell command changed is not listed.
-import { readFile } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+// Read the SDK's recorded before/after snapshots independently of the live file and the Git working tree.
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { SessionEntry, TurnFileChanges } from "@diffra-ai/cli";
 import { structuredPatch } from "diff";
 import type { ChangedFile, ChangeScope, FileDiff } from "../shared/changes.ts";
 import { type RawHunk, showHunks } from "./git-output.ts";
+import { shortPath } from "./transcript-steps.ts";
 
 const TURN_FILES_ENTRY = "diffra.turn-files";
 const MAX_DIFF_LINES = 2000;
+const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 const SHA = /^[0-9a-f]{64}$/;
 
 /** A file's state in a record: absent, a snapshot by its SHA-256, or too large to have been kept. */
@@ -39,16 +40,20 @@ export interface TurnChange {
 	deletions: number;
 	before: State;
 	after: State;
-	snapshotDir: string | undefined;
+	beforeDir: string | undefined;
+	afterDir: string | undefined;
 }
 
-/** The turns the scope compares: the latest one that was not undone, or all of those that were not. */
+/** Read records for the requested turn, or the live turns belonging to a list scope. */
 export function scopedTurns(
 	turns: readonly TurnFileChanges[],
 	branch: readonly SessionEntry[],
 	scope: ChangeScope,
+	turnId?: string,
 ): Turn[] {
-	const live = new Set(turns.filter((turn) => !turn.undone).map((turn) => turn.turnId));
+	const live = new Set(
+		turns.filter((turn) => (turnId === undefined ? !turn.undone : turn.turnId === turnId)).map((turn) => turn.turnId),
+	);
 	const records = branch.flatMap((entry) => {
 		if (entry.type !== "custom" || entry.customType !== TURN_FILES_ENTRY) return [];
 		const turn = readTurn(entry.data);
@@ -71,11 +76,13 @@ export function turnChanges(turns: readonly Turn[], cwd: string): TurnChange[] {
 					deletions: file.deletions,
 					before: file.before,
 					after: file.after,
-					snapshotDir: turn.snapshotDir,
+					beforeDir: turn.snapshotDir,
+					afterDir: turn.snapshotDir,
 				});
 				continue;
 			}
 			known.after = file.after;
+			known.afterDir = turn.snapshotDir;
 			// Counts of the turns add up; they are exact when one turn changed the file, an upper bound otherwise.
 			known.additions += file.additions;
 			known.deletions += file.deletions;
@@ -104,16 +111,20 @@ export function changedFile(change: TurnChange): ChangedFile {
 }
 
 /** One file's diff, from the snapshots the records name. */
-export async function turnDiff(change: TurnChange): Promise<FileDiff> {
+export async function turnDiff(change: TurnChange, sessionFile: string | undefined): Promise<FileDiff> {
 	const counts = { additions: change.additions, deletions: change.deletions };
+	if (change.before.kind === "too-large" || change.after.kind === "too-large") return { kind: "large", ...counts };
 	const [before, after] = await Promise.all([
-		load(change.before, change.snapshotDir),
-		load(change.after, change.snapshotDir),
+		load(change.before, change.beforeDir, sessionFile),
+		load(change.after, change.afterDir, sessionFile),
 	]);
-	// A side that is too large, or whose snapshot is gone, cannot be compared.
-	if (before === undefined || after === undefined) return { kind: "large", ...counts };
+	if (before === undefined || after === undefined) return { kind: "unavailable" };
 	if (isBinary(before) || isBinary(after)) return { kind: "binary" };
-	const patch = structuredPatch("a", "b", before.toString("utf8"), after.toString("utf8"), "", "", { context: 3 });
+	const patch = structuredPatch("a", "b", before.toString("utf8"), after.toString("utf8"), "", "", {
+		context: 3,
+		timeout: 150,
+	});
+	if (!patch) return { kind: "large", ...counts };
 	const hunks: RawHunk[] = patch.hunks.map((hunk) => ({
 		fileHeader: [],
 		header: `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
@@ -124,11 +135,36 @@ export async function turnDiff(change: TurnChange): Promise<FileDiff> {
 }
 
 // A missing file is empty; null-less `undefined` says the state cannot be read.
-async function load(state: State, snapshotDir: string | undefined): Promise<Buffer | undefined> {
+async function load(
+	state: State,
+	snapshotDir: string | undefined,
+	sessionFile: string | undefined,
+): Promise<Buffer | undefined> {
 	if (state.kind === "missing") return Buffer.alloc(0);
-	if (state.kind === "too-large" || snapshotDir === undefined || !SHA.test(state.sha256)) return undefined;
+	if (state.kind !== "snapshot" || !snapshotDir || !sessionFile || !isAbsolute(snapshotDir) || !SHA.test(state.sha256))
+		return undefined;
 	try {
-		return await readFile(join(snapshotDir, state.sha256));
+		// Imported records cannot name arbitrary directories. Sibling snapshot directories support forks.
+		const name = basename(snapshotDir);
+		if (!name.endsWith(".snapshots")) return undefined;
+		const folder = await realpath(dirname(sessionFile));
+		if ((await realpath(dirname(snapshotDir))) !== folder) return undefined;
+		const kept = join(folder, name);
+		if (!(await lstat(kept)).isDirectory()) return undefined;
+		const file = join(kept, state.sha256);
+		const info = await lstat(file);
+		if (!info.isFile() || info.size > MAX_SNAPSHOT_BYTES) return undefined;
+		const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		try {
+			const buffer = Buffer.alloc(info.size + 1);
+			const { bytesRead } = await handle.read(buffer);
+			const bytes = buffer.subarray(0, bytesRead);
+			return bytesRead === info.size && createHash("sha256").update(bytes).digest("hex") === state.sha256
+				? bytes
+				: undefined;
+		} finally {
+			await handle.close();
+		}
 	} catch {
 		return undefined;
 	}
@@ -136,12 +172,6 @@ async function load(state: State, snapshotDir: string | undefined): Promise<Buff
 
 function isBinary(bytes: Buffer): boolean {
 	return bytes.subarray(0, 8000).includes(0);
-}
-
-function shortPath(path: string, cwd: string): string {
-	if (!isAbsolute(path)) return path.replaceAll("\\", "/");
-	const inside = relative(cwd, path);
-	return inside === "" || inside.startsWith("..") || isAbsolute(inside) ? path : inside.replaceAll("\\", "/");
 }
 
 function readTurn(data: unknown): Turn | undefined {

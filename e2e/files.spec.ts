@@ -251,9 +251,10 @@ test("Mention, Copy path, Reveal and Open in editor, recorded; Open in editor fr
 	writeFileSync(join(project, "hello.txt"), "hello from the file\nand a second line\n");
 	await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+D" : "Control+Shift+D");
 	const changes = panel(page).getByRole("tabpanel", { name: "Changes" });
-	// The diff is in, so the editor opens at its first changed line.
-	await expect(changes.getByText("and a second line")).toBeVisible();
-	await changes.getByRole("button", { name: "Open in editor" }).click();
+	await changes.getByRole("button", { name: "hello.txt", exact: true }).click();
+	const comparison = panel(page).getByRole("region", { name: "Compare changes" });
+	await expect(comparison.getByText("and a second line")).toBeVisible();
+	await comparison.getByRole("button", { name: "Open in editor" }).click();
 	await expect
 		.poll(async () => (await startedEditors(app))?.at(-1))
 		.toEqual({ program: "code", args: ["--wait", "--goto"], target: `${hello}:1`, cwd: project });
@@ -422,9 +423,12 @@ test("says Diffra just edited the file, and reloads the file and the tree when t
 	await expect(viewer(page).getByText("edited on disk")).toBeVisible();
 	await expect(viewer(page).getByText("Diffra just edited this file.")).toBeVisible();
 	await expect(viewer(page).getByText("changed", { exact: true })).toBeVisible();
+	await expect(transcript(page).getByRole("button", { name: "Review", exact: true })).toBeVisible();
 	await viewer(page).getByRole("button", { name: "See the change" }).click();
-	await expect(panel(page).getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true");
-	await tab(page, "hello.txt").click();
+	const comparison = panel(page).getByRole("region", { name: "Compare changes" });
+	await expect(comparison.getByText("edited on disk")).toBeVisible();
+	await expect(tab(page, "hello.txt")).toHaveAttribute("aria-selected", "true");
+	await comparison.getByRole("button", { name: "Current file" }).click();
 	await viewer(page).getByRole("button", { name: "Dismiss" }).click();
 	await expect(viewer(page).getByText("Diffra just edited this file.")).toBeHidden();
 	expect(errors).toEqual([]);
@@ -487,7 +491,7 @@ test("opens a palette file result and a turn's document in tabs of the panel", a
 	await expect(viewer(page).getByText("notes.md", { exact: true })).toBeVisible();
 	await expect(viewer(page).getByText("written by the agent")).toBeVisible();
 
-	await page.keyboard.press("Control+K");
+	await page.keyboard.press(`${mod}+k`);
 	const palette = page.getByRole("dialog", { name: "Search sessions and files" });
 	await palette.getByRole("textbox", { name: "Search sessions and files" }).fill("hello");
 	await palette.getByRole("option", { name: /hello\.txt/ }).click();

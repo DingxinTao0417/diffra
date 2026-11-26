@@ -1,4 +1,4 @@
-// One file's diff in the Changes pane: its hunks, each with the actions its scope allows (stage, unstage,
+// One file's inline comparison: its hunks, each with the actions its scope allows (stage, unstage,
 // revert), and review comments on its lines. A click on a line number starts a comment there; a Shift-click
 // on another one of the same side makes it a range. Comments sit under their last line; ones whose lines this
 // diff does not show are listed after it.
@@ -73,6 +73,8 @@ export function ChangesDiff({
 			);
 		case "conflicted":
 			return <p className="chg-empty muted">{t("changes.conflictedFile")}</p>;
+		case "unavailable":
+			return <p className="chg-empty muted">{t("changes.historyUnavailable")}</p>;
 		case "none":
 			return <p className="chg-empty muted">{t("changes.noLongerChanged")}</p>;
 		case "text":

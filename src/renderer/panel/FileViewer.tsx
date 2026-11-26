@@ -16,7 +16,6 @@ import { byteSize } from "../sizes.ts";
 import { Menu, type MenuEntry } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
 import { CodeEditor } from "./CodeEditor.tsx";
-import { openChanges } from "./changes-view.ts";
 import { draftOf, dropDraft, keepDraft, savedDraft, useDraftBase } from "./file-drafts.ts";
 import { updateFilesView, useFilesView } from "./files-view.ts";
 import type { PanelHost } from "./Panel.tsx";
@@ -34,6 +33,7 @@ export function FileViewer({
 	target,
 	version,
 	items,
+	onCompare,
 	remote,
 	host,
 }: {
@@ -43,6 +43,7 @@ export function FileViewer({
 	version: number;
 	/** The session's transcript, for the latest turn's edit of the file. */
 	items: TranscriptItem[];
+	onCompare?: () => void;
 	/** The file is on the session's server: no file manager or editor of this machine opens it. */
 	remote: boolean;
 	host: PanelHost;
@@ -61,6 +62,17 @@ export function FileViewer({
 	const dismissed = useFilesView(sessionId).dismissed.get(path);
 	const edit = latestEdit(items, path);
 	const edited = edit !== null && edit !== dismissed;
+	const turn = items.find((item) => item.kind === "turn_files" && item.id === edit);
+	const compareLatest = () =>
+		request("files.openComparison", {
+			sessionId,
+			path,
+			source:
+				turn?.kind === "turn_files"
+					? { kind: "turn", turnId: turn.turnId }
+					: { kind: "git", scope: { kind: "uncommitted" } },
+			fromFolder: turn?.kind !== "turn_files",
+		}).catch(host.report);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new target (by its number) marks its own lines
 	useEffect(() => setMarked(target.lines), [target.seq]);
@@ -205,6 +217,11 @@ export function FileViewer({
 				)}
 				{text?.head && <span className="badge">{t("files.readOnly")}</span>}
 				{edited && <span className="badge b-warn">{t("files.changed")}</span>}
+				{onCompare && (
+					<button type="button" className="btn sm" onClick={onCompare}>
+						{t("changes.comparison")}
+					</button>
+				)}
 				{unsaved && (
 					<button
 						type="button"
@@ -282,13 +299,7 @@ export function FileViewer({
 			{edited && (
 				<output className="note warn row files-note">
 					<span className="grow">{t("files.justEdited")}</span>
-					<button
-						type="button"
-						className="btn sm"
-						onClick={() =>
-							openChanges(sessionId, { scope: { kind: "last-turn" }, file: path }).catch(host.report)
-						}
-					>
+					<button type="button" className="btn sm" onClick={compareLatest}>
 						{t("files.seeChange")}
 					</button>
 					<button

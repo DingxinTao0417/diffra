@@ -55,7 +55,6 @@ export function Transcript({
 		(item) => (item.kind === "tool" || item.kind === "agent") && item.status === "running",
 	);
 	const now = useNow(ticking || snapshot.running || snapshot.runActivity.kind !== "none");
-	const latestTurn = snapshot.items.findLast((item) => item.kind === "turn_files" && !item.undone)?.id;
 	useLayoutEffect(() => {
 		onBlocks?.(content);
 	}, [onBlocks, content]);
@@ -96,14 +95,7 @@ export function Transcript({
 						case "agent":
 							return <AgentRow key={item.id} sessionId={sessionId} agent={item} now={now} />;
 						case "turn_files":
-							return (
-								<TurnFilesCard
-									key={item.id}
-									sessionId={sessionId}
-									item={item}
-									latest={item.id === latestTurn}
-								/>
-							);
+							return <TurnFilesCard key={item.id} sessionId={sessionId} item={item} />;
 						default:
 							// The text of the run that goes on may still grow.
 							return <Item key={item.id} item={item} growing={snapshot.running && index >= runFrom} />;

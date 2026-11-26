@@ -86,6 +86,8 @@ export type FileDiff =
 	| { kind: "binary" }
 	| { kind: "large"; additions: number; deletions: number }
 	| { kind: "conflicted" }
+	/** A recorded comparison whose snapshots cannot be read. */
+	| { kind: "unavailable" }
 	/** The file no longer differs in this scope. */
 	| { kind: "none" };
 

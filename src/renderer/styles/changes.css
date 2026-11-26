@@ -25,25 +25,18 @@
 .chg-top:empty {
 	display: none;
 }
-.chg-body {
-	display: flex;
-	flex: 1 1 auto;
-	min-height: 0;
-}
 .chg-files {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	flex: 0 1 230px;
-	min-width: 150px;
+	flex: 1 1 auto;
+	min-height: 0;
+	min-width: 0;
 	padding: 8px;
 	overflow-y: auto;
-	border-right: 1px solid var(--border);
 }
-/* Without a file to show, the list (or why it is empty) takes the whole width. */
-.chg-files.only {
-	flex: 1 1 auto;
-	border-right: 0;
+.chg-files .fi:hover {
+	background: var(--hover);
 }
 .chg-list {
 	display: flex;
@@ -79,13 +72,25 @@
 	margin: 0;
 	padding: 8px;
 }
-.chg-diff {
-	display: flex;
-	flex-direction: column;
-	/* Grows from nothing, so long lines never squeeze the file list below its width. */
-	flex: 1 1 0;
+.compare-body {
+	flex: 1 1 auto;
 	min-width: 0;
+	min-height: 0;
 	overflow: auto;
+	background: var(--code);
+}
+.compare-bar {
+	padding-block: 4px;
+}
+.compare-bar .chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+@container fview (max-width: 420px) {
+	.compare-bar .fview-label {
+		display: none;
+	}
 }
 .chg-file {
 	display: flex;

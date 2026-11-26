@@ -18,7 +18,8 @@ export type ChangesNote =
 
 export interface ChangesView {
 	scope: ChangeScope;
-	selected: string | null;
+	/** Explicit turn opened from its transcript card, rather than a repository scope. */
+	turnId: string | null;
 	/** The commit dialog opens when the pane shows next. */
 	commitAsked: boolean;
 	notes: ChangesNote[];
@@ -28,7 +29,7 @@ export interface ChangesView {
 
 const FIRST: ChangesView = {
 	scope: { kind: "uncommitted" },
-	selected: null,
+	turnId: null,
 	commitAsked: false,
 	notes: [],
 	count: null,
@@ -75,12 +76,12 @@ export function useChangesView(sessionId: string): ChangesView {
 /** Opens the Changes pane, at a scope (and a file in it), and with the commit dialog when asked. */
 export function openChanges(
 	sessionId: string,
-	options: { scope?: ChangeScope; file?: string; commit?: boolean },
+	options: { scope?: ChangeScope; turnId?: string; commit?: boolean },
 ): Promise<null> {
 	updateChangesView(sessionId, (view) => ({
 		...view,
 		scope: options.scope ?? view.scope,
-		selected: options.file ?? (options.scope ? null : view.selected),
+		turnId: options.turnId ?? null,
 		commitAsked: options.commit ?? false,
 	}));
 	return request("panel.open", { sessionId, pane: "changes" });

@@ -1,6 +1,6 @@
 // The end of a turn that edited files: the files with the lines added and removed, "Undo this turn" (which first
-// says what it would restore and what it cannot, UndoDialog.tsx), Review (the Changes pane, at the last turn for
-// the latest turn's card), and a card for each document the turn created, which opens in the Files pane's viewer
+// says what it would restore and what it cannot, UndoDialog.tsx), Review (the turn's comparison in the file
+// editor), and a card for each document the turn created, which opens in the Files pane's viewer
 // (in the system's app when it is outside the session's folder).
 import { memo, useState } from "react";
 import { insideFolder } from "../../shared/files.ts";
@@ -8,7 +8,6 @@ import type { TranscriptItem, TurnFile } from "../../shared/session.ts";
 import { useActions } from "../actions.tsx";
 import { UndoDialog } from "../dialogs/UndoDialog.tsx";
 import { useT } from "../i18n.tsx";
-import { openChanges } from "../panel/changes-view.ts";
 import { request } from "../request.ts";
 
 type TurnFilesItem = Extract<TranscriptItem, { kind: "turn_files" }>;
@@ -36,15 +35,12 @@ const OUTPUT_EXTENSIONS = new Set([
 	"pptx",
 ]);
 
-/** `latest` is the card of the latest turn that changed files and was not undone. */
 export const TurnFilesCard = memo(function TurnFilesCard({
 	sessionId,
 	item,
-	latest,
 }: {
 	sessionId: string;
 	item: TurnFilesItem;
-	latest: boolean;
 }) {
 	const t = useT();
 	const actions = useActions();
@@ -55,6 +51,13 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 	const folded = !all && item.files.length >= FOLDED_FROM;
 	const shown = folded ? item.files.slice(0, SHOWN_FILES) : item.files;
 	const outputs = item.undone ? [] : item.files.filter(isOutput);
+	const open = (file: TurnFile, edit: boolean) =>
+		request("files.openComparison", {
+			sessionId,
+			path: file.path,
+			source: { kind: "turn", turnId: item.turnId },
+			edit,
+		}).catch(actions.report);
 
 	return (
 		<>
@@ -83,11 +86,8 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 							<button
 								type="button"
 								className="btn sm"
-								onClick={() =>
-									openChanges(sessionId, { scope: { kind: latest ? "last-turn" : "uncommitted" } }).catch(
-										actions.report,
-									)
-								}
+								// A turn card always has at least one file.
+								onClick={() => item.files[0] && open(item.files[0], false)}
 							>
 								{t("turn.review")}
 							</button>
@@ -96,7 +96,7 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 				</div>
 				{shown.map((file) => (
 					<div key={file.path} className={item.undone ? "efc-i faint" : "efc-i"}>
-						{/* A file's path opens its diff in the Changes pane, at the scope Review uses; an undone turn's is text. */}
+						{/* Deleted files only have a historical version to show. */}
 						{item.undone ? (
 							<span className="mono grow ell" title={file.path}>
 								{file.path}
@@ -106,12 +106,7 @@ export const TurnFilesCard = memo(function TurnFilesCard({
 								type="button"
 								className="link mono grow ell efc-path"
 								title={file.path}
-								onClick={() =>
-									openChanges(sessionId, {
-										scope: { kind: latest ? "last-turn" : "uncommitted" },
-										file: file.path,
-									}).catch(actions.report)
-								}
+								onClick={() => open(file, true)}
 							>
 								{file.path}
 							</button>

@@ -7,7 +7,6 @@ import {
 	type ChangesRead,
 	type CommitMade,
 	type CommitSummary,
-	type FileDiff,
 	type GitOutcome,
 	MERGE_METHODS,
 	type PullRequest,
@@ -29,6 +28,7 @@ import {
 	ResourceToggleSchema,
 } from "./extensions.ts";
 import {
+	type ComparisonView,
 	type FileSave,
 	type FilesChange,
 	type FilesWatch,
@@ -225,6 +225,11 @@ const LineNumber = Type.Integer({ minimum: 0 });
 const TerminalTab = Type.Object({ sessionId: Id, tabId: Id });
 // A file the Files pane names, relative to the session's folder (or absolute); main resolves it inside the folder.
 const FilePath = Type.String({ minLength: 1, maxLength: 4096 });
+const ComparisonSourceSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("git"), scope: ChangeScopeSchema }),
+	Type.Object({ kind: Type.Literal("turn"), turnId: Id }),
+	Type.Object({ kind: Type.Literal("session") }),
+]);
 // A tab of the panel's strip; main checks that the session's panel has it.
 const PanelTabSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("terminal"), id: Id }),
@@ -624,9 +629,7 @@ export const requestSchemas = {
 	/** The files of a scope of the session's repository, and where the repository stands. */
 	"git.read": Type.Object({ sessionId: Id, scope: ChangeScopeSchema }),
 	/** One file's diff in a scope. */
-	"git.diff": Type.Object({ sessionId: Id, scope: ChangeScopeSchema, path: RepoPath }),
-	/** One file's diff when the folder has no repository: from the turns' own record. */
-	"git.turnDiff": Type.Object({ sessionId: Id, scope: ChangeScopeSchema, path: RepoPath }),
+
 	"git.stage": Type.Object({ sessionId: Id, path: RepoPath, hunk: HunkId }),
 	"git.unstage": Type.Object({ sessionId: Id, path: RepoPath, hunk: HunkId }),
 	/** Throws away a file's change or one hunk of it, as the scope shows it; the window asks first. */
@@ -674,6 +677,19 @@ export const requestSchemas = {
 	"files.search": Type.Object({ sessionId: Id, query: Type.String({ maxLength: 300 }) }),
 	/** Shows a file in a tab of its own, at its lines; a file that is open shows in its tab. */
 	"files.open": Type.Object({ sessionId: Id, path: FilePath, lines: Type.Union([LineRangeSchema, Type.Null()]) }),
+	"files.openComparison": Type.Object({
+		sessionId: Id,
+		path: FilePath,
+		source: ComparisonSourceSchema,
+		fromFolder: Type.Optional(Type.Boolean()),
+		edit: Type.Optional(Type.Boolean()),
+	}),
+	"files.comparison": FileRef,
+	"files.comparisonMode": Type.Object({
+		sessionId: Id,
+		path: FilePath,
+		mode: Type.Union([Type.Literal("file"), Type.Literal("comparison")]),
+	}),
 	/** Saves a text file the viewer edited, unless it changed on disk since the read whose hash is `base`. */
 	"files.write": Type.Object({
 		sessionId: Id,
@@ -1238,8 +1254,6 @@ export interface RequestResults {
 	"browser.data": BrowsingData;
 	"browser.clearData": null;
 	"git.read": ChangesRead;
-	"git.diff": FileDiff;
-	"git.turnDiff": FileDiff;
 	"git.stage": null;
 	"git.unstage": null;
 	"git.revert": null;
@@ -1261,6 +1275,9 @@ export interface RequestResults {
 	"files.read": FileView;
 	"files.search": string[];
 	"files.open": null;
+	"files.openComparison": null;
+	"files.comparison": ComparisonView;
+	"files.comparisonMode": null;
 	"files.write": FileSave;
 	"files.copyPath": null;
 	"files.reveal": null;

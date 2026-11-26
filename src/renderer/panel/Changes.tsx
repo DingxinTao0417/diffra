@@ -1,22 +1,15 @@
-// The Changes pane: what the session's repository has changed, in one scope at a time (the last turn,
-// uncommitted, unstaged, staged, the branch against the default branch, one commit). The files are listed with
-// their status and, in the working tree, a checkbox that stages them; the picked file's diff shows its hunks
-// with stage and revert, review comments that go to Diffra as one message, and Open in editor (the external editor
-// setting, never the system's app for a source file). Commit… opens the commit dialog,
-// and Push pushes commits made before; what a commit, push or pull request did, or why it failed with what to do
-// about it, shows above the footer. The branch's pull request, with its checks, sits on top. git and gh run in
-// main, never as agent tools.
+// The changed-file list and repository actions. The file tab owns the comparison, so this list does not
+// fetch or display a diff. A turn's snapshot scope is read-only; working-tree scopes can stage and revert.
 import { useCallback, useEffect, useState } from "react";
 import {
 	type ChangedFile,
 	type ChangeScope,
 	type ChangesRead,
 	type CommitSummary,
-	type DiffHunk,
-	type FileDiff,
 	inWorkingTree,
 	type RepoSummary,
 } from "../../shared/changes.ts";
+import type { ComparisonSource } from "../../shared/files.ts";
 import type { StringKey } from "../../shared/strings.ts";
 import { CommitDialog } from "../dialogs/CommitDialog.tsx";
 import { GitIdentityDialog } from "../dialogs/GitIdentityDialog.tsx";
@@ -27,12 +20,10 @@ import { request } from "../request.ts";
 import { ago, useNow } from "../time.ts";
 import { Menu, type MenuEntry } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
-import { ChangesDiff, type HunkAction } from "./ChangesDiff.tsx";
 import { type ChangesNote, updateChangesView, useChangesView } from "./changes-view.ts";
 import { failureOutput, failureText, scopeName, statusBadge } from "./git-text.ts";
 import type { PaneProps } from "./Panel.tsx";
 import { PullRequestCard, refreshPullRequest } from "./PullRequestCard.tsx";
-import { TurnChanges } from "./TurnChanges.tsx";
 
 /** The dialog the pane shows over the window. */
 type Overlay =
@@ -50,9 +41,14 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 	const t = useT();
 	const view = useChangesView(sessionId);
 	const { scope } = view;
-	const [read, setRead] = useState<ChangesRead | null>(null);
-	// The picked file's diff, by scope and path: reading it again keeps the one on screen until the new one is in.
-	const [shown, setShown] = useState<{ key: string; diff: FileDiff } | null>(null);
+	const [loaded, setLoaded] = useState<{ scope: ChangeScope; value: ChangesRead } | null>(null);
+	const read = loaded?.value ?? null;
+	// Keep the scope control mounted during a switch, but never offer actions on rows from the previous scope.
+	const rowsCurrent = loaded?.scope === scope;
+	const turn = snapshot.items.findLast(
+		(item) => item.kind === "turn_files" && (view.turnId === null ? !item.undone : item.turnId === view.turnId),
+	);
+	const turnId = scope.kind === "last-turn" && turn?.kind === "turn_files" ? turn.turnId : null;
 	// Bumped to read the repository again: after an action, when the window gains focus.
 	const [version, setVersion] = useState(0);
 	const [busy, setBusy] = useState(false);
@@ -79,7 +75,7 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 		request("git.read", { sessionId, scope })
 			.then((found) => {
 				if (!current) return;
-				setRead(found);
+				setLoaded({ scope, value: found });
 				updateChangesView(sessionId, (old) => ({
 					...old,
 					count:
@@ -96,25 +92,18 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 		};
 	}, [sessionId, scope, version, changeKey, host]);
 
-	const files = read?.kind === "repo" ? read.files : [];
-	const file = files.find((candidate) => candidate.path === view.selected) ?? files[0];
-	const path = file?.path ?? null;
-	const diffKey = `${JSON.stringify(scope)}:${path}`;
-	const diff = shown?.key === diffKey ? shown.diff : null;
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new list may change the picked file's diff
-	useEffect(() => {
-		if (path === null) return;
-		let current = true;
-		request("git.diff", { sessionId, scope, path })
-			.then((found) => {
-				if (current) setShown({ key: diffKey, diff: found });
-			})
-			.catch(host.report);
-		return () => {
-			current = false;
-		};
-	}, [sessionId, scope, path, diffKey, read, host]);
+	const source: ComparisonSource = turnId
+		? { kind: "turn", turnId }
+		: read?.kind === "turns"
+			? { kind: "session" }
+			: { kind: "git", scope };
+	const turnRows =
+		scope.kind === "last-turn" && turn?.kind === "turn_files"
+			? turn.files.map((file): ChangedFile => ({ ...file, status: file.kind, staged: null, binary: false }))
+			: null;
+	const files = turnRows ?? (rowsCurrent && (read?.kind === "repo" || read?.kind === "turns") ? read.files : []);
+	const compare = (file: ChangedFile) =>
+		request("files.openComparison", { sessionId, path: file.path, source }).catch(host.report);
 
 	// The overview card's "Commit or push…" asks for the commit dialog.
 	useEffect(() => {
@@ -133,7 +122,7 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 			});
 	};
 	const setScope = (next: ChangeScope) =>
-		updateChangesView(sessionId, (old) => ({ ...old, scope: next, selected: null }));
+		updateChangesView(sessionId, (old) => ({ ...old, scope: next, turnId: null }));
 	const setNotes = (notes: ChangesNote[]) => updateChangesView(sessionId, (old) => ({ ...old, notes }));
 
 	if (!read) return <p className="chg-empty muted">{t("changes.loading")}</p>;
@@ -161,33 +150,41 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 	}
 	if (read.kind === "turns") {
 		return (
-			<TurnChanges
-				sessionId={sessionId}
-				snapshot={snapshot}
-				host={host}
-				files={read.files}
-				scope={scope}
-				selected={view.selected}
-				version={version}
-			/>
+			<div className="chg">
+				<div className="chg-bar">
+					<span className="badge b-acc">{t(turnId ? "changes.thisTurn" : "changes.sessionEdits")}</span>
+				</div>
+				<div className="chg-files">
+					<ul className="chg-list" aria-label={t("changes.files")}>
+						{files.map((file) => (
+							<FileRow key={file.path} file={file} onPick={() => compare(file)} />
+						))}
+					</ul>
+					{files.length === 0 && <p className="sm muted chg-hint">{t("changes.turnsEmpty")}</p>}
+				</div>
+				<div className="chg-foot">
+					<span className="sp" />
+					<button
+						type="button"
+						className="btn sm"
+						disabled={snapshot.comments.every((comment) => comment.sent)}
+						onClick={() => request("session.sendComments", { sessionId }).catch(host.report)}
+					>
+						{t("review.send")}
+					</button>
+				</div>
+			</div>
 		);
 	}
 
 	const { repo } = read;
-	const working = inWorkingTree(scope);
+	const working = source.kind === "git" && inWorkingTree(scope);
 	const added = files.reduce((sum, changed) => sum + changed.additions, 0);
 	const removed = files.reduce((sum, changed) => sum + changed.deletions, 0);
 	const unsent = snapshot.comments.filter((comment) => !comment.sent).length;
 	const fileCount = files.length + read.more;
 	const revert = (target: RevertTarget, work: () => Promise<unknown>) =>
 		setOverlay({ kind: "revert", target, revert: work });
-	const onHunk = (action: HunkAction, hunk: DiffHunk) => {
-		if (!file) return;
-		const params = { sessionId, path: file.path, hunk: hunk.id };
-		if (action === "stage") act(() => request("git.stage", params));
-		else if (action === "unstage") act(() => request("git.unstage", params));
-		else revert({ kind: "hunk", path: file.path }, () => request("git.revert", { ...params, scope }));
-	};
 	const toggleStaged = (changed: ChangedFile) => {
 		const params = { sessionId, path: changed.path, hunk: null };
 		act(() => request(changed.staged === "all" ? "git.unstage" : "git.stage", params));
@@ -219,7 +216,14 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 	return (
 		<div className="chg">
 			<div className="chg-bar">
-				<ScopeChip sessionId={sessionId} scope={scope} repo={repo} onScope={setScope} host={host} />
+				<ScopeChip
+					sessionId={sessionId}
+					scope={scope}
+					repo={repo}
+					onScope={setScope}
+					host={host}
+					explicitTurn={view.turnId !== null}
+				/>
 				{fileCount > 0 && (
 					<span className="xs muted">
 						{fileCount === 1 ? t("changes.oneFile") : t("changes.fileCount", { count: String(fileCount) })} ·{" "}
@@ -271,85 +275,34 @@ export function ChangesPane({ sessionId, snapshot, workspace, host }: PaneProps)
 					</p>
 				)}
 			</div>
-			<div className="chg-body">
-				<div className={file ? "chg-files" : "chg-files only"}>
-					<ul className="chg-list" aria-label={t("changes.files")}>
-						{files.map((changed) => (
-							<FileRow
-								key={changed.path}
-								file={changed}
-								picked={changed.path === file?.path}
-								working={working}
-								busy={busy}
-								onPick={() => updateChangesView(sessionId, (old) => ({ ...old, selected: changed.path }))}
-								onStaged={() => toggleStaged(changed)}
-							/>
-						))}
-					</ul>
-					{read.more > 0 && <p className="xs faint chg-hint">{t("changes.more", { count: String(read.more) })}</p>}
-					{files.length === 0 && (
-						<p className="sm muted chg-hint">
-							{emptyText(
-								scope,
-								repo,
-								snapshot.items.some((item) => item.kind === "turn_files" && !item.undone),
-								t,
-							)}
-						</p>
-					)}
-					{files.length > 0 && (
-						<p className="xs faint chg-hint">{t(working ? "changes.hint" : "changes.hintCommitted")}</p>
-					)}
-				</div>
-				{file && (
-					<div className="chg-diff">
-						<div className="chg-file">
-							<span className="mono b sm grow ell" title={file.path}>
-								{file.path}
-							</span>
-							{working && scope.kind !== "staged" && file.status !== "conflicted" && (
-								<button
-									type="button"
-									className="btn ghost sm"
-									disabled={busy}
-									onClick={() =>
-										revert({ kind: "file", path: file.path, untracked: file.status === "untracked" }, () =>
-											request("git.revert", { sessionId, scope, path: file.path, hunk: null }),
-										)
-									}
-								>
-									{t("changes.revertFile")}
-								</button>
-							)}
-							{file.status !== "deleted" && !workspace?.remote && (
-								<button
-									type="button"
-									className="btn ghost sm"
-									onClick={() =>
-										request("files.openInEditor", {
-											sessionId,
-											path: file.path,
-											line: firstChangedLine(diff),
-											root: "repository",
-										}).catch(host.report)
-									}
-								>
-									{t("files.openInEditor")}
-								</button>
-							)}
-						</div>
-						<ChangesDiff
-							key={diffKey}
-							sessionId={sessionId}
-							scope={scope}
-							file={file}
-							diff={diff}
-							comments={snapshot.comments.filter((comment) => comment.path === file.path)}
+			<div className="chg-files">
+				<ul className="chg-list" aria-label={t("changes.files")}>
+					{files.map((changed) => (
+						<FileRow
+							key={changed.path}
+							file={changed}
 							busy={busy}
-							host={host}
-							onHunk={onHunk}
+							onPick={() => compare(changed)}
+							onStaged={working ? () => toggleStaged(changed) : undefined}
 						/>
-					</div>
+					))}
+				</ul>
+				{!rowsCurrent && !turnRows && <p className="sm muted chg-hint">{t("changes.loading")}</p>}
+				{rowsCurrent && read.more > 0 && (
+					<p className="xs faint chg-hint">{t("changes.more", { count: String(read.more) })}</p>
+				)}
+				{(rowsCurrent || turnRows) && files.length === 0 && (
+					<p className="sm muted chg-hint">
+						{emptyText(
+							scope,
+							repo,
+							snapshot.items.some((item) => item.kind === "turn_files" && !item.undone),
+							t,
+						)}
+					</p>
+				)}
+				{files.length > 0 && (
+					<p className="xs faint chg-hint">{t(working ? "changes.hint" : "changes.hintCommitted")}</p>
 				)}
 			</div>
 			{view.notes.length > 0 && (
@@ -475,26 +428,22 @@ function OverlayView({
 
 function FileRow({
 	file,
-	picked,
-	working,
 	busy,
 	onPick,
 	onStaged,
 }: {
 	file: ChangedFile;
-	picked: boolean;
-	working: boolean;
-	busy: boolean;
+	busy?: boolean;
 	onPick: () => void;
-	onStaged: () => void;
+	onStaged?: () => void;
 }) {
 	const t = useT();
 	const badge = statusBadge(file.status);
 	// The list shows the end of a long path; the file's header shows all of it.
 	const short = file.path.split("/").slice(-2).join("/");
 	return (
-		<li className={picked ? "fi on" : "fi"}>
-			{working && (
+		<li className="fi">
+			{onStaged && (
 				<input
 					type="checkbox"
 					className="checkbox"
@@ -507,13 +456,7 @@ function FileRow({
 					onChange={onStaged}
 				/>
 			)}
-			<button
-				type="button"
-				className="fi-name mono grow ell"
-				title={file.path}
-				aria-current={picked}
-				onClick={onPick}
-			>
+			<button type="button" className="fi-name mono grow ell" title={file.path} onClick={onPick}>
 				{short}
 			</button>
 			<span className={badge.className} title={t(badge.title)}>
@@ -529,12 +472,14 @@ function ScopeChip({
 	repo,
 	onScope,
 	host,
+	explicitTurn,
 }: {
 	sessionId: string;
 	scope: ChangeScope;
 	repo: RepoSummary;
 	onScope: (scope: ChangeScope) => void;
 	host: PaneProps["host"];
+	explicitTurn: boolean;
 }) {
 	const t = useT();
 	const [menu, setMenu] = useState<{ anchor: PopoverAnchor; commits: CommitSummary[] | null } | null>(null);
@@ -583,7 +528,7 @@ function ScopeChip({
 					setMenu({ anchor: { kind: "below", rect: event.currentTarget.getBoundingClientRect() }, commits: null })
 				}
 			>
-				{scopeName(scope, repo.defaultBranch, t)} ▾
+				{explicitTurn ? t("changes.thisTurn") : scopeName(scope, repo.defaultBranch, t)} ▾
 			</button>
 			{menu && (
 				<Menu
@@ -718,13 +663,6 @@ function doneText(note: DoneNote, t: Translate): string {
 		case "pull-request":
 			return t("git.pullRequestOpened", { number: String(note.number) });
 	}
-}
-
-// The new file's first changed line, where the editor opens; null before the diff is in or without one.
-function firstChangedLine(diff: FileDiff | null): number | null {
-	if (diff?.kind !== "text") return null;
-	const line = diff.hunks.flatMap((hunk) => hunk.lines).find((candidate) => candidate.kind !== "ctx");
-	return line?.new ?? line?.old ?? null;
 }
 
 // What an empty scope says: why it has no files.
