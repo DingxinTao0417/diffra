@@ -1,11 +1,11 @@
 // The Files pane of a session on an SSH server: the same tree, viewer and search as FileService
 // (file-service.ts), read through the session's Machine. Paths a window or Diffra names are resolved against the
 // remote folder with POSIX rules and refused outside it; links are followed by the machine. Nothing watches the
-// folder (Refresh reads it again), and nothing here writes. `listRemoteFiles` lists a remote folder's files for name
+// folder (Refresh reads it again); the only write is saving a text file the viewer edited, as FileService does. `listRemoteFiles` lists a remote folder's files for name
 // search, `@` and the find tool: git's view where the folder is in a repository (tracked and untracked files, ignored
 // ones left out), else find without .git and node_modules.
 import { posix } from "node:path";
-import type { FileView, FolderListing, TreeEntry } from "../shared/files.ts";
+import type { FileSave, FileView, FolderListing, TreeEntry } from "../shared/files.ts";
 import {
 	fileView,
 	folderListing,
@@ -13,6 +13,7 @@ import {
 	ignoredPath,
 	SEARCH_LIMIT,
 	type SessionFiles,
+	saveText,
 } from "./file-service.ts";
 import type { TreeStatus } from "./git-service.ts";
 import { Disconnected, type Machine, NotFound, shellQuote } from "./machine.ts";
@@ -101,6 +102,19 @@ export class RemoteFiles implements SessionFiles {
 		return fileView(full, real.size, head, {
 			start: (bytes) => readStart(machine, full, bytes),
 			whole: () => machine.readFile(full, MAX_WHOLE_BYTES),
+		});
+	}
+
+	async write(input: string, text: string, base: string): Promise<FileSave> {
+		const { machine } = this.options;
+		const { full, path } = this.resolve(input);
+		const found = await machine.stat(full);
+		if (!found) return { kind: "changed" };
+		const real = found.kind === "symlink" ? await machine.realPath(full) : full;
+		if ((await machine.stat(real))?.kind !== "file") throw new Error(`${path || input} is a folder, not a file.`);
+		return saveText(text, base, {
+			current: () => machine.readFile(real, MAX_WHOLE_BYTES),
+			write: (bytes) => machine.writeFile(real, bytes),
 		});
 	}
 

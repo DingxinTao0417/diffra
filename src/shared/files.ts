@@ -1,5 +1,5 @@
-// The files of one session's panel: the session folder's tree with git status in the Files tab, and a read-only
-// viewer for each open file, in a tab of its own. Main keeps the open files with the lines each marks per session
+// The files of one session's panel: the session folder's tree with git status in the Files tab, and a viewer for
+// each open file, in a tab of its own, which edits text files. Main keeps the open files with the lines each marks per session
 // and sends them in the session stream, so a popped-out panel and the session's windows stay in step; the folder's changes on
 // disk have a `files` stream of their own, which main watches only while a window follows it. Also here: how the
 // transcript, the palette and a turn's documents pick what Files opens.
@@ -47,8 +47,11 @@ export interface FolderListing {
 
 /** What the viewer shows of a file: its text, an image or a PDF as base64 data, or why it shows neither. */
 export type FileView =
-	/** `head`: the file is too large, and this is its first PREVIEW_LINES lines. */
-	| { kind: "text"; size: number; text: string; head: boolean }
+	/**
+	 * `head`: the file is too large, and this is its first PREVIEW_LINES lines (read only). `hash` is the SHA-256 of
+	 * the file's bytes as read, which a save names so it never overwrites a change it did not see; null with `head`.
+	 */
+	| { kind: "text"; size: number; text: string; head: boolean; hash: string | null }
 	| { kind: "large"; size: number }
 	| { kind: "image"; size: number; mimeType: string; data: string }
 	| { kind: "pdf"; size: number; data: string }
@@ -65,6 +68,12 @@ export interface SheetView {
 	rows: string[][];
 	truncated: boolean;
 }
+
+/** How a save went: written (with the hash of what is on disk now), or refused because the file is not what was read. */
+export type FileSave = { kind: "saved"; hash: string } | { kind: "changed" };
+
+/** The most characters of text a save writes: as large as the viewer edits (1 MiB of text), with room. */
+export const SAVE_LIMIT = 4 * 1024 * 1024;
 
 /** How many lines "Show first 2,000 lines" shows of a file too large to preview. */
 export const PREVIEW_LINES = 2000;

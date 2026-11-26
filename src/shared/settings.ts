@@ -191,6 +191,8 @@ export const DesktopChangeSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("enterKey"), value: Type.Enum([...ENTER_KEYS]) }),
 	Type.Object({ kind: Type.Literal("autoUpdate"), value: Type.Boolean() }),
 	Type.Object({ kind: Type.Literal("questionTimeout"), value: Type.Enum([...QUESTION_TIMEOUTS]) }),
+	/** The editor Open in editor starts (its command line); empty picks the best this machine has. */
+	Type.Object({ kind: Type.Literal("editor"), value: Type.String({ maxLength: 1000 }) }),
 ]);
 export type DesktopChange = Static<typeof DesktopChangeSchema>;
 
@@ -212,6 +214,8 @@ export interface DesktopLook {
 	density: "comfortable" | "compact";
 	/** Check the release feed for updates at start and every few hours. */
 	autoUpdate: boolean;
+	/** The editor Open in editor starts, as chosen in Settings › General; empty picks the best this machine has. */
+	editor: string;
 	/** Whether the system starts the app at login; null where this build cannot set it (unpackaged). */
 	startAtLogin: boolean | null;
 }

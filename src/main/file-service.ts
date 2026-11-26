@@ -1,15 +1,18 @@
 // The Files pane's side in main for one session (the FileService of design §3): the session folder's tree, one
 // folder at a time, with git's statuses and ignored files from the git service; reading a file for the viewer (its
 // text, an image or a PDF as data, or why it shows neither); name search through the file index; and the folder's
-// changes on disk, watched while a window follows them. Every path a window or Diffra names is resolved here
-// against the folder, through links, and refused outside it. Nothing here writes, renames or deletes a file.
+// changes on disk, watched while a window follows them; and saving a text file the viewer edited, only when it is
+// still what the viewer read. Every path a window or Diffra names is resolved here against the folder, through links,
+// and refused outside it. Nothing here creates, renames or deletes a file.
+import { createHash } from "node:crypto";
 import { type Dirent, existsSync, realpathSync, statSync } from "node:fs";
-import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { open, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import mammoth from "mammoth";
 import WordExtractor from "word-extractor";
 import * as XLSX from "xlsx";
 import {
+	type FileSave,
 	type FilesChange,
 	type FileView,
 	type FolderListing,
@@ -56,6 +59,8 @@ export interface SessionFiles {
 	file(input: string): InsidePath;
 	list(path: string): Promise<FolderListing>;
 	read(input: string, head: boolean): Promise<FileView>;
+	/** Writes a text file the viewer edited, unless its bytes no longer have the hash the viewer read. */
+	write(input: string, text: string, base: string): Promise<FileSave>;
 	search(query: string): Promise<string[]>;
 	dispose(): void;
 }
@@ -193,6 +198,14 @@ export class FileService implements SessionFiles {
 		});
 	}
 
+	async write(input: string, text: string, base: string): Promise<FileSave> {
+		const found = this.file(input);
+		return saveText(text, base, {
+			current: () => readFile(found.full),
+			write: (bytes) => writeFile(found.full, bytes),
+		});
+	}
+
 	/** Files whose path contains the query, file name matches first. */
 	search(query: string): Promise<string[]> {
 		return this.options.search(this.folder, query, SEARCH_LIMIT);
@@ -275,14 +288,46 @@ export async function fileView(
 			return { kind: "binary", size };
 		case "large":
 			if (!head) return { kind: "large", size };
-			return { kind: "text", size, text: firstLines(decode(await bytes.start(HEAD_BYTES))), head: true };
+			return {
+				kind: "text",
+				size,
+				text: firstLines(decode(await bytes.start(HEAD_BYTES))),
+				head: true,
+				hash: null,
+			};
 		case "text": {
-			const text = decode(await bytes.whole());
-			if (lineCount(text) <= MAX_TEXT_LINES) return { kind: "text", size, text, head: false };
-			return head ? { kind: "text", size, text: firstLines(text), head: true } : { kind: "large", size };
+			const whole = await bytes.whole();
+			const text = decode(whole);
+			if (lineCount(text) <= MAX_TEXT_LINES)
+				return { kind: "text", size, text, head: false, hash: contentHash(whole) };
+			return head ? { kind: "text", size, text: firstLines(text), head: true, hash: null } : { kind: "large", size };
 		}
 	}
 }
+
+/**
+ * Saves `text` over a file whose bytes still hash to `base`, keeping the byte order mark it had (the viewer reads the
+ * text without it). A file that changed since, or is no longer text the viewer edits, is left as it is.
+ */
+export async function saveText(
+	text: string,
+	base: string,
+	file: { current: () => Promise<Buffer>; write: (bytes: Buffer) => Promise<void> },
+): Promise<FileSave> {
+	const current = await file.current();
+	if (contentHash(current) !== base) return { kind: "changed" };
+	const bom = current.subarray(0, 3).equals(BOM) ? BOM : Buffer.alloc(0);
+	const bytes = Buffer.concat([bom, Buffer.from(text, "utf8")]);
+	await file.write(bytes);
+	return { kind: "saved", hash: contentHash(bytes) };
+}
+
+/** The SHA-256 of a file's bytes, which tells a save whether the file is still what the viewer read. */
+export function contentHash(bytes: Uint8Array): string {
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
 /** What the viewer makes of a file: an image or a PDF to preview, binary, too large, or text. */
 export function previewKind(name: string, size: number, probe: Uint8Array): PreviewKind {

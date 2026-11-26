@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { splitCommand } from "../shared/command-line.ts";
 import {
+	detectEditors,
 	EDITOR_TARGET_VARIABLE,
 	type EditorLaunch,
 	editorLaunch,
@@ -139,5 +140,56 @@ describe("findProgram", () => {
 		expect(findProgram("code", env, process.platform)).toBe(join(folder, "bin", "code"));
 		expect(findProgram(join(folder, "bin", "code"), env, process.platform)).toBe(join(folder, "bin", "code"));
 		expect(findProgram("subl", env, process.platform)).toBeNull();
+	});
+});
+
+describe("detecting editors", () => {
+	// No PATH and a made-up /Applications: what each case has installed is the stub's answer, on any machine.
+	const env = { PATH: "", PATHEXT: ".EXE;.CMD" } as NodeJS.ProcessEnv;
+	const installed =
+		(...paths: string[]) =>
+		(path: string) =>
+			paths.includes(path);
+	const VSCODE = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code";
+
+	it("puts VS Code first, then the editors built like it, then the last one a machine always has", () => {
+		const found = detectEditors("darwin", env, installed(VSCODE));
+		expect(found).toEqual([
+			{ command: `"${VSCODE}"`, name: "Visual Studio Code", terminal: false },
+			{ command: "nano", name: "nano", terminal: true },
+		]);
+		const both = detectEditors(
+			"darwin",
+			env,
+			installed(VSCODE, "/Applications/Cursor.app/Contents/Resources/app/bin/cursor"),
+		);
+		expect(both.map((editor) => editor.name)).toEqual(["Visual Studio Code", "Cursor", "nano"]);
+	});
+
+	it("takes $VISUAL and $EDITOR after the GUI editors, and Notepad on Windows", () => {
+		const found = detectEditors(
+			"darwin",
+			{ ...env, PATH: "/bin", VISUAL: "emacs", EDITOR: "vi" },
+			installed("/bin/emacs", "/bin/vi"),
+		);
+		expect(found.map((editor) => editor.command)).toEqual(["emacs", "vi", "nano"]);
+		expect(found[1]).toMatchObject({ terminal: true });
+		expect(detectEditors("win32", env, installed())).toEqual([
+			{ command: "notepad", name: "notepad", terminal: false },
+		]);
+		// A command that is not installed is left out.
+		expect(detectEditors("darwin", { ...env, EDITOR: "not-there" }, installed()).map((each) => each.command)).toEqual(
+			["nano"],
+		);
+	});
+
+	it("finds VS Code in a Windows Programs folder, under the variables of its path", () => {
+		const program = "C:\\Users\\someone\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd";
+		const found = detectEditors(
+			"win32",
+			{ ...env, LOCALAPPDATA: "C:\\Users\\someone\\AppData\\Local" },
+			installed(program),
+		);
+		expect(found[0]).toEqual({ command: `"${program}"`, name: "Visual Studio Code", terminal: false });
 	});
 });

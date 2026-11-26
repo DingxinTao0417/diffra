@@ -1,11 +1,19 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
 import { type FilesChange, PREVIEW_LINES } from "../shared/files.ts";
-import { FileService, fileView, ignoredPath, opensInDefaultApp, previewKind, resolveInside } from "./file-service.ts";
+import {
+	contentHash,
+	FileService,
+	fileView,
+	ignoredPath,
+	opensInDefaultApp,
+	previewKind,
+	resolveInside,
+} from "./file-service.ts";
 import type { WatchFolder } from "./file-watch.ts";
 import type { TreeStatus } from "./git-service.ts";
 
@@ -154,7 +162,13 @@ describe("FileService reading", () => {
 	it("reads a text file whole", async () => {
 		const { files } = service();
 		const text = "export function completeTodo(todos, id) {\n  return todos;\n}\n";
-		expect(await files.read("src/todo.js", false)).toEqual({ kind: "text", size: text.length, text, head: false });
+		expect(await files.read("src/todo.js", false)).toEqual({
+			kind: "text",
+			size: text.length,
+			text,
+			head: false,
+			hash: contentHash(Buffer.from(text)),
+		});
 		write("bom.txt", "﻿first line\r\nsecond line\r\n");
 		expect(await files.read("bom.txt", false)).toMatchObject({ text: "first line\r\nsecond line\r\n" });
 	});
@@ -165,7 +179,7 @@ describe("FileService reading", () => {
 		write("big.js", big);
 		expect(await files.read("big.js", false)).toEqual({ kind: "large", size: big.length });
 		const head = await files.read("big.js", true);
-		expect(head).toMatchObject({ kind: "text", head: true, size: big.length });
+		expect(head).toMatchObject({ kind: "text", head: true, size: big.length, hash: null });
 		expect(head.kind === "text" && head.text.split("\n")).toHaveLength(PREVIEW_LINES);
 		write("long.txt", "x\n".repeat(10_001));
 		expect(await files.read("long.txt", false)).toMatchObject({ kind: "large" });
@@ -268,6 +282,40 @@ describe("FileService reading", () => {
 			kind: "binary",
 			size: broken.length,
 		});
+	});
+});
+
+describe("FileService saving", () => {
+	const hashOf = async (files: FileService, path: string) => {
+		const view = await files.read(path, false);
+		if (view.kind !== "text" || view.hash === null) throw new Error("not an editable text file");
+		return view.hash;
+	};
+
+	it("saves a file that is still what was read, and refuses one that changed since", async () => {
+		const { files } = service();
+		const base = await hashOf(files, "README.md");
+		const saved = await files.write("README.md", "# Todo\n\nmore\n", base);
+		expect(saved).toEqual({ kind: "saved", hash: contentHash(Buffer.from("# Todo\n\nmore\n")) });
+		expect(readFileSync(join(folder, "README.md"), "utf8")).toBe("# Todo\n\nmore\n");
+		// The old hash no longer fits: the file is not overwritten.
+		expect(await files.write("README.md", "stale", base)).toEqual({ kind: "changed" });
+		expect(readFileSync(join(folder, "README.md"), "utf8")).toBe("# Todo\n\nmore\n");
+		// The new one does.
+		if (saved.kind !== "saved") throw new Error("not saved");
+		expect(await files.write("README.md", "next", saved.hash)).toMatchObject({ kind: "saved" });
+	});
+
+	it("keeps a byte order mark, and refuses paths outside the folder and folders", async () => {
+		const { files } = service();
+		write("bom.txt", "\uFEFFfirst\n");
+		await files.write("bom.txt", "second\n", await hashOf(files, "bom.txt"));
+		expect(readFileSync(join(folder, "bom.txt"))).toEqual(Buffer.from("\uFEFFsecond\n"));
+		const hash = contentHash(Buffer.from("not for the pane"));
+		await expect(files.write("../outside/secret.txt", "x", hash)).rejects.toThrow(/outside the session's folder/);
+		await expect(files.write("src", "x", hash)).rejects.toThrow(/is a folder/);
+		await expect(files.write("gone.txt", "x", hash)).rejects.toThrow(/not in the session's folder/);
+		expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("not for the pane");
 	});
 });
 

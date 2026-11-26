@@ -361,18 +361,11 @@ function GeneralRows({
 						onChange={(value) => setShared({ key: "doubleEscapeAction", value })}
 					/>
 				</SettingRow>
-				<SettingRow id="editor" label={t("general.editor")} help={t("general.editorHelp")} readOnly>
-					<div className="col g4">
-						<SharedText
-							setting={settings.externalEditor}
-							scope={scope}
-							label={t("general.editor")}
-							placeholder="code --wait"
-							className="input mono mid"
-						/>
-						<span className="xs faint mono">{t("general.editorNow", { command: view.editor })}</span>
-					</div>
-				</SettingRow>
+				{user && (
+					<SettingRow id="editor" label={t("general.editor")} help={t("general.editorHelp")}>
+						<EditorChoice current={desktop.editor} onChange={(value) => setDesktop({ kind: "editor", value })} />
+					</SettingRow>
+				)}
 			</div>
 
 			<h2 className="h2">{t("general.tools")}</h2>
@@ -640,5 +633,57 @@ function GeneralRows({
 				</SettingRow>
 			</div>
 		</>
+	);
+}
+
+// The editor Open in editor starts: the ones main found on this machine (VS Code first), "自动" for the best one, or
+// a command the user types. A terminal editor opens in a Terminal tab.
+function EditorChoice({ current, onChange }: { current: string; onChange: (value: string) => void }) {
+	const t = useT();
+	const load = useCallback(() => request("settings.editors", { chosen: current }), [current]);
+	const { data: view, error } = usePageData(load);
+	const [custom, setCustom] = useState(false);
+	if (error) return <span className="xs err">{error}</span>;
+	if (!view) return <span className="xs faint">{t("settings.loading")}</span>;
+	const best = view.candidates[0];
+	const isCandidate = view.candidates.some(({ command }) => command === current);
+	const typed = custom || (current !== "" && !isCandidate);
+	const set = (value: string) => {
+		setCustom(false);
+		onChange(value);
+	};
+	return (
+		<div className="col g6">
+			<select
+				className="input mid"
+				aria-label={t("general.editor")}
+				value={typed ? "custom" : current}
+				onChange={(event) => {
+					const value = event.target.value;
+					if (value === "custom") setCustom(true);
+					else set(value);
+				}}
+			>
+				<option value="">{t("general.editorAuto", { name: best ? best.name : t("general.editorNone") })}</option>
+				{view.candidates.map((candidate) => (
+					<option key={candidate.command} value={candidate.command}>
+						{candidate.terminal ? t("general.editorInTerminal", { name: candidate.name }) : candidate.name}
+					</option>
+				))}
+				<option value="custom">{t("general.editorCustom")}</option>
+			</select>
+			{typed && (
+				<TextField
+					label={t("general.editorCommand")}
+					value={current}
+					placeholder="code --wait"
+					className="input mono mid"
+					onSave={(text) => onChange(text)}
+				/>
+			)}
+			<span className="xs faint mono ell" title={view.resolved}>
+				{t("general.editorNow", { command: view.resolved })}
+			</span>
+		</div>
 	);
 }

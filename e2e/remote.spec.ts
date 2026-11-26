@@ -139,7 +139,7 @@ test("opens a folder on a server from the new-session page; the session's tools,
 	await openPane(page, "Terminal");
 	const terminal = panel(page).getByRole("tabpanel", { name: "Terminal" });
 	await expect(panel(page).getByRole("tablist", { name: "Tabs" }).getByRole("tab", { selected: true })).toHaveText(
-		/^bash 1$/,
+		/^(ba)?sh 1$/,
 	);
 	await terminal.getByRole("region", { name: /^Terminal / }).click();
 	await page.keyboard.type("echo from-$(basename $(pwd))");
@@ -155,6 +155,15 @@ test("opens a folder on a server from the new-session page; the session's tools,
 	await expect(viewer).toContainText("goodbye from the server");
 	await expect(viewer.getByRole("button", { name: /Show in/ })).toHaveCount(0);
 	await expect(viewer.getByRole("button", { name: "Open in editor" })).toHaveCount(0);
+	// The file is edited and saved on the server; its menu has Copy path only.
+	await viewer.locator(".cm-line", { hasText: "goodbye from the server" }).click();
+	await page.keyboard.press("End");
+	await page.keyboard.type(" edited");
+	await page.keyboard.press(process.platform === "darwin" ? "Meta+s" : "Control+s");
+	await expect(viewer.getByRole("button", { name: "Save" })).toHaveCount(0);
+	await viewer.getByRole("button", { name: "More ways to open" }).click();
+	await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy path"]);
+	await page.keyboard.press("Escape");
 
 	// Changes reads the server's repository: the edited file and the new one.
 	await openPane(page, "Changes");

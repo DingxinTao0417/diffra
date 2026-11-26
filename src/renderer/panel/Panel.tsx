@@ -44,6 +44,7 @@ import { BrowserPane, tabLabel } from "./Browser.tsx";
 import { ChangesPane } from "./Changes.tsx";
 import { useChangesView } from "./changes-view.ts";
 import { FilePane, FilesPane } from "./Files.tsx";
+import { useDraftBase } from "./file-drafts.ts";
 import { PANE_INFO, USER_SHELL } from "./panes.ts";
 import { SideTaskPane } from "./SideTask.tsx";
 import { focusNextTerminal, TerminalPane } from "./Terminal.tsx";
@@ -230,6 +231,7 @@ export function Panel({
 									<Icon {...ICON} />
 									<span className="ell">{look.title}</span>
 									{tab.kind === "changes" && <ChangesCount sessionId={sessionId} />}
+									{tab.kind === "file" && <UnsavedDot sessionId={sessionId} path={tab.path} />}
 									{dot && <span className="dot info" role="img" aria-label={t(dot)} />}
 								</button>
 								<button
@@ -368,6 +370,13 @@ function tabLook(tab: PanelTab, snapshot: SessionSnapshot, t: Translate): TabLoo
 		case "side-task":
 			return single("side-task", MessageCircleQuestion);
 	}
+}
+
+// A file's tab while its editor has edits that are not saved: a dot, as editors mark it.
+function UnsavedDot({ sessionId, path }: { sessionId: string; path: string }) {
+	const t = useT();
+	if (useDraftBase(sessionId, path) === null) return null;
+	return <span className="dot unsaved" role="img" aria-label={t("files.unsavedDot")} title={t("files.unsavedDot")} />;
 }
 
 // The menu under ＋: a new terminal, a new browser tab, and the single panes.

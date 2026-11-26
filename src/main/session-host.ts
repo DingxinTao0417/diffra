@@ -745,11 +745,6 @@ export class SessionHost {
 		this.require(id).openFile(path, lines);
 	}
 
-	/** The external editor's command for a session, as its settings say (the CLI's `externalEditor`, $VISUAL, …). */
-	editorCommand(id: string): string {
-		return this.require(id).session.settingsManager.getExternalEditorCommand();
-	}
-
 	/** Opens a terminal editor in a Terminal tab of the session, with the file from the environment, and shows it. */
 	openEditorTab(id: string, launch: Extract<EditorLaunch, { kind: "terminal" }>): void {
 		this.require(id).openEditorTab(launch);

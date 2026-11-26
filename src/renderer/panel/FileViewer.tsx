@@ -1,25 +1,33 @@
-// The Files pane's viewer of one file, read only: its header (the path, @ Mention into the message box, Copy path,
-// Reveal in Explorer or the Finder, Open in editor ▾), "Diffra just edited this file" while the latest turn's edit
-// of it is not dismissed, and the file itself: text with line numbers, highlighted as the transcript's code is, the
-// lines a link points to marked and scrolled to; an image; a PDF in Chromium's own viewer; or why it shows neither
-// (too large, with its first 2,000 lines on request; binary; gone). A click on a line number marks that line, and a
-// Shift-click a range, for Mention and the editor.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+// The Files pane's viewer of one file: its header in one row (the path, what it is, unsaved or changed, Save while
+// it has edits, @ Mention into the message box, and Open in editor ▾, whose menu also has Copy path and Reveal in
+// Explorer or the Finder), "Diffra just edited this file" while the latest turn's edit of it is not dismissed, a note
+// when the file changed on disk under edits that are not saved, and the file itself: text in an editor
+// (CodeEditor), the lines a link points to marked and scrolled to; an image; a PDF in Chromium's own viewer; or why
+// it shows neither (too large, with its first 2,000 lines on request, read only; binary; gone). A click on a line
+// number marks that line, and a Shift-click a range, for Mention and the editor. Ctrl S (⌘ S) saves.
+import { AtSign, ChevronDown, Ellipsis } from "lucide-react";
+import { useEffect, useState } from "react";
 import { type FileTarget, type FileView, type LineRange, latestEdit, type SheetView } from "../../shared/files.ts";
 import type { EditorInfo } from "../../shared/ipc.ts";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { type HighlightedLine, highlight, languageOf, tokenStyle } from "../session/highlight.ts";
 import { byteSize } from "../sizes.ts";
 import { Menu, type MenuEntry } from "../ui/Menu.tsx";
 import type { PopoverAnchor } from "../ui/Popover.tsx";
+import { CodeEditor } from "./CodeEditor.tsx";
 import { openChanges } from "./changes-view.ts";
+import { draftOf, dropDraft, keepDraft, savedDraft, useDraftBase } from "./file-drafts.ts";
 import { updateFilesView, useFilesView } from "./files-view.ts";
 import type { PanelHost } from "./Panel.tsx";
 
-// "Copied" shows on Copy path this long.
+// "Copied" shows beside the path this long after Copy path.
 const COPIED_MS = 1500;
+const ICON = { size: 14, strokeWidth: 1.8, "aria-hidden": true } as const;
+
+type TextView = Extract<FileView, { kind: "text" }>;
+// Where saving stands: nothing to say, a save on its way, or main refused it because the file changed on disk.
+type Saving = { kind: "idle" } | { kind: "saving" } | { kind: "refused" };
 
 export function FileViewer({
 	sessionId,
@@ -44,8 +52,12 @@ export function FileViewer({
 	const [view, setView] = useState<FileView | null>(null);
 	const [head, setHead] = useState(false);
 	const [marked, setMarked] = useState<LineRange | null>(target.lines);
-	const [menu, setMenu] = useState<{ anchor: PopoverAnchor; editor: EditorInfo } | null>(null);
+	const [menu, setMenu] = useState<{ anchor: PopoverAnchor; editor: EditorInfo | null } | null>(null);
 	const [copied, setCopied] = useState(false);
+	const [saving, setSaving] = useState<Saving>({ kind: "idle" });
+	// Bumped to read the file again where nothing watches it (a server's folder) after a save was refused.
+	const [reread, setReread] = useState(0);
+	const draftBase = useDraftBase(sessionId, path);
 	const dismissed = useFilesView(sessionId).dismissed.get(path);
 	const edit = latestEdit(items, path);
 	const edited = edit !== null && edit !== dismissed;
@@ -53,7 +65,7 @@ export function FileViewer({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new target (by its number) marks its own lines
 	useEffect(() => setMarked(target.lines), [target.seq]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: version says the file changed on disk, to read it again
+	// biome-ignore lint/correctness/useExhaustiveDependencies: version and reread say to read the file again
 	useEffect(() => {
 		let live = true;
 		request("files.read", { sessionId, path, head })
@@ -64,7 +76,7 @@ export function FileViewer({
 		return () => {
 			live = false;
 		};
-	}, [sessionId, path, head, version, host]);
+	}, [sessionId, path, head, version, reread, host]);
 
 	useEffect(() => {
 		if (!copied) return;
@@ -83,91 +95,190 @@ export function FileViewer({
 	const mentioned = marked
 		? `@${path}:${marked.start === marked.end ? marked.start : `${marked.start}-${marked.end}`}`
 		: `@${path}`;
+	// A file on a server has no editor of this machine: its menu has Copy path only.
 	const openMenu = (anchor: PopoverAnchor) =>
-		request("files.editor", { sessionId })
-			.then((editor) => setMenu({ anchor, editor }))
-			.catch(host.report);
+		remote
+			? setMenu({ anchor, editor: null })
+			: request("files.editor", { sessionId })
+					.then((editor) => setMenu({ anchor, editor }))
+					.catch(host.report);
 	const preview =
 		view?.kind === "image" || view?.kind === "pdf" || view?.kind === "document" || view?.kind === "sheets";
-	const menuEntries = (editor: EditorInfo): MenuEntry[] => {
-		const entries: MenuEntry[] = [
-			{
+	const menuEntries = (editor: EditorInfo | null): MenuEntry[] => {
+		const entries: MenuEntry[] = [];
+		if (editor) {
+			entries.push({
 				kind: "item",
 				label: t("files.openInEditor"),
 				detail: t(editor.terminal ? "files.editorTerminal" : "files.editorDetail", { command: editor.command }),
 				onSelect: () => openInEditor(marked?.start ?? null),
-			},
-		];
-		// A terminal editor opens files; a GUI one opens the folder as a project too.
-		if (!editor.terminal) {
-			entries.push({
-				kind: "item",
-				label: t("files.openFolderInEditor"),
-				onSelect: () =>
-					request("files.openInEditor", { sessionId, path: "", line: null, root: "folder" }).catch(host.report),
 			});
+			// A terminal editor opens files; a GUI one opens the folder as a project too.
+			if (!editor.terminal) {
+				entries.push({
+					kind: "item",
+					label: t("files.openFolderInEditor"),
+					onSelect: () =>
+						request("files.openInEditor", { sessionId, path: "", line: null, root: "folder" }).catch(host.report),
+				});
+			}
+			if (preview) {
+				entries.push({
+					kind: "item",
+					label: t("files.openDefault"),
+					onSelect: () => request("files.openDefault", { sessionId, path }).catch(host.report),
+				});
+			}
+			entries.push({ kind: "separator" });
 		}
-		if (preview) {
+		entries.push({
+			kind: "item",
+			label: t("files.copyPath"),
+			onSelect: () =>
+				request("files.copyPath", { sessionId, path })
+					.then(() => setCopied(true))
+					.catch(host.report),
+		});
+		if (editor) {
 			entries.push({
 				kind: "item",
-				label: t("files.openDefault"),
-				onSelect: () => request("files.openDefault", { sessionId, path }).catch(host.report),
+				label: t(window.diffra.platform === "darwin" ? "files.revealFinder" : "files.revealExplorer"),
+				onSelect: () => request("files.reveal", { sessionId, path }).catch(host.report),
 			});
 		}
 		return entries;
 	};
 
+	const text = view?.kind === "text" ? view : null;
+	const editable = text !== null && text.hash !== null;
+	const unsaved = draftBase !== null;
+	// Edits made on a file that changed on disk since: saving would overwrite that change, so the note asks first.
+	const conflict =
+		unsaved &&
+		text?.hash != null &&
+		(draftBase !== text.hash || saving.kind === "refused") &&
+		saving.kind !== "saving";
+	const save = (content: string, base: string) => {
+		if (!editable || saving.kind === "saving" || conflict) return;
+		setSaving({ kind: "saving" });
+		request("files.write", { sessionId, path, text: content, base })
+			.then((result) => {
+				if (result.kind === "changed") {
+					setSaving({ kind: "refused" });
+					setReread((old) => old + 1);
+					return;
+				}
+				savedDraft(sessionId, path, content, result.hash);
+				// The view is the file as saved, so the change on disk the watcher reports reads as nothing new.
+				setView((old) => (old?.kind === "text" ? { ...old, text: content, hash: result.hash } : old));
+				setSaving({ kind: "idle" });
+			})
+			.catch((error: unknown) => {
+				setSaving({ kind: "idle" });
+				host.report(error);
+			});
+	};
+	const saveDraft = () => {
+		const draft = draftOf(sessionId, path);
+		if (draft) save(draft.state.doc.toString(), draft.base);
+	};
+	const keepMine = () => {
+		const draft = draftOf(sessionId, path);
+		if (draft && text?.hash) keepDraft(sessionId, path, { ...draft, base: text.hash });
+		setSaving({ kind: "idle" });
+	};
+	const reload = () => {
+		dropDraft(sessionId, path);
+		setSaving({ kind: "idle" });
+	};
+
 	return (
 		<div className="fview">
-			<div className="chg-file">
+			<div className="chg-file fview-head">
 				<span className="mono b sm grow ell" title={path}>
 					{path}
 				</span>
-				{view && <span className="xs faint nowrap">{viewFacts(view, t)}</span>}
-				<span className="badge">{t("files.readOnly")}</span>
+				{copied ? (
+					<output className="xs ok nowrap">{t("files.copied")}</output>
+				) : (
+					view && <span className="xs faint nowrap fview-facts">{viewFacts(view, t)}</span>
+				)}
+				{text?.head && <span className="badge">{t("files.readOnly")}</span>}
 				{edited && <span className="badge b-warn">{t("files.changed")}</span>}
-				<button type="button" className="btn ghost sm" onClick={() => host.mention(mentioned)}>
-					{t("files.mention")}
-				</button>
+				{unsaved && (
+					<button
+						type="button"
+						className="btn sm primary"
+						disabled={saving.kind === "saving" || conflict}
+						title={t("files.saveHint", { key: window.diffra.platform === "darwin" ? "⌘ S" : "Ctrl S" })}
+						onClick={saveDraft}
+					>
+						{t(saving.kind === "saving" ? "files.saving" : "common.save")}
+					</button>
+				)}
 				<button
 					type="button"
 					className="btn ghost sm"
-					onClick={() =>
-						request("files.copyPath", { sessionId, path })
-							.then(() => setCopied(true))
-							.catch(host.report)
-					}
+					aria-label={t("files.mention")}
+					title={t("files.mentionHint")}
+					onClick={() => host.mention(mentioned)}
 				>
-					{copied ? t("files.copied") : t("files.copyPath")}
+					<AtSign {...ICON} />
+					<span className="fview-label">{t("files.mentionShort")}</span>
 				</button>
-				{!remote && (
-					<>
+				{remote ? (
+					<button
+						type="button"
+						className="btn ghost sm icon"
+						aria-label={t("files.editorMenu")}
+						title={t("files.editorMenu")}
+						aria-haspopup="menu"
+						onClick={(event) =>
+							openMenu({ kind: "below", rect: event.currentTarget.getBoundingClientRect(), align: "end" })
+						}
+					>
+						<Ellipsis {...ICON} />
+					</button>
+				) : (
+					<span className="split">
 						<button
 							type="button"
-							className="btn ghost sm"
-							onClick={() => request("files.reveal", { sessionId, path }).catch(host.report)}
+							className="btn sm"
+							aria-label={t("files.openInEditor")}
+							title={t("files.openInEditor")}
+							onClick={() => openInEditor(marked?.start ?? null)}
 						>
-							{t(window.diffra.platform === "darwin" ? "files.revealFinder" : "files.revealExplorer")}
+							<span className="fview-label">{t("files.openInEditor")}</span>
+							<span className="fview-short" aria-hidden="true">
+								{t("files.openShort")}
+							</span>
 						</button>
-						<span className="split">
-							<button type="button" className="btn sm" onClick={() => openInEditor(marked?.start ?? null)}>
-								{t("files.openInEditor")}
-							</button>
-							<button
-								type="button"
-								className="btn sm icon"
-								aria-label={t("files.editorMenu")}
-								aria-haspopup="menu"
-								onClick={(event) =>
-									openMenu({ kind: "below", rect: event.currentTarget.getBoundingClientRect() })
-								}
-							>
-								▾
-							</button>
-						</span>
-					</>
+						<button
+							type="button"
+							className="btn sm icon"
+							aria-label={t("files.editorMenu")}
+							title={t("files.editorMenu")}
+							aria-haspopup="menu"
+							onClick={(event) =>
+								openMenu({ kind: "below", rect: event.currentTarget.getBoundingClientRect(), align: "end" })
+							}
+						>
+							<ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
+						</button>
+					</span>
 				)}
 			</div>
+			{conflict && (
+				<output className="note warn row files-note">
+					<span className="grow">{t("files.changedOnDisk")}</span>
+					<button type="button" className="btn sm" onClick={reload}>
+						{t("files.reloadFile")}
+					</button>
+					<button type="button" className="btn ghost sm" onClick={keepMine}>
+						{t("files.keepEdits")}
+					</button>
+				</output>
+			)}
 			{edited && (
 				<output className="note warn row files-note">
 					<span className="grow">{t("files.justEdited")}</span>
@@ -194,16 +305,30 @@ export function FileViewer({
 					</button>
 				</output>
 			)}
-			<ViewBody
-				view={view}
-				path={path}
-				marked={marked}
-				scrollTo={target.lines?.start ?? null}
-				seq={target.seq}
-				onMark={mark}
-				onEditor={remote ? null : () => openInEditor(null)}
-				onHead={() => setHead(true)}
-			/>
+			{view?.kind === "text" ? (
+				<>
+					<CodeEditor
+						sessionId={sessionId}
+						path={path}
+						text={view.text}
+						base={view.hash ?? ""}
+						readOnly={!editable}
+						marked={marked}
+						scrollTo={target.lines?.start ?? null}
+						seq={target.seq}
+						onMark={mark}
+						onSave={save}
+					/>
+					{view.head && <p className="xs faint fview-cut">{t("files.firstLines")}</p>}
+				</>
+			) : (
+				<ViewBody
+					view={view}
+					path={path}
+					onEditor={remote ? null : () => openInEditor(null)}
+					onHead={() => setHead(true)}
+				/>
+			)}
 			{menu && (
 				<Menu
 					anchor={menu.anchor}
@@ -240,23 +365,15 @@ function viewFacts(view: FileView, t: Translate): string {
 	}
 }
 
+// A file that is not text, or why it shows nothing (text goes to the editor).
 function ViewBody({
 	view,
 	path,
-	marked,
-	scrollTo,
-	seq,
-	onMark,
 	onEditor,
 	onHead,
 }: {
-	view: FileView | null;
+	view: Exclude<FileView, TextView> | null;
 	path: string;
-	marked: LineRange | null;
-	/** The line the target names, which scrolls into view once per target. */
-	scrollTo: number | null;
-	seq: number;
-	onMark: (line: number, extend: boolean) => void;
 	/** Null where no editor of this machine opens the file. */
 	onEditor: (() => void) | null;
 	onHead: () => void;
@@ -264,18 +381,6 @@ function ViewBody({
 	const t = useT();
 	if (!view) return <p className="chg-empty muted">{t("files.reading")}</p>;
 	switch (view.kind) {
-		case "text":
-			return (
-				<TextView
-					text={view.text}
-					head={view.head}
-					path={path}
-					marked={marked}
-					scrollTo={scrollTo}
-					seq={seq}
-					onMark={onMark}
-				/>
-			);
 		case "large":
 			return (
 				<div className="chg-state">
@@ -310,106 +415,6 @@ function ViewBody({
 			return <p className="chg-empty muted">{t("files.missing")}</p>;
 	}
 }
-
-// The text with line numbers, plain until its highlighting is ready (and in languages it has no grammar for).
-const TextView = memo(function TextView({
-	text,
-	head,
-	path,
-	marked,
-	scrollTo,
-	seq,
-	onMark,
-}: {
-	text: string;
-	head: boolean;
-	path: string;
-	marked: LineRange | null;
-	scrollTo: number | null;
-	seq: number;
-	onMark: (line: number, extend: boolean) => void;
-}) {
-	const t = useT();
-	const lines = useMemo(() => {
-		const all = text.split(/\r?\n/);
-		if (all.length > 1 && all.at(-1) === "") all.pop();
-		return all;
-	}, [text]);
-	const [colors, setColors] = useState<HighlightedLine[] | null>(null);
-	const targetRow = useRef<HTMLDivElement>(null);
-	// A target's line scrolls into view once, when the target is new: a reload after a change on disk keeps the
-	// reader's place, and so does a line the reader marks.
-	const scrolled = useRef<number | null>(null);
-
-	useEffect(() => {
-		setColors(null);
-		const language = languageOf(path);
-		if (!language) return;
-		let live = true;
-		highlight(text, language)
-			.then((found) => {
-				if (live) setColors(found);
-			})
-			.catch((error: unknown) => console.error("Highlighting failed", error));
-		return () => {
-			live = false;
-		};
-	}, [text, path]);
-
-	useLayoutEffect(() => {
-		if (scrolled.current === seq) return;
-		scrolled.current = seq;
-		targetRow.current?.scrollIntoView({ block: "center" });
-	});
-
-	return (
-		<div className="code fview-code">
-			<div className="fview-lines">
-				{lines.map((line, index) => {
-					const number = index + 1;
-					const inRange = marked !== null && number >= marked.start && number <= marked.end;
-					const tokens = colors?.[index];
-					return (
-						<div
-							// Lines of one text; their place in it is their identity.
-							// biome-ignore lint/suspicious/noArrayIndexKey: see above
-							key={index}
-							ref={number === scrollTo ? targetRow : undefined}
-							className={inRange ? "dl hl" : "dl"}
-						>
-							<button
-								type="button"
-								className="n"
-								aria-label={t("files.markLine", { line: String(number) })}
-								onClick={(event) => onMark(number, event.shiftKey)}
-							>
-								{number}
-							</button>
-							<span />
-							<span>
-								{tokens
-									? tokens.map((token, at) => (
-											// biome-ignore lint/suspicious/noArrayIndexKey: tokens of one line, in order
-											<span key={at} style={tokenStyle(token)}>
-												{token.content}
-											</span>
-										))
-									: line}
-							</span>
-						</div>
-					);
-				})}
-				{head && (
-					<div className="dl gap">
-						<span className="n">⋯</span>
-						<span />
-						<span>{t("files.firstLines")}</span>
-					</div>
-				)}
-			</div>
-		</div>
-	);
-});
 
 // A PDF in Chromium's viewer, from a blob: URL made here from the bytes main read (the CSP allows blob: frames only).
 function PdfView({ data, title }: { data: string; title: string }) {

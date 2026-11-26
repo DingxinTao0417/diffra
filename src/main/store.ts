@@ -33,6 +33,7 @@ const Settings = Type.Object({
 	enterKey: Type.Optional(Type.Enum([...ENTER_KEYS])),
 	autoUpdate: Type.Optional(Type.Boolean()),
 	questionTimeout: Type.Optional(Type.Enum([...QUESTION_TIMEOUTS])),
+	editor: Type.Optional(Type.String({ maxLength: 1000 })),
 	/** First-run setup was finished or skipped; it never shows again. */
 	onboarded: Type.Optional(Type.Boolean()),
 });

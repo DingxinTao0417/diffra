@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { splitCommand } from "../shared/command-line.ts";
+import type { EditorCandidate } from "../shared/editors.ts";
 import type { ShellKind } from "../shared/terminals.ts";
 
 /** What Open in editor starts. */
@@ -79,18 +80,23 @@ export function editorSpawn(
 }
 
 /** The program a command names, found on the PATH (with PATHEXT on Windows); null when there is none. */
-export function findProgram(program: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
+export function findProgram(
+	program: string,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+	exists: (path: string) => boolean = isFile,
+): string | null {
 	const windows = platform === "win32";
 	const path = windows ? win32 : posix;
 	const extensions = windows ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [];
 	const candidates = (base: string) =>
 		windows && path.extname(base) === "" ? extensions.map((extension) => base + extension.toLowerCase()) : [base];
 	if (path.isAbsolute(program) || program.includes("/") || (windows && program.includes("\\"))) {
-		return candidates(program).find(isFile) ?? null;
+		return candidates(program).find(exists) ?? null;
 	}
 	for (const folder of (env.PATH ?? "").split(windows ? ";" : ":")) {
 		if (folder === "") continue;
-		const found = candidates(path.join(folder, program)).find(isFile);
+		const found = candidates(path.join(folder, program)).find(exists);
 		if (found) return found;
 	}
 	return null;
@@ -117,6 +123,115 @@ export async function startEditor(launch: Extract<EditorLaunch, { kind: "gui" }>
 			resolve();
 		});
 	});
+}
+
+// The editors looked for, best first: VS Code, then the editors built like it, then the other GUI ones. `paths` are
+// where an install puts the command when it is not on the PATH (a Mac app's own, or Windows' Programs folder).
+interface EditorFamily {
+	name: string;
+	/** The names the command goes by on the PATH. */
+	commands: string[];
+	mac?: string[];
+	win?: string[];
+}
+
+const FAMILIES: EditorFamily[] = [
+	{
+		name: "Visual Studio Code",
+		commands: ["code"],
+		mac: ["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"],
+		win: ["%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\bin\\code.cmd"],
+	},
+	{
+		name: "Visual Studio Code Insiders",
+		commands: ["code-insiders"],
+		mac: ["/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code-insiders"],
+		win: ["%LOCALAPPDATA%\\Programs\\Microsoft VS Code Insiders\\bin\\code-insiders.cmd"],
+	},
+	{
+		name: "Cursor",
+		commands: ["cursor"],
+		mac: ["/Applications/Cursor.app/Contents/Resources/app/bin/cursor"],
+		win: ["%LOCALAPPDATA%\\Programs\\cursor\\resources\\app\\bin\\cursor.cmd"],
+	},
+	{
+		name: "Windsurf",
+		commands: ["windsurf"],
+		mac: ["/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf"],
+		win: ["%LOCALAPPDATA%\\Programs\\Windsurf\\bin\\windsurf.cmd"],
+	},
+	{
+		name: "VSCodium",
+		commands: ["codium"],
+		mac: ["/Applications/VSCodium.app/Contents/Resources/app/bin/codium"],
+	},
+	{
+		name: "Zed",
+		commands: ["zed"],
+		mac: ["/Applications/Zed.app/Contents/MacOS/zed"],
+	},
+	{
+		name: "Sublime Text",
+		commands: ["subl", "sublime_text"],
+		mac: ["/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"],
+	},
+	{
+		name: "IntelliJ IDEA",
+		commands: ["idea", "idea64"],
+		mac: ["/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"],
+	},
+	{
+		name: "WebStorm",
+		commands: ["webstorm", "webstorm64"],
+		mac: ["/Applications/WebStorm.app/Contents/MacOS/webstorm"],
+	},
+	{ name: "PyCharm", commands: ["pycharm", "pycharm64"], mac: ["/Applications/PyCharm.app/Contents/MacOS/pycharm"] },
+	{ name: "GoLand", commands: ["goland", "goland64"], mac: ["/Applications/GoLand.app/Contents/MacOS/goland"] },
+	{ name: "Notepad++", commands: ["notepad++"], win: ["%ProgramFiles%\\Notepad++\\notepad++.exe"] },
+];
+
+/** The editors this machine has, best first: VS Code and the editors built like it, the other GUI ones, $VISUAL and
+ * $EDITOR, and Notepad (nano on macOS) last, so Open in editor always has one. */
+export function detectEditors(
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+	exists: (path: string) => boolean = isFile,
+): EditorCandidate[] {
+	const windows = platform === "win32";
+	const found: EditorCandidate[] = [];
+	const seen = new Set<string>();
+	const add = (command: string) => {
+		const name = programName(splitCommand(command)[0] ?? command);
+		if (name === "" || seen.has(name)) return;
+		seen.add(name);
+		const family = FAMILIES.find((each) => each.commands.some((known) => programName(known) === name));
+		found.push({
+			command,
+			name: family?.name ?? name,
+			terminal: runsInTerminal(name, splitCommand(command).slice(1)),
+		});
+	};
+	for (const family of FAMILIES) {
+		const paths = (windows ? family.win : platform === "darwin" ? family.mac : undefined) ?? [];
+		const installed = paths.map((path) => expandPath(path, env)).find((path) => exists(path));
+		if (installed) {
+			add(`"${installed}"`);
+			continue;
+		}
+		const onPath = family.commands.find((command) => findProgram(command, env, platform, exists) !== null);
+		if (onPath) add(onPath);
+	}
+	for (const editor of [env.VISUAL, env.EDITOR]) {
+		const program = editor?.trim().split(/\s+/)[0];
+		if (program && findProgram(program, env, platform, exists) !== null) add(editor?.trim() ?? "");
+	}
+	add(windows ? "notepad" : "nano");
+	return found;
+}
+
+// A path with %VARIABLES% filled in, as Windows installers name their folders.
+function expandPath(path: string, env: NodeJS.ProcessEnv): string {
+	return path.replace(/%([^%]+)%/g, (whole, name: string) => env[name] ?? whole);
 }
 
 // The program's name without its folder and Windows extension, lowercase: "code", "nvim", "notepad++".

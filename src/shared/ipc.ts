@@ -13,6 +13,7 @@ import {
 	type PullRequest,
 } from "./changes.ts";
 import { APPROVAL_MODES, APPROVAL_TIERS, type ApprovalMode } from "./decisions.ts";
+import type { EditorsView } from "./editors.ts";
 import {
 	type ExtensionsView,
 	type HooksView,
@@ -27,7 +28,14 @@ import {
 	ResourceScopeSchema,
 	ResourceToggleSchema,
 } from "./extensions.ts";
-import type { FilesChange, FilesWatch, FileView, FolderListing } from "./files.ts";
+import {
+	type FileSave,
+	type FilesChange,
+	type FilesWatch,
+	type FileView,
+	type FolderListing,
+	SAVE_LIMIT,
+} from "./files.ts";
 import type { GoalBudgets } from "./goal.ts";
 import { LOOP_UNITS, type LoopsState } from "./loops.ts";
 import {
@@ -666,6 +674,13 @@ export const requestSchemas = {
 	"files.search": Type.Object({ sessionId: Id, query: Type.String({ maxLength: 300 }) }),
 	/** Shows a file in a tab of its own, at its lines; a file that is open shows in its tab. */
 	"files.open": Type.Object({ sessionId: Id, path: FilePath, lines: Type.Union([LineRangeSchema, Type.Null()]) }),
+	/** Saves a text file the viewer edited, unless it changed on disk since the read whose hash is `base`. */
+	"files.write": Type.Object({
+		sessionId: Id,
+		path: FilePath,
+		text: Type.String({ maxLength: SAVE_LIMIT }),
+		base: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+	}),
 	"files.copyPath": FileRef,
 	/** Shows a file in Explorer or the Finder. */
 	"files.reveal": FileRef,
@@ -717,6 +732,11 @@ export const requestSchemas = {
 	"settings.setShared": Type.Object({ change: SharedChangeSchema }),
 	/** Changes one of the desktop's own settings. */
 	"settings.setDesktop": Type.Object({ change: DesktopChangeSchema }),
+	/**
+	 * The editors found on this machine, for the Settings › General control; `chosen` is the command the user picked
+	 * ("" for automatic), which the answer resolves too.
+	 */
+	"settings.editors": Type.Object({ chosen: Type.String({ maxLength: 1000 }) }),
 	/** Moves the data folder (sessions, settings, the app's own data); `copy` brings the current data along. */
 	"settings.setDataFolder": Type.Object({ folder: Type.Union([Id, Type.Null()]), copy: Type.Boolean() }),
 	/** Opens a file a settings page names in the external editor; main finds its path. */
@@ -1241,6 +1261,7 @@ export interface RequestResults {
 	"files.read": FileView;
 	"files.search": string[];
 	"files.open": null;
+	"files.write": FileSave;
 	"files.copyPath": null;
 	"files.reveal": null;
 	"files.editor": EditorInfo;
@@ -1262,6 +1283,7 @@ export interface RequestResults {
 	"settings.shared": SharedSettingsView;
 	"settings.setShared": null;
 	"settings.setDesktop": null;
+	"settings.editors": EditorsView;
 	"settings.setDataFolder": null;
 	"settings.openFile": null;
 	"settings.sites": WorkspaceSites[];

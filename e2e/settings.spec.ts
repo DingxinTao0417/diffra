@@ -59,9 +59,9 @@ test("Settings opens on General, and every built page shows its board's states",
 			.getByRole("button", { name: "Keep running in the tray" }),
 	).toHaveAttribute("aria-pressed", "true");
 	await expect(page.getByRole("switch", { name: "System notifications" })).toHaveAttribute("aria-checked", "true");
-	await expect(page.getByRole("textbox", { name: "External editor" })).toHaveValue("code --wait");
-	await expect(page.getByRole("textbox", { name: "External editor" })).toHaveAttribute("readonly", "");
-	await expect(page.getByText("Opens code --wait")).toBeVisible();
+	// The editor: the settings file's `externalEditor` applies while the choice is automatic.
+	await expect(page.getByRole("combobox", { name: "Editor" })).toHaveValue("");
+	await expect(page.getByText("Open in editor starts: code --wait")).toBeVisible();
 	await expect(page.getByRole("textbox", { name: "Search model" })).toHaveValue("dashscope/qwen-search");
 	await expect(page.locator("#setting-search-model")).toHaveClass(/\bro\b/);
 	await expect(page.locator("#setting-queue")).not.toHaveClass(/\bro\b/);
@@ -365,6 +365,56 @@ test("General's sending settings: Follow-up queues while a run goes on, and Ctrl
 	const waiting = page.getByRole("list", { name: "Waiting messages" });
 	await expect(waiting.getByRole("listitem")).toHaveText([/Steer\s*now/, /Queued\s*later/]);
 	await expect(transcript(page).getByText("Echo: later")).toBeVisible({ timeout: 20_000 });
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("Settings lists the editors this machine has, and Open in editor starts the one picked", async () => {
+	const { page, errors, close } = await launch({ env: { DIFFRA_E2E_EDITORS: "code,nano" } });
+	await startSession(page, "hello");
+	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
+	const strip = page.getByRole("region", { name: "Side panel" });
+	const viewer = strip.getByRole("tabpanel", { name: "File", exact: true });
+	const openFile = async () => {
+		await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+E" : "Control+Shift+E");
+		await strip
+			.getByRole("tabpanel", { name: "Files" })
+			.getByRole("button", { name: "hello.txt", exact: true })
+			.click();
+	};
+	const opened = async () => {
+		await viewer.getByRole("button", { name: "More ways to open" }).click();
+		const menu = page.getByRole("menu", { name: "More ways to open" });
+		await expect(menu).toBeVisible();
+		const text = await menu.innerText();
+		await page.keyboard.press("Escape");
+		return text;
+	};
+
+	// Automatic takes the best editor found, so VS Code before the terminal editor.
+	await openFile();
+	await expect.poll(opened).toContain("code · Settings › General");
+
+	await openPage(page, "General");
+	const select = page.getByRole("combobox", { name: "Editor" });
+	await expect(select).toHaveValue("");
+	await expect(page.getByRole("option", { name: "Automatic (code)" })).toHaveCount(1);
+	await expect(page.getByRole("option", { name: "nano (in a terminal tab)" })).toHaveCount(1);
+	await expect(page.getByText("Open in editor starts: code")).toBeVisible();
+
+	// Picking one saves it as the app's own setting, and Open in editor starts that.
+	await select.selectOption("nano");
+	await expect(page.getByText("Open in editor starts: nano")).toBeVisible();
+	await nav(page).getByRole("button", { name: "← Back to sessions" }).click();
+	await openFile();
+	await expect.poll(opened).toContain("in a Terminal tab");
+
+	// Another command line, typed.
+	await openPage(page, "General");
+	await page.getByRole("combobox", { name: "Editor" }).selectOption("custom");
+	await page.getByRole("textbox", { name: "Command line" }).fill("code --wait");
+	await page.getByRole("textbox", { name: "Command line" }).press("Enter");
+	await expect(page.getByText("Open in editor starts: code --wait")).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();
 });

@@ -36,6 +36,7 @@ import {
 } from "electron";
 import { quitQuestion, trayEntries } from "../shared/app-shell.ts";
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
+import type { EditorCandidate, EditorsView } from "../shared/editors.ts";
 import type { McpView } from "../shared/extensions.ts";
 import type { AppCommand, DesktopSettings, Platform } from "../shared/ipc.ts";
 import type { CatalogRefresh } from "../shared/models.ts";
@@ -51,7 +52,7 @@ import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile
 import { reportGateway, uploadReport } from "./bug-report.ts";
 import { CliSettings, type ProjectContext } from "./cli-settings.ts";
 import { copyData, DATA_FOLDER, dataLayout, readDataLocation, writeDataLocation } from "./data-location.ts";
-import { type EditorLaunch, editorLaunch, startEditor } from "./editor.ts";
+import { detectEditors, editorLaunch, startEditor } from "./editor.ts";
 import { Extensions } from "./extensions.ts";
 import { FileIndex } from "./file-index.ts";
 import { opensInDefaultApp, resolveInside } from "./file-service.ts";
@@ -159,7 +160,9 @@ export interface AppOptions {
 	/** Puts an image on the system clipboard, false for a format it cannot read; recorded in e2e like `copy`. */
 	copyImage?: (image: { mimeType: string; data: Buffer }) => Promise<boolean>;
 	/** Starts a GUI editor for Open in editor, in a folder; the end-to-end entry records it instead of starting one. */
-	openEditor?: (launch: Extract<EditorLaunch, { kind: "gui" }>, cwd: string) => Promise<void>;
+	openEditor?: (launch: Extract<ReturnType<typeof editorLaunch>, { kind: "gui" }>, cwd: string) => Promise<void>;
+	/** The editors this machine has, best first; the end-to-end entry names its own, so no test starts a real one. */
+	findEditors?: (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) => EditorCandidate[];
 	/** Extensions every session loads besides the CLI's built-in ones; the end-to-end entry adds a test extension. */
 	extensions?: InlineExtension[];
 	/** Shows a system notification; the end-to-end entry records it instead. */
@@ -290,6 +293,7 @@ function start(options: AppOptions): void {
 	const copy = options.copy ?? ((text: string) => clipboard.writeText(text));
 	const copyImage = options.copyImage ?? systemCopyImage;
 	const openEditor = options.openEditor ?? startEditor;
+	const findEditors = options.findEditors ?? detectEditors;
 	const openIfWeb = (url: string) => {
 		if (url.startsWith("https://") || url.startsWith("http://")) openExternal(url);
 	};
@@ -623,6 +627,7 @@ function start(options: AppOptions): void {
 					sendWhileRunning: saved.sendWhileRunning ?? "steer",
 					enterKey: saved.enterKey ?? "enter",
 					questionTimeout: saved.questionTimeout ?? "60",
+					editor: saved.editor ?? "",
 					density: cliSettings.outputPad() === 0 ? "compact" : "comfortable",
 				};
 			};
@@ -669,6 +674,16 @@ function start(options: AppOptions): void {
 				if (folder === null || remoteAt(folder)) return null;
 				requireLocation(folder);
 				return { folder, trusted: trust.trusted(folder), decided: trust.decided(folder) };
+			};
+			// The editor Open in editor starts: the one picked in Settings › General, else the settings file's
+			// `externalEditor`, else the best this machine has (VS Code first, Notepad or nano last).
+			const editorCommand = (folder: string | null, picked?: string): string => {
+				const chosen = (picked ?? store.state.settings.editor ?? "").trim();
+				if (chosen !== "") return chosen;
+				const configured = cliSettings.editorSetting(projectOf(folder)).trim();
+				if (configured !== "") return configured;
+				// Always one: detection ends with Notepad (nano on macOS).
+				return findEditors(platform, process.env)[0]?.command ?? (platform === "win32" ? "notepad" : "nano");
 			};
 			// The mcp.json a server goes to: the user's, or a trusted project's (the SDK reads it only then).
 			const mcpFile = (scope: "global" | "project", folder: string | null): string => {
@@ -1356,6 +1371,7 @@ function start(options: AppOptions): void {
 				"files.list": ({ sessionId, path }) => host.files(sessionId).list(path),
 				"files.read": ({ sessionId, path, head }) => host.files(sessionId).read(path, head),
 				"files.search": ({ sessionId, query }) => host.files(sessionId).search(query),
+				"files.write": ({ sessionId, path, text, base }) => host.files(sessionId).write(path, text, base),
 				"files.open": ({ sessionId, path, lines }) => {
 					const range = lines && {
 						start: Math.min(lines.start, lines.end),
@@ -1374,7 +1390,7 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"files.editor": ({ sessionId }) => {
-					const command = host.editorCommand(sessionId);
+					const command = editorCommand(host.files(sessionId).folder);
 					return { command, terminal: editorLaunch(command, "file", null).kind === "terminal" };
 				},
 				"files.openInEditor": async ({ sessionId, path, line, root }) => {
@@ -1384,7 +1400,7 @@ function start(options: AppOptions): void {
 					const repository = root === "repository" ? await git.repository(folder) : folder;
 					if (!repository) throw new Error("This folder is not in a git repository.");
 					const target = resolveInside(repository, path);
-					const launch = editorLaunch(host.editorCommand(sessionId), target.full, line);
+					const launch = editorLaunch(editorCommand(folder), target.full, line);
 					if (launch.kind === "terminal") host.openEditorTab(sessionId, launch);
 					else await openEditor(launch, folder);
 					return null;
@@ -1475,6 +1491,11 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"settings.shared": ({ folder }) => cliSettings.read(projectOf(folder)),
+				"settings.editors": ({ chosen }): EditorsView => ({
+					candidates: findEditors(platform, process.env),
+					chosen,
+					resolved: editorCommand(null, chosen),
+				}),
 				"settings.setShared": async ({ change }) => {
 					await cliSettings.change(change);
 					await settingsChanged();
@@ -1516,7 +1537,7 @@ function start(options: AppOptions): void {
 				},
 				"settings.openFile": async ({ folder, file }) => {
 					const path = await settingsFilePath(folder, file);
-					const launch = editorLaunch(cliSettings.editorCommand(projectOf(folder)), path, null);
+					const launch = editorLaunch(editorCommand(folder), path, null);
 					if (launch.kind === "terminal") throw new Error(t("settings.terminalEditor", { editor: launch.name }));
 					await openEditor(launch, folder ?? dirname(path));
 					return null;
@@ -1714,7 +1735,7 @@ function start(options: AppOptions): void {
 					}
 					// The external editor when it is a GUI one; a terminal editor (nano, the default on macOS) needs a
 					// session's terminal, which Settings has none of, so the system's app for the file opens it then.
-					const launch = editorLaunch(cliSettings.editorCommand(null), file, null);
+					const launch = editorLaunch(editorCommand(null), file, null);
 					if (launch.kind === "gui") {
 						await openEditor(launch, dirname(file));
 					} else {

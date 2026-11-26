@@ -2,11 +2,12 @@
 // git's status and the ignored files dimmed, folders that open as needed, name search, a file highlighted in its own
 // tab; a file at a line from a step's file link, a path in a reply and Diffra's show_pane (in a tab behind the one on
 // screen, with a dot); a path
-// outside the folder refused; Mention, Copy path, Reveal and Open in editor (recorded, never started), also from the
-// Changes pane, and a terminal editor (the test entry's fake nano) in a Terminal tab; image, PDF, large and binary
-// files; "Diffra just edited this file" and a file reloading when it changes on disk; a palette file result and a
-// turn's document opening in Files.
-import { realpathSync, writeFileSync } from "node:fs";
+// outside the folder refused; Mention, and Open in editor with Copy path and Reveal in its menu (recorded, never
+// started), also from the Changes pane, and a terminal editor (the test entry's fake nano) in a Terminal tab; editing
+// a file, saving it with Ctrl S, the unsaved dot, the draft kept across tabs, and a change on disk under unsaved
+// edits; image, PDF, large and binary files; "Diffra just edited this file" and a file reloading when it changes on
+// disk; a palette file result and a turn's document opening in Files.
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -38,7 +39,20 @@ const tab = (page: Page, name: string | RegExp) => strip(page).getByRole("tab", 
 const viewer = (page: Page) => panel(page).getByRole("tabpanel", { name: "File", exact: true }).locator(".fview");
 // Shows the tree again after a file took the panel.
 const showTree = (page: Page) => tab(page, "Files").click();
-const marked = (page: Page) => viewer(page).locator(".dl.hl");
+const marked = (page: Page) => viewer(page).locator(".cm-line.cm-marked");
+const line = (page: Page, text: string) => viewer(page).locator(".cm-line", { hasText: text });
+// A click on a line number marks the line.
+const markLine = (page: Page, number: number) =>
+	viewer(page)
+		.locator(".cm-lineNumbers .cm-gutterElement")
+		.filter({ hasText: new RegExp(`^${number}$`) })
+		.click();
+const editor = (page: Page) => viewer(page).getByRole("textbox", { name: /^Edit / });
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+// The file's tab, whose name also says when it is not saved.
+const fileTab = (page: Page, name: string) =>
+	strip(page).getByRole("tab", { name: new RegExp(`^${name.replace(".", "\\.")}`) });
+const editorMenu = (page: Page) => page.getByRole("menu", { name: "More ways to open" });
 const shortcut = process.platform === "darwin" ? "Meta+Shift+E" : "Control+Shift+E";
 
 const TODO = Array.from({ length: 30 }, (_, index) => `export const line${index + 1} = ${index + 1};`).join("\n");
@@ -90,10 +104,11 @@ test("opens with its shortcut: the tree with git's status and ignored files dimm
 	await entry(page, "todo.js").click();
 	await expect(tab(page, "todo.js")).toHaveAttribute("aria-selected", "true");
 	await expect(viewer(page).getByText("src/todo.js", { exact: true })).toBeVisible();
-	await expect(viewer(page).getByText("read only")).toBeVisible();
-	await expect(viewer(page).locator(".dl", { hasText: "export const line12 = 12;" })).toBeVisible();
-	// shiki colors the code once it is ready.
-	await expect(viewer(page).locator(".dl span[style]").first()).toBeVisible();
+	// An editable file: no read-only badge.
+	await expect(viewer(page).getByText("read only")).toHaveCount(0);
+	await expect(line(page, "export const line12 = 12;")).toBeVisible();
+	// The editor highlights the file's language.
+	await expect(viewer(page).locator(".cm-line .tok-keyword").first()).toBeVisible();
 	await showTree(page);
 	await expect(entry(page, "todo.js")).toHaveAttribute("aria-current", "true");
 	// Refresh reads the open folders again.
@@ -200,17 +215,21 @@ test("Mention, Copy path, Reveal and Open in editor, recorded; Open in editor fr
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 	await page.keyboard.press(shortcut);
 	await entry(page, "hello.txt").click();
-	await viewer(page).getByRole("button", { name: "Mark line 1" }).click();
+	await markLine(page, 1);
 	await expect(marked(page)).toHaveCount(1);
 
 	await viewer(page).getByRole("button", { name: "@ Mention" }).click();
 	await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("@hello.txt:1 ");
 	await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
-	await viewer(page).getByRole("button", { name: "Copy path" }).click();
-	await expect(viewer(page).getByRole("button", { name: "Copied" })).toBeVisible();
+	// Copy path and Reveal are in Open in editor's menu, so the header stays one row.
+	await expect(viewer(page).getByRole("button", { name: "Copy path" })).toHaveCount(0);
+	await viewer(page).getByRole("button", { name: "More ways to open" }).click();
+	await editorMenu(page).getByRole("menuitem", { name: "Copy path" }).click();
+	await expect(viewer(page).getByText("Copied", { exact: true })).toBeVisible();
 	await expect.poll(() => copiedTexts(app)).toEqual([hello]);
-	await viewer(page)
-		.getByRole("button", { name: process.platform === "darwin" ? "Reveal in Finder" : "Reveal in Explorer" })
+	await viewer(page).getByRole("button", { name: "More ways to open" }).click();
+	await editorMenu(page)
+		.getByRole("menuitem", { name: process.platform === "darwin" ? "Reveal in Finder" : "Reveal in Explorer" })
 		.click();
 	await expect.poll(() => revealedPaths(app)).toEqual([hello]);
 
@@ -220,7 +239,7 @@ test("Mention, Copy path, Reveal and Open in editor, recorded; Open in editor fr
 		.poll(() => startedEditors(app))
 		.toEqual([{ program: "code", args: ["--wait", "--goto"], target: `${hello}:1`, cwd: project }]);
 	await viewer(page).getByRole("button", { name: "More ways to open" }).click();
-	const menu = page.getByRole("menu", { name: "More ways to open" });
+	const menu = editorMenu(page);
 	await expect(menu.getByText("code --wait · Settings › General")).toBeVisible();
 	await expect(menu.getByRole("menuitem", { name: /Open with the default app/ })).toHaveCount(0);
 	await menu.getByRole("menuitem", { name: "Open the folder in editor" }).click();
@@ -249,9 +268,9 @@ test("opens a terminal editor in a Terminal tab of the session", async () => {
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
 	await page.keyboard.press(shortcut);
 	await entry(page, "hello.txt").click();
-	await viewer(page).getByRole("button", { name: "Mark line 1" }).click();
+	await markLine(page, 1);
 	await viewer(page).getByRole("button", { name: "More ways to open" }).click();
-	await expect(page.getByRole("menu").getByText(/fake-editor\/nano' · in a Terminal tab$/)).toBeVisible();
+	await expect(page.getByRole("menu").getByText(/fake-editor\/nano'? · in a Terminal tab$/)).toBeVisible();
 	await page.keyboard.press("Escape");
 	await viewer(page).getByRole("button", { name: "Open in editor", exact: true }).click();
 	await expect(tab(page, "nano")).toHaveAttribute("aria-selected", "true");
@@ -259,6 +278,72 @@ test("opens a terminal editor in a Terminal tab of the session", async () => {
 	await expect(terminal.locator(".xterm-rows")).toContainText("fake nano: +1");
 	await expect(terminal.locator(".xterm-rows")).toContainText("hello.txt");
 	expect(await startedEditors(app)).toEqual([]);
+	expect(errors).toEqual([]);
+	await close();
+});
+
+test("edits a file and saves it with Ctrl S, keeps the draft across tabs, and asks when the file changed under it", async () => {
+	const { page, project, errors, close } = await launch();
+	await startSession(page, "hello");
+	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
+	await page.keyboard.press(shortcut);
+	await entry(page, "hello.txt").click();
+	await expect(line(page, "hello from the file")).toBeVisible();
+	await expect(viewer(page).getByRole("button", { name: "Save" })).toHaveCount(0);
+
+	// An edit: the tab gets a dot and the header Save; Ctrl S writes the file.
+	await line(page, "hello from the file").click();
+	await page.keyboard.press("End");
+	await page.keyboard.type(" and more");
+	await expect(fileTab(page, "hello.txt").getByRole("img", { name: "Not saved" })).toBeVisible();
+	await expect(viewer(page).getByRole("button", { name: "Save" })).toBeVisible();
+	await page.keyboard.press(`${mod}+s`);
+	await expect.poll(() => readFileSync(join(project, "hello.txt"), "utf8")).toBe("hello from the file and more");
+	await expect(fileTab(page, "hello.txt").getByRole("img", { name: "Not saved" })).toBeHidden();
+	await expect(viewer(page).getByRole("button", { name: "Save" })).toHaveCount(0);
+	// Undo goes back past the save, and the file is unsaved again.
+	await page.keyboard.press(`${mod}+z`);
+	await expect(line(page, "hello from the file")).not.toContainText("and more");
+	await expect(fileTab(page, "hello.txt").getByRole("img", { name: "Not saved" })).toBeVisible();
+	await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+KeyZ" : "Control+y");
+	await expect(fileTab(page, "hello.txt").getByRole("img", { name: "Not saved" })).toBeHidden();
+
+	// Find and replace in the editor, not the conversation's find bar.
+	await page.keyboard.press(`${mod}+f`);
+	await expect(viewer(page).getByRole("textbox", { name: "Find" })).toBeFocused();
+	await expect(page.locator(".find")).toHaveCount(0);
+	await page.keyboard.press("Escape");
+
+	// A draft stays while another tab shows, and comes back with the tab.
+	await editor(page).click();
+	await page.keyboard.press(`${mod}+End`);
+	await page.keyboard.type("draft line");
+	await showTree(page);
+	await fileTab(page, "hello.txt").click();
+	await expect(line(page, "draft line")).toBeVisible();
+	await expect(fileTab(page, "hello.txt").getByRole("img", { name: "Not saved" })).toBeVisible();
+
+	// The file changes on disk under the draft: the note asks; Keep my edits saves over the change.
+	writeFileSync(join(project, "hello.txt"), "changed elsewhere\n");
+	const note = viewer(page).getByText(/^The file changed on disk since you started editing/);
+	await expect(note).toBeVisible();
+	await expect(viewer(page).getByRole("button", { name: "Save" })).toBeDisabled();
+	await expect(line(page, "draft line")).toBeVisible();
+	await viewer(page).getByRole("button", { name: "Keep my edits" }).click();
+	await expect(note).toBeHidden();
+	await viewer(page).getByRole("button", { name: "Save" }).click();
+	await expect
+		.poll(() => readFileSync(join(project, "hello.txt"), "utf8"))
+		.toBe("hello from the file and moredraft line");
+
+	// Reload takes the file on disk and drops the draft.
+	await editor(page).click();
+	await page.keyboard.type("!");
+	writeFileSync(join(project, "hello.txt"), "from disk again\n");
+	await expect(note).toBeVisible();
+	await viewer(page).getByRole("button", { name: "Reload" }).click();
+	await expect(line(page, "from disk again")).toBeVisible();
+	await expect(fileTab(page, "hello.txt").getByRole("img", { name: "Not saved" })).toBeHidden();
 	expect(errors).toEqual([]);
 	await close();
 });
@@ -299,8 +384,13 @@ test("previews an image and a PDF, shows the first 2,000 lines of a large file, 
 	await entry(page, "bundle.js").click();
 	await expect(viewer(page).getByText("Too large to preview here.")).toBeVisible();
 	await viewer(page).getByRole("button", { name: "Show first 2,000 lines" }).click();
-	await expect(viewer(page).locator(".dl", { hasText: "var a1999 = 1999;" })).toHaveCount(1);
-	await expect(viewer(page).locator(".dl", { hasText: "var a2000 = 2000;" })).toHaveCount(0);
+	// The first lines are read only; the end of them is the 2,000th line.
+	await expect(viewer(page).getByText("read only")).toBeVisible();
+	await expect(editor(page)).toHaveAttribute("contenteditable", "false");
+	await editor(page).click();
+	await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+	await expect(line(page, "var a1999 = 1999;")).toHaveCount(1);
+	await expect(line(page, "var a2000 = 2000;")).toHaveCount(0);
 	await expect(viewer(page).getByText(/^The first 2,000 lines/)).toBeAttached();
 
 	await showTree(page);

@@ -184,6 +184,14 @@ export class CliSettings {
 		if (errors.length > 0) throw new Error(errors.map(({ error }) => error.message).join("\n"));
 	}
 
+	/** The `externalEditor` a settings file sets (the project's when trusted, else the user's); "" when unset. */
+	editorSetting(project: ProjectContext | null): string {
+		const settings = project
+			? SettingsManager.create(project.folder, this.agentDir, { projectTrusted: project.trusted }).getSettings()
+			: this.user.getSettings();
+		return typeof settings.externalEditor === "string" ? settings.externalEditor : "";
+	}
+
 	/** The external editor for a project (its settings when trusted) or the user: the setting, $VISUAL, $EDITOR, … */
 	editorCommand(project: ProjectContext | null): string {
 		if (!project) return this.user.getExternalEditorCommand();

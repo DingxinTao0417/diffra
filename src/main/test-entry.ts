@@ -945,6 +945,18 @@ startApp({
 		copiedImages.push({ mimeType: image.mimeType, bytes: image.data.length });
 		return true;
 	},
+	// No test finds the machine's own editors: DIFFRA_E2E_EDITORS names them ("code", "code,nano"), else the fake
+	// nano, so a test's Open in editor opens the same editor on every machine.
+	findEditors: () =>
+		(process.env.DIFFRA_E2E_EDITORS ?? fakeNano)
+			.split(",")
+			.map((command) => command.trim())
+			.filter(Boolean)
+			.map((command) => ({
+				command,
+				name: command.split(/[\\/]/).at(-1) ?? command,
+				terminal: /(^|[\\/])(nano|vim|vi)$/.test(command),
+			})),
 	openEditor: async ({ program, args, target }, cwd) => {
 		editors.push({ program, args, target, cwd });
 	},

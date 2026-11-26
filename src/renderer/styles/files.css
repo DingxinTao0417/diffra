@@ -64,22 +64,258 @@
 	height: 22px;
 	flex: none;
 }
-.fview-code {
+/* The file's header stays one row: the path gives way first, then the facts and the labels of Mention and Open. */
+.fview-head {
+	flex-wrap: nowrap;
+	gap: 6px;
+	min-width: 0;
+}
+.fview-head .btn {
+	flex: none;
+	gap: 5px;
+}
+.fview-short {
+	display: none;
+}
+@container fview (max-width: 420px) {
+	.fview-head .fview-label,
+	.fview-head .fview-facts {
+		display: none;
+	}
+	.fview-head .fview-short {
+		display: inline;
+	}
+}
+.fview {
+	container: fview / inline-size;
+}
+.ptab .dot.unsaved {
+	background: var(--text);
+	opacity: 0.6;
+}
+
+/* The editor of a text file: CodeMirror, in the transcript's code colors (session/highlight.ts's GitHub themes). */
+.fview-editor {
 	flex: 1 1 auto;
 	min-height: 0;
-	overflow: auto;
+	display: flex;
 }
-/* As wide as the longest line, so the rows' marks and backgrounds reach the end when scrolled sideways. */
-.fview-lines {
-	width: max-content;
-	min-width: 100%;
+.fview-editor .cm-editor {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 100%;
+	background: var(--code);
+	color: var(--text);
+	font-size: 12px;
 }
-.fview-code span[style] {
-	color: var(--hl-light, inherit);
+.fview-editor .cm-editor.cm-focused {
+	outline: none;
+}
+.fview-editor .cm-scroller {
+	font-family: var(--mono);
+	line-height: 1.65;
+}
+.fview-editor .cm-gutters {
+	border-right: 0;
+	background: var(--code);
+	color: var(--faint);
+}
+.fview-editor .cm-lineNumbers .cm-gutterElement {
+	min-width: 32px;
+	padding: 0 8px 0 4px;
+	cursor: pointer;
+}
+.fview-editor .cm-lineNumbers .cm-gutterElement:hover {
+	color: var(--accent);
+}
+.fview-editor .cm-activeLine,
+.fview-editor .cm-activeLineGutter {
+	background: color-mix(in srgb, var(--hover) 55%, transparent);
+}
+.fview-editor .cm-line.cm-marked {
+	background: var(--accent-bg);
+}
+.fview-editor .cm-cursor {
+	border-left-color: var(--text);
+}
+.fview-editor .cm-selectionBackground,
+.fview-editor .cm-editor.cm-focused .cm-selectionBackground,
+.fview-editor .cm-content ::selection {
+	background: var(--term-selection);
+}
+.fview-editor .cm-selectionMatch {
+	background: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+.fview-editor .cm-matchingBracket {
+	outline: 1px solid var(--border2);
+	background: none;
+}
+.fview-editor .cm-searchMatch {
+	background: color-mix(in srgb, var(--warn) 25%, transparent);
+	outline: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
+}
+.fview-editor .cm-searchMatch-selected {
+	background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+/* The find and replace panel, in the app's controls. */
+.fview-editor .cm-panels {
+	border-bottom: 1px solid var(--border);
+	background: var(--surface);
+	color: var(--text);
+}
+.fview-editor .cm-panels-top {
+	border-bottom: 1px solid var(--border);
+}
+.fview-editor .cm-panel.cm-search {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 6px;
+	padding: 6px 30px 6px 10px;
+	font: 12px var(--font);
+}
+.fview-editor .cm-panel.cm-search br {
+	flex-basis: 100%;
+	height: 0;
+}
+.fview-editor .cm-panel.cm-search input.cm-textfield {
+	height: 24px;
+	margin: 0;
+	padding: 0 8px;
+	border: 1px solid var(--border2);
+	border-radius: 6px;
+	background: var(--bg);
+	color: var(--text);
+	font: 12px var(--mono);
+}
+.fview-editor .cm-panel.cm-search input.cm-textfield:focus {
+	border-color: var(--accent);
+	outline: none;
+}
+.fview-editor .cm-panel.cm-search .cm-button {
+	height: 24px;
+	margin: 0;
+	padding: 0 8px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface2);
+	background-image: none;
+	color: var(--text);
+	font: 12px var(--font);
+}
+.fview-editor .cm-panel.cm-search .cm-button:hover {
+	background: var(--hover);
+}
+.fview-editor .cm-panel.cm-search label {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	color: var(--muted);
+	font-size: 12px;
+}
+.fview-editor .cm-panel.cm-search [name="close"] {
+	top: 6px;
+	right: 8px;
+	color: var(--muted);
+	font-size: 16px;
+}
+/* @lezer/highlight's classHighlighter tokens in GitHub's light and dark colors, as the transcript's code. */
+.fview-editor .tok-keyword,
+.fview-editor .tok-operator.tok-keyword {
+	color: #cf222e;
+}
+.fview-editor .tok-string,
+.fview-editor .tok-string2,
+.fview-editor .tok-url {
+	color: #0a3069;
+}
+.fview-editor .tok-number,
+.fview-editor .tok-bool,
+.fview-editor .tok-atom,
+.fview-editor .tok-literal {
+	color: #0550ae;
+}
+.fview-editor .tok-comment {
+	color: #6e7781;
+	font-style: italic;
+}
+.fview-editor .tok-variableName.tok-definition,
+.fview-editor .tok-className,
+.fview-editor .tok-typeName,
+.fview-editor .tok-namespace {
+	color: #953800;
+}
+.fview-editor .tok-propertyName,
+.fview-editor .tok-propertyName.tok-definition,
+.fview-editor .tok-macroName {
+	color: #8250df;
+}
+.fview-editor .tok-variableName2,
+.fview-editor .tok-labelName,
+.fview-editor .tok-meta {
+	color: #0550ae;
+}
+.fview-editor .tok-heading {
+	color: #0550ae;
+	font-weight: 600;
+}
+.fview-editor .tok-strong {
+	font-weight: 600;
+}
+.fview-editor .tok-emphasis {
+	font-style: italic;
+}
+.fview-editor .tok-link {
+	text-decoration: underline;
+}
+.fview-editor .tok-inserted {
+	color: #116329;
+}
+.fview-editor .tok-deleted {
+	color: #82071e;
+}
+.fview-editor .tok-invalid {
+	color: var(--err);
 }
 @media (prefers-color-scheme: dark) {
-	.fview-code span[style] {
-		color: var(--hl-dark, inherit);
+	.fview-editor .tok-keyword,
+	.fview-editor .tok-operator.tok-keyword {
+		color: #ff7b72;
+	}
+	.fview-editor .tok-string,
+	.fview-editor .tok-string2,
+	.fview-editor .tok-url {
+		color: #a5d6ff;
+	}
+	.fview-editor .tok-number,
+	.fview-editor .tok-bool,
+	.fview-editor .tok-atom,
+	.fview-editor .tok-literal,
+	.fview-editor .tok-variableName2,
+	.fview-editor .tok-labelName,
+	.fview-editor .tok-meta,
+	.fview-editor .tok-heading {
+		color: #79c0ff;
+	}
+	.fview-editor .tok-comment {
+		color: #8b949e;
+	}
+	.fview-editor .tok-variableName.tok-definition,
+	.fview-editor .tok-className,
+	.fview-editor .tok-typeName,
+	.fview-editor .tok-namespace {
+		color: #ffa657;
+	}
+	.fview-editor .tok-propertyName,
+	.fview-editor .tok-propertyName.tok-definition,
+	.fview-editor .tok-macroName {
+		color: #d2a8ff;
+	}
+	.fview-editor .tok-inserted {
+		color: #aff5b4;
+	}
+	.fview-editor .tok-deleted {
+		color: #ffdcd7;
 	}
 }
 .fview-media {
