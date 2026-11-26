@@ -12,7 +12,7 @@
 	"pages": {
 		"index": {
 			"title": "Diffra: code with an agent on your own machine",
-			"description": "Diffra reads code, edits files and runs commands where you can see every step, and stops to ask when a decision is yours. The Windows app is available now; the CLI runs anywhere."
+			"description": "Diffra reads code, edits files and runs commands where you can see every step, and stops to ask when a decision is yours. The desktop app is available for macOS and Windows; the CLI runs anywhere."
 		},
 		"download": {
 			"title": "Download Diffra",
@@ -41,7 +41,7 @@
 		"preview": "Interface preview; the release may differ"
 	},
 	"home": {
-		"eyebrow": "The Windows app is out · the CLI runs anywhere",
+		"eyebrow": "Desktop for macOS and Windows · CLI for any terminal",
 		"title": "Code with an agent<br>on your own machine",
 		"lede": "Diffra reads code, edits files and runs commands. You see every step, and it stops to ask when a decision is yours.",
 		"ctaDownload": "Download",
@@ -66,18 +66,20 @@
 		"cliTitle": "The CLI works today",
 		"cliBody": "The same agent, in your terminal. Requires Node.js 22.19 or newer, on Windows, macOS or Linux.",
 		"cliRun": "Then run <code>diffra</code> in your project folder.",
-		"endTitle": "The Windows app is out",
-		"endBody": "Its installer is on the download page, and the app updates itself after that.",
+		"endTitle": "Download for macOS or Windows",
+		"endBody": "Find your installer on the download page. Once installed, the app updates itself.",
 		"endCta": "Go to downloads"
 	},
 	"download": {
 		"title": "Download Diffra",
-		"lede": "The desktop app for Windows, with macOS to follow, and the CLI for any terminal.",
+		"lede": "Pick the desktop app for your computer, or install the CLI in your terminal.",
 		"desktopTitle": "Desktop app",
 		"version": "Version",
 		"desktopNote": "Once installed, the app updates itself.",
 		"mac": "macOS",
-		"macNote": "Not released yet: the signed and notarized build comes after the Windows one.",
+		"macNote": "Signed and notarized by Apple",
+		"macArm64Installer": "Download for Apple silicon",
+		"macX64Installer": "Download for Intel",
 		"win": "Windows",
 		"winNote": "64-bit",
 		"winInstaller": "Download for Windows",

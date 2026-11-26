@@ -56,13 +56,20 @@ function build() {
 	console.log(`built ${PAGES.length * LANGS.length} pages into ${out}`);
 }
 
-// The desktop app's release the download page lists: the app's version, and the installers the release script
-// uploads to the update server under the names electron-builder.ts gives them.
+// The site can publish a Mac release without changing the Windows download (or vice versa).
 function desktopRelease() {
-	const { version } = JSON.parse(readFileSync(join(root, "..", "package.json"), "utf8"));
+	const { mac, win } = JSON.parse(readFileSync(join(root, "releases.json"), "utf8"));
+	for (const [platform, version] of Object.entries({ mac, win })) {
+		if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) {
+			throw new Error(`website/releases.json: expected a release version for ${platform}`);
+		}
+	}
 	return {
-		version,
-		winInstaller: `${UPDATES}/win/Diffra-Setup-${version}.exe`,
+		macVersion: mac,
+		winVersion: win,
+		macArm64Installer: `${UPDATES}/mac/Diffra-${mac}-arm64.dmg`,
+		macX64Installer: `${UPDATES}/mac/Diffra-${mac}-x64.dmg`,
+		winInstaller: `${UPDATES}/win/Diffra-Setup-${win}.exe`,
 	};
 }
 

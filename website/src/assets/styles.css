@@ -361,7 +361,8 @@ body[data-page="changelog"] .nav a[data-nav="changelog"] {
 }
 .platform {
 	display: flex;
-	align-items: center;
+	flex-direction: column;
+	align-items: flex-start;
 	justify-content: space-between;
 	gap: 16px;
 }
@@ -459,10 +460,6 @@ body[data-page="changelog"] .nav a[data-nav="changelog"] {
 	.actions .btn,
 	.actions .cmd {
 		width: 100%;
-	}
-	.platform {
-		flex-direction: column;
-		align-items: flex-start;
 	}
 }
 /* The footer links the changelog too, so narrow phones drop it from the header. */
