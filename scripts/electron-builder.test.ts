@@ -12,7 +12,7 @@ describe("the packaging configuration", () => {
 		expect(config.mac?.publish).toEqual({ provider: "generic", url: UPDATE_FEEDS.darwin });
 	});
 
-	it("packages the built app without the end-to-end entry, and node-pty outside the asar without a rebuild", () => {
+	it("packages the built app without the end-to-end entry, and node-pty and the bundled skills outside the asar without a rebuild", () => {
 		for (const platform of [config.win, config.mac]) {
 			expect(platform?.files).toEqual(
 				expect.arrayContaining([
@@ -28,7 +28,10 @@ describe("the packaging configuration", () => {
 		}
 		// Top-level patterns would go to a matcher of their own: see electron-builder.ts.
 		expect(config.files).toBeUndefined();
-		expect(config.asarUnpack).toEqual(["node_modules/node-pty/**"]);
+		expect(config.asarUnpack).toEqual([
+			"node_modules/node-pty/**",
+			"node_modules/@diffra-ai/cli/dist/extensions/skills/bundled/**",
+		]);
 		expect(config.npmRebuild).toBe(false);
 	});
 

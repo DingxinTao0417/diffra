@@ -51,6 +51,7 @@ import { VISUAL_SCHEME } from "../shared/visual.ts";
 import { BrowserService } from "./browser-service.ts";
 import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
 import { reportGateway, uploadReport } from "./bug-report.ts";
+import { withUnpackedSkills } from "./bundled-skills.ts";
 import { CliSettings, type ProjectContext } from "./cli-settings.ts";
 import { copyData, DATA_FOLDER, dataLayout, readDataLocation, writeDataLocation } from "./data-location.ts";
 import { detectEditors, editorLaunch, startEditor } from "./editor.ts";
@@ -394,12 +395,13 @@ function start(options: AppOptions): void {
 			const tools = options.runTool ?? runTool;
 			const git = new GitService(tools);
 			// The CLI's built-in extensions; the MCP extension opens a sign-in's page through the app's opener (http and
-			// https only, recorded in the end-to-end tests) instead of starting the platform's browser itself.
+			// https only, recorded in the end-to-end tests) instead of starting the platform's browser itself, and the
+			// bundled skills load from outside the asar, where their scripts can run.
 			const builtIns = builtInExtensions.map(
 				(extension): InlineExtension =>
 					typeof extension !== "function" && extension.name === "mcp"
 						? { ...extension, factory: createMcpExtension({ openUrl: openIfWeb }) }
-						: extension,
+						: withUnpackedSkills(extension),
 			);
 			const sessionWindows: SessionWindows = {
 				host: () => host,

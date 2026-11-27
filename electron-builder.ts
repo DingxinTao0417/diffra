@@ -41,8 +41,9 @@ const config: Configuration = {
 	productName: "Diffra",
 	directories: { output: "release", buildResources: "build" },
 	// node-pty loads its prebuilt N-API modules and starts its helpers (OpenConsole.exe, winpty-agent.exe, macOS's
-	// spawn-helper) from disk, which an asar archive is not.
-	asarUnpack: ["node_modules/node-pty/**"],
+	// spawn-helper) from disk, which an asar archive is not. The agent core's bundled skills run scripts with other
+	// programs (Python), which cannot read the asar either (src/main/bundled-skills.ts).
+	asarUnpack: ["node_modules/node-pty/**", "node_modules/@diffra-ai/cli/dist/extensions/skills/bundled/**"],
 	// The prebuilds load in Electron as they are; a rebuild would fetch Electron's headers and compile node-pty.
 	npmRebuild: false,
 	electronDist,
