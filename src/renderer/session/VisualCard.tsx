@@ -1,12 +1,15 @@
 // A visual in the transcript, from the agent's `show_visual` call: a page it wrote (a diagram, an animation, an
 // interactive explanation) in a sandboxed frame that main serves (main/visuals.ts). The frame has scripts but an
 // opaque origin: it reaches neither this page nor the network. The card fits the page's height up to a limit, then
-// the page scrolls inside it; Reload starts the page over, Open large shows it in a dialog as big as the window.
-import { Maximize2, RotateCcw } from "lucide-react";
+// the page scrolls inside it; Reload starts the page over, Open large shows it in a dialog as big as the window, and
+// Put on canvas makes it a prototype on the Design tab's canvas.
+import { LayoutDashboard, Maximize2, RotateCcw } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { TranscriptItem } from "../../shared/session.ts";
 import { readVisualMessage, visualUrl } from "../../shared/visual.ts";
+import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
+import { request } from "../request.ts";
 import { Dialog } from "../ui/Dialog.tsx";
 
 type VisualItem = Extract<TranscriptItem, { kind: "visual" }>;
@@ -19,6 +22,7 @@ export const VisualCard = memo(function VisualCard({ sessionId, item }: { sessio
 	const t = useT();
 	const [run, setRun] = useState(0);
 	const [large, setLarge] = useState(false);
+	const actions = useActions();
 	return (
 		<section className="efc visual" aria-label={t("visual.card", { title: item.title })}>
 			<div className="efc-h">
@@ -26,6 +30,15 @@ export const VisualCard = memo(function VisualCard({ sessionId, item }: { sessio
 					html
 				</span>
 				<span className="b ell grow">{item.title}</span>
+				<button
+					type="button"
+					className="btn ghost sm icon"
+					aria-label={t("visual.putOnCanvas")}
+					title={t("visual.putOnCanvas")}
+					onClick={() => request("design.putVisual", { sessionId, itemId: item.id }).catch(actions.report)}
+				>
+					<LayoutDashboard size={14} strokeWidth={1.8} aria-hidden="true" />
+				</button>
 				<button
 					type="button"
 					className="btn ghost sm icon"

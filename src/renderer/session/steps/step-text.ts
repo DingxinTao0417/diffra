@@ -2,7 +2,7 @@
 // on as tags, the rest of its arguments as one faint line, and what its result adds: the lines an edit
 // changed, how a command ended, why a call failed, how long it took. And how a finished group of steps reads as
 // one line: what it did, counted by kind of work.
-import type { BrowserAction, TranscriptItem } from "../../../shared/session.ts";
+import type { BrowserAction, DesignAction, TranscriptItem } from "../../../shared/session.ts";
 import type { StringKey } from "../../../shared/strings.ts";
 import { duration } from "../../time.ts";
 
@@ -122,6 +122,16 @@ export function stepText(tool: ToolItem, t: Translate): StepText {
 			text.tags = [step.name];
 			text.arg =
 				step.command === null ? "" : t("step.devServerReady", { command: step.command, port: String(step.port) });
+			break;
+		case "design":
+			text.label = t("step.design");
+			text.tags = step.name === "" ? [] : [step.name];
+			text.arg =
+				step.action !== "read" || step.name !== ""
+					? t(DESIGN_ARGS[step.action])
+					: step.resource === null
+						? t("step.designList")
+						: t("step.designResource", { resource: step.resource });
 			break;
 		case "other": {
 			const key = OTHER_LABELS[step.name];
@@ -248,6 +258,18 @@ const TOOL_LABELS: Record<string, StringKey> = {
 	browser_upload: "step.browser",
 	browser_drag: "step.browser",
 	browser_resize: "step.browser",
+	design_write: "step.design",
+	design_edit: "step.design",
+	design_read: "step.design",
+	design_screenshot: "step.design",
+};
+
+// What a design step says it did, by its action.
+const DESIGN_ARGS: Record<DesignAction, StringKey> = {
+	write: "step.designWrite",
+	edit: "step.designEdit",
+	read: "step.designRead",
+	screenshot: "step.designScreenshot",
 };
 
 // What a browser step says it did, by its action.

@@ -1,5 +1,5 @@
 // A session's right panel: one strip of tabs in the order they were opened (every terminal, every browser page,
-// the file tree, every open file, Changes and Side task is a tab of its own, with an icon, a title and a
+// the file tree, every open file, Changes, Side task and Design is a tab of its own, with an icon, a title and a
 // close button on the tab shown or pointed at), ＋ after the last tab to open more, and at the strip's right end
 // two icons: one lets the panel cover the conversation and back, one moves it into a window of its own. Under the
 // strip sits the tab shown, whose first row is its own bar (a page's address, the tree's folder, a file's actions,
@@ -7,7 +7,7 @@
 // gives it a width. A tab Diffra opened has a dot until the user looks at it in a focused window. Main keeps the
 // panel's state per session, so a popped-out panel and the session's window stay in step. The panes' shortcuts (Ctrl
 // Shift D for Changes, Ctrl ` for Terminal, Ctrl Shift B for Browser, Ctrl Shift E for Files) open them in the
-// session's windows.
+// session's windows; Side task and Design open from ＋ only.
 import {
 	FileText,
 	Folder,
@@ -17,6 +17,7 @@ import {
 	Maximize2,
 	MessageCircleQuestion,
 	Minimize2,
+	Palette,
 	PictureInPicture2,
 	Plus,
 	SquareTerminal,
@@ -43,6 +44,7 @@ import type { PopoverAnchor } from "../ui/Popover.tsx";
 import { BrowserPane, tabLabel } from "./Browser.tsx";
 import { ChangesPane } from "./Changes.tsx";
 import { useChangesView } from "./changes-view.ts";
+import { DesignPane } from "./Design.tsx";
 import { FilePane, FilesPane } from "./Files.tsx";
 import { useDraftBase } from "./file-drafts.ts";
 import { PANE_INFO, USER_SHELL } from "./panes.ts";
@@ -67,10 +69,15 @@ export interface PaneProps {
 	host: PanelHost;
 }
 
-/** Whether a docked panel covers the conversation, and the switch for it. */
+/**
+ * Whether a docked panel covers the conversation (Maximize), and the switch for it; `side` is the Design tab's
+ * Expand, which leaves the conversation a column of 380 pixels.
+ */
 export interface PanelCover {
 	on: boolean;
 	set(on: boolean): void;
+	side: boolean;
+	setSide(on: boolean): void;
 }
 
 type Translate = ReturnType<typeof useT>;
@@ -132,6 +139,7 @@ export function Panel({
 	}, [panel.active, panel.tabs.length]);
 
 	const covering = placement === "docked" && cover?.on === true;
+	const expanded = placement === "docked" && cover?.side === true;
 	const width = dragged ?? settings?.panelWidth ?? null;
 	const keep = (value: number) => {
 		request("panel.setWidth", { width: value })
@@ -175,16 +183,18 @@ export function Panel({
 		if (tab.kind === "terminal") focusNextTerminal();
 		request("panel.select", { sessionId, tab }).catch(host.report);
 	};
-	const classes = ["pane", placement === "window" && "windowed", covering && "covering"].filter(Boolean).join(" ");
+	const classes = ["pane", placement === "window" && "windowed", covering && "covering", expanded && "expanded"]
+		.filter(Boolean)
+		.join(" ");
 
 	return (
 		<section
 			ref={frame}
 			className={classes}
 			aria-label={t("panel.label")}
-			style={placement === "docked" && !covering ? { width: width ?? "50%" } : undefined}
+			style={placement === "docked" && !covering && !expanded ? { width: width ?? "50%" } : undefined}
 		>
-			{placement === "docked" && !covering && (
+			{placement === "docked" && !covering && !expanded && (
 				// biome-ignore lint/a11y/useSemanticElements: an <hr> cannot be dragged or take arrow keys
 				<div
 					className="pane-edge"
@@ -288,7 +298,7 @@ export function Panel({
 					role="tabpanel"
 					aria-label={t(tabLook(active, snapshot, t)?.body ?? "panel.label")}
 				>
-					<TabBody tab={active} {...props} />
+					<TabBody tab={active} {...props} cover={placement === "docked" ? cover : null} />
 				</div>
 			) : (
 				<p className="pane-empty muted">{t("panel.empty")}</p>
@@ -369,6 +379,8 @@ function tabLook(tab: PanelTab, snapshot: SessionSnapshot, t: Translate): TabLoo
 			return single("changes", GitCompare);
 		case "side-task":
 			return single("side-task", MessageCircleQuestion);
+		case "design":
+			return single("design", Palette);
 	}
 }
 
@@ -392,7 +404,7 @@ function TabMenu({
 	report: (error: unknown) => void;
 }) {
 	const t = useT();
-	const single = (pane: "files" | "changes" | "side-task", icon: LucideIcon): MenuEntry => ({
+	const single = (pane: "files" | "changes" | "side-task" | "design", icon: LucideIcon): MenuEntry => ({
 		kind: "item",
 		icon,
 		label: t(PANE_INFO[pane].label),
@@ -426,12 +438,13 @@ function TabMenu({
 				single("files", Folder),
 				single("changes", GitCompare),
 				single("side-task", MessageCircleQuestion),
+				single("design", Palette),
 			]}
 		/>
 	);
 }
 
-function TabBody({ tab, ...props }: PaneProps & { tab: PanelTab }) {
+function TabBody({ tab, cover, ...props }: PaneProps & { tab: PanelTab; cover: PanelCover | null }) {
 	const { snapshot } = props;
 	switch (tab.kind) {
 		case "terminal": {
@@ -452,6 +465,8 @@ function TabBody({ tab, ...props }: PaneProps & { tab: PanelTab }) {
 			return <ChangesPane {...props} />;
 		case "side-task":
 			return <SideTaskPane {...props} />;
+		case "design":
+			return <DesignPane {...props} cover={cover} />;
 	}
 }
 

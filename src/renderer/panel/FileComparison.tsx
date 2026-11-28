@@ -2,7 +2,7 @@
 // repository path; historical turn snapshots only offer review comments.
 import { ArrowLeft, ChevronDown, FilePenLine, List } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { type DiffHunk, inWorkingTree } from "../../shared/changes.ts";
+import { type DiffComment, type DiffHunk, inWorkingTree } from "../../shared/changes.ts";
 import type { FileComparison as Comparison, ComparisonView } from "../../shared/files.ts";
 import { RevertDialog, type RevertTarget } from "../dialogs/RevertDialog.tsx";
 import { useT } from "../i18n.tsx";
@@ -202,7 +202,9 @@ export function FileComparison({
 						scope={scope}
 						file={view.file}
 						diff={view.diff}
-						comments={snapshot.comments.filter((comment) => comment.path === view.file.path)}
+						comments={snapshot.comments.filter(
+							(comment): comment is DiffComment => comment.kind === "diff" && comment.path === view.file.path,
+						)}
 						busy={busy}
 						host={host}
 						onHunk={hunkAction}

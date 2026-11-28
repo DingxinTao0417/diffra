@@ -1,7 +1,8 @@
 // "Undo this turn", said before anything is written: the files that go back to how they were before the turn, those
 // that cannot and why, and what is not tracked at all (the turn's shell commands). The SDK restores a turn's files
 // together or not at all, so one file that cannot be restored means none is, and the dialog then offers only Close.
-// A file changed on disk since the turn is found only when the undo tries; the dialog then says which.
+// A file changed on disk since the turn is found only when the undo tries; the dialog then says which. The turn's
+// designs go back with it, unless a later turn changed one of them.
 import { useEffect, useState } from "react";
 import type { UndoPreview, UndoRefusal, UndoResult } from "../../shared/ipc.ts";
 import type { StringKey } from "../../shared/strings.ts";
@@ -24,6 +25,7 @@ const REFUSALS: Record<UndoRefusal, StringKey> = {
 	"later-turn": "turn.refused.laterTurn",
 	"changed-on-disk": "turn.refused.changedOnDisk",
 	"not-undoable": "turn.refused.notUndoable",
+	"design-later-turn": "turn.refused.designLaterTurn",
 };
 const PREVIEW_REFUSALS: Record<Exclude<UndoPreview["refusal"], null>, StringKey> = {
 	blocked: "undo.nothingBlocked",
@@ -73,6 +75,8 @@ export function UndoDialog({ sessionId, turnId, onClose }: { sessionId: string; 
 	const preview = state.kind === "loading" || state.kind === "failed" ? null : state.preview;
 	const restorable = preview?.files.filter((file) => file.blocked === null) ?? [];
 	const blocked = preview?.files.filter((file) => file.blocked !== null) ?? [];
+	const designs = preview?.designs.filter((design) => !design.blocked) ?? [];
+	const blockedDesigns = preview?.designs.filter((design) => design.blocked) ?? [];
 	const canUndo = preview?.refusal === null && state.kind !== "refused";
 	return (
 		<Dialog
@@ -121,6 +125,27 @@ export function UndoDialog({ sessionId, turnId, onClose }: { sessionId: string; 
 						</div>
 					))}
 					{canUndo && <p className="xs faint">{t("undo.diskNote")}</p>}
+				</section>
+			)}
+			{designs.length > 0 && (
+				<section className="undo-sec">
+					<h3 className="undo-h">{t(canUndo ? "undo.willRestoreDesigns" : "undo.wouldRestoreDesigns")}</h3>
+					{designs.map((design) => (
+						<div key={design.name} className="undo-file">
+							<span className="mono grow ell">{design.name}</span>
+						</div>
+					))}
+				</section>
+			)}
+			{blockedDesigns.length > 0 && (
+				<section className="undo-sec">
+					<h3 className="undo-h">{t("undo.cannotRestoreDesigns")}</h3>
+					{blockedDesigns.map((design) => (
+						<div key={design.name} className="undo-file">
+							<span className="mono grow ell">{design.name}</span>
+							<span className="xs warn">{t("undo.laterTurn")}</span>
+						</div>
+					))}
 				</section>
 			)}
 			{blocked.length > 0 && (

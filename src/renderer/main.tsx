@@ -14,6 +14,7 @@ import "./styles/models.css";
 import "./styles/decisions.css";
 import "./styles/panel.css";
 import "./styles/changes.css";
+import "./styles/design.css";
 import "./styles/files.css";
 import "./styles/tools.css";
 import "./styles/support.css";

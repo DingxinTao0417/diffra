@@ -98,8 +98,9 @@ export function SessionView({
 		opening.current = false;
 	}, [overview]);
 	const overviewButton = useRef<HTMLButtonElement>(null);
-	// Whether the docked panel covers the conversation: this window's choice, until the panel hides.
-	const [covered, setCovered] = useState(false);
+	// Whether the docked panel covers the conversation (Maximize), or all of it but a column for the conversation (the
+	// Design tab's Expand): this window's choice, until the panel hides.
+	const [covered, setCovered] = useState<"full" | "side" | null>(null);
 	const movedTo = snapshot?.movedTo ?? null;
 	const sessionId = summary.id;
 	const detail = settings?.transcriptDetail ?? "normal";
@@ -247,10 +248,15 @@ export function SessionView({
 	const agent = agentId === null ? undefined : items.find((item) => item.kind === "agent" && item.id === agentId);
 	const panel = snapshot?.panel;
 	const docked = panel?.shown === true && !panel.poppedOut;
-	const cover: PanelCover = { on: covered && docked, set: setCovered };
+	const cover: PanelCover = {
+		on: covered === "full" && docked,
+		set: (on) => setCovered(on ? "full" : null),
+		side: covered === "side" && docked,
+		setSide: (on) => setCovered(on ? "side" : null),
+	};
 	// A panel that hid or popped out comes back next to the conversation.
 	useEffect(() => {
-		if (!docked) setCovered(false);
+		if (!docked) setCovered(null);
 	}, [docked]);
 	const title = summary.title ?? t("session.untitled");
 	const open = (work: Promise<unknown>) => {
@@ -356,7 +362,9 @@ export function SessionView({
 				<div className="session-body">
 					<div
 						ref={mainRef}
-						className={["session-main", overview && "ov-open", cover.on && "covered"].filter(Boolean).join(" ")}
+						className={["session-main", overview && "ov-open", cover.on && "covered", cover.side && "side"]
+							.filter(Boolean)
+							.join(" ")}
 					>
 						{tree ? (
 							<TreeView sessionId={sessionId} onLeave={backFromTree} />

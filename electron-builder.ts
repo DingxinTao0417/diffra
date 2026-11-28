@@ -44,6 +44,8 @@ const config: Configuration = {
 	// spawn-helper) from disk, which an asar archive is not. The agent core's bundled skills run scripts with other
 	// programs (Python), which cannot read the asar either (src/main/bundled-skills.ts).
 	asarUnpack: ["node_modules/node-pty/**", "node_modules/@diffra-ai/cli/dist/extensions/skills/bundled/**"],
+	// The design skill and content (src/main/design-resources.ts), read from disk as the skills are.
+	extraResources: [{ from: "resources/design", to: "design" }],
 	// The prebuilds load in Electron as they are; a rebuild would fetch Electron's headers and compile node-pty.
 	npmRebuild: false,
 	electronDist,

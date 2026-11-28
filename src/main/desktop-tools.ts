@@ -54,6 +54,7 @@ const PANE_TEXT: Record<AgentPane, string> = {
 	terminal: "Terminal (the session's terminal tabs; terminal_run shows it by itself)",
 	browser: "Browser (the session's browser tabs; browser_open shows it by itself)",
 	files: "Files (the session's folder and a read-only view of one file; give path, and line to point at a line)",
+	design: "Design (the canvas of the session's designs; design_write and design_edit show it by themselves)",
 };
 
 /** The desktop's own tools for every session. */

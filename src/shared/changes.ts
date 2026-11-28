@@ -1,7 +1,9 @@
 // What the Changes pane shows of the repository a session works in: the scopes it compares, the changed files
 // and their hunks, where the repository stands (branch, where a push goes, conflicts), what a commit, a push or
 // a pull request did or why it failed, the branch's pull request with its checks, and the review comments the
-// user leaves on lines before sending them to Diffra as one message.
+// user leaves on lines (and on designs' elements) before sending them to Diffra as one message.
+import type { Viewport } from "./design.ts";
+import type { ImageRef } from "./session.ts";
 
 /** What the pane compares; `commit` is one commit by its full hash. */
 export type ChangeScope =
@@ -152,16 +154,39 @@ export const MERGE_METHODS = ["squash", "merge", "rebase"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
 /**
- * A comment the user left on lines of a diff for Diffra. `side` says whether the lines are numbered in the new
- * file (added and unchanged lines) or the old one (removed lines); `code` is what the lines said.
+ * A comment the user left for Diffra: on lines of a diff, or on an element of a design (design §8, Designs).
+ *
+ * On a diff, `side` says whether the lines are numbered in the new file (added and unchanged lines) or the old one
+ * (removed lines), and `code` is what the lines said. On a design, `board` is the artboard the element was picked
+ * in, `selector` and `html` (cut to 2,000 characters) name the element, and `images` are the ImageStore ids of the
+ * images the user added (at most 4).
  */
-export interface ReviewComment {
-	id: string;
-	path: string;
-	side: "old" | "new";
-	start: number;
-	end: number;
-	text: string;
-	code: string[];
-	sent: boolean;
-}
+export type ReviewComment =
+	| {
+			kind: "diff";
+			id: string;
+			path: string;
+			side: "old" | "new";
+			start: number;
+			end: number;
+			text: string;
+			code: string[];
+			sent: boolean;
+	  }
+	| {
+			kind: "design";
+			id: string;
+			design: string;
+			board: { kind: "viewport"; viewport: Viewport } | { kind: "slide"; slide: number };
+			selector: string;
+			html: string;
+			text: string;
+			images: ImageRef[];
+			sent: boolean;
+	  };
+
+/** A comment on lines of a diff. */
+export type DiffComment = Extract<ReviewComment, { kind: "diff" }>;
+
+/** The most images one design comment carries. */
+export const COMMENT_IMAGE_LIMIT = 4;

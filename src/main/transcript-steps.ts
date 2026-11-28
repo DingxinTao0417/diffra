@@ -26,6 +26,12 @@ import {
 	BROWSER_UPLOAD_TOOL_NAME,
 	BROWSER_WAIT_TOOL_NAME,
 } from "./browser-tools.ts";
+import {
+	DESIGN_EDIT_TOOL_NAME,
+	DESIGN_READ_TOOL_NAME,
+	DESIGN_SCREENSHOT_TOOL_NAME,
+	DESIGN_WRITE_TOOL_NAME,
+} from "./designs.ts";
 import { TERMINAL_READ_LINES, TERMINAL_READ_TOOL_NAME, TERMINAL_RUN_TOOL_NAME } from "./desktop-tools.ts";
 import { samePath } from "./paths.ts";
 
@@ -81,6 +87,19 @@ export function startStep(name: string, args: unknown, cwd: string): ToolStep {
 				lines: typeof lines === "number" ? lines : TERMINAL_READ_LINES,
 			};
 		}
+		case DESIGN_WRITE_TOOL_NAME:
+			return { kind: "design", action: "write", name: value("name"), resource: null };
+		case DESIGN_EDIT_TOOL_NAME:
+			return { kind: "design", action: "edit", name: value("name"), resource: null };
+		case DESIGN_READ_TOOL_NAME:
+			return {
+				kind: "design",
+				action: "read",
+				name: value("name"),
+				resource: stringField(args, "resource") ?? null,
+			};
+		case DESIGN_SCREENSHOT_TOOL_NAME:
+			return { kind: "design", action: "screenshot", name: value("name"), resource: null };
 		case TERMINAL_RUN_TOOL_NAME:
 			return { kind: "terminal-run", tab: stringField(args, "tab") ?? null, command: value("command") };
 		case BROWSER_OPEN_TOOL_NAME: {

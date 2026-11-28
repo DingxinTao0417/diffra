@@ -1,9 +1,10 @@
 // The panes of a session's right panel: every kind in the order the ＋ menu lists them, which of them this
 // version builds, which Diffra opens itself with its `show_pane` tool, the tabs of the panel's one strip (every
-// terminal, browser page and open file is a tab of its own, next to the single Files, Changes and Side task tabs),
+// terminal, browser page and open file is a tab of its own, next to the single Files, Changes, Design and Side task
+// tabs),
 // and the panel's state that main keeps per session.
 
-export const PANES = ["changes", "terminal", "browser", "files", "side-task"] as const;
+export const PANES = ["changes", "terminal", "browser", "files", "design", "side-task"] as const;
 export type PaneKind = (typeof PANES)[number];
 
 /** Panes that open: all of them. */
@@ -12,12 +13,19 @@ export const BUILT_PANES = [
 	"terminal",
 	"browser",
 	"files",
+	"design",
 	"side-task",
 ] as const satisfies readonly PaneKind[];
 export type BuiltPane = (typeof BUILT_PANES)[number];
 
 /** Panes Diffra can open itself. */
-export const AGENT_PANES = ["changes", "terminal", "browser", "files"] as const satisfies readonly BuiltPane[];
+export const AGENT_PANES = [
+	"changes",
+	"terminal",
+	"browser",
+	"files",
+	"design",
+] as const satisfies readonly BuiltPane[];
 export type AgentPane = (typeof AGENT_PANES)[number];
 
 /** A panel is never narrower than this, in pixels. */
@@ -35,6 +43,7 @@ export type PanelTab =
 	| { kind: "files" }
 	| { kind: "file"; path: string }
 	| { kind: "changes" }
+	| { kind: "design" }
 	| { kind: "side-task" };
 
 /** What tells a tab from every other tab of a panel. */

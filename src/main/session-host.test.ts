@@ -710,11 +710,13 @@ describe("SessionHost turns, compaction and messages", () => {
 
 		expect(host.undoPreview(id, first.turnId)).toEqual({
 			files: [{ path: "hello.txt", kind: "modified", blocked: "later-turn" }],
+			designs: [],
 			commands: [],
 			refusal: "blocked",
 		});
 		expect(host.undoPreview(id, second.turnId)).toEqual({
 			files: [{ path: "hello.txt", kind: "modified", blocked: null }],
+			designs: [],
 			commands: [],
 			refusal: null,
 		});
@@ -1715,11 +1717,140 @@ describe("SessionHost changes", () => {
 		expect(view.current().items).toHaveLength(items);
 	});
 
+	// A 1×1 PNG, as the SDK decodes images before the model sees them.
+	const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+	it("replays designs the tools wrote, opens the Design tab, undoes a turn's designs and sends comments with images", async () => {
+		const deck = "<section data-slide><h1>One</h1></section>";
+		const { host } = start([
+			() =>
+				fauxAssistantMessage(
+					[
+						fauxToolCall("design_write", { name: "pitch", title: "Pitch", kind: "deck", html: deck }),
+						fauxToolCall("design_edit", { name: "pitch", edits: [{ oldText: "One", newText: "Uno" }] }),
+						fauxToolCall("design_edit", { name: "pitch", edits: [{ oldText: "missing", newText: "x" }] }),
+					],
+					{ stopReason: "toolUse" },
+				),
+			() => fauxAssistantMessage("Drew it."),
+			() => fauxAssistantMessage([fauxToolCall("design_read", { name: "pitch" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage("Read it."),
+			() => fauxAssistantMessage("Will do."),
+		]);
+		const id = await host.create(workspace.id, workspace.folder);
+		const view = watch(host, id);
+		host.prompt(id, "make a deck");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Drew it." }), {
+			timeout: 10_000,
+		});
+		const designs = view.current().designs;
+		expect(designs.designs).toEqual([
+			expect.objectContaining({ name: "pitch", kind: "deck", slides: 1, viewports: [] }),
+		]);
+		expect(host.design(id, "pitch").html).toBe("<section data-slide><h1>Uno</h1></section>");
+		expect(view.current().panel.tabs).toContainEqual({ kind: "design" });
+		expect(designs.token).not.toBe("");
+		expect(host.designSession(designs.token)?.designs.get("pitch")?.title).toBe("Pitch");
+		expect(host.designSession("other")).toBeUndefined();
+		const turnId = designs.undoTurn ?? "";
+		expect(host.undoPreview(id, turnId)).toMatchObject({ files: [], designs: [{ name: "pitch", blocked: false }] });
+
+		host.prompt(id, "read it");
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Read it." }), {
+			timeout: 10_000,
+		});
+		expect(await host.undoTurn(id, turnId)).toEqual({ kind: "undone" });
+		expect(view.current().designs.designs).toEqual([]);
+		expect(view.current().designs.undoTurn).toBeNull();
+		expect(await host.undoTurn(id, turnId)).toMatchObject({ kind: "refused", reason: "already-undone" });
+
+		// A design comment needs a design and an artboard it has.
+		host.putDesigns(
+			id,
+			[{ name: "home", title: "Home", kind: "prototype", html: "<h1>x</h1>", viewports: ["phone"] }],
+			{},
+			"in",
+		);
+		const comment = {
+			design: "home",
+			board: { kind: "viewport" as const, viewport: "phone" as const },
+			selector: "h1",
+			html: "<h1>x</h1>",
+			text: "Bigger.",
+			images: [{ mimeType: "image/png" as const, data: PIXEL }],
+		};
+		expect(() => host.addDesignComment(id, { ...comment, board: { kind: "viewport", viewport: "desktop" } })).toThrow(
+			"no artboard",
+		);
+		host.addDesignComment(id, comment);
+		const saved = view.current().comments[0];
+		expect(saved).toMatchObject({ kind: "design", design: "home", selector: "h1", sent: false });
+		const imageId = saved?.kind === "design" ? (saved.images[0]?.id ?? "") : "";
+		expect(host.image(id, imageId).data).toBe(PIXEL);
+		host.sendComments(id);
+		await vi.waitFor(() => expect(shown(view.current()).at(-1)).toMatchObject({ text: "Will do." }), {
+			timeout: 10_000,
+		});
+		const sent = shown(view.current()).findLast((item) => item.kind === "user");
+		expect(sent).toMatchObject({ text: expect.stringContaining("Design home (phone), element `h1`") });
+		expect(sent?.kind === "user" && sent.images).toHaveLength(1);
+		expect(view.events.reduce(applySessionEvent, view.initial)).toEqual(view.current());
+	});
+
+	it("gives a run's designs to the turn that started it, not to a steering or follow-up message", async () => {
+		const write = (name: string) =>
+			fauxToolCall("design_write", { name, title: name, kind: "prototype", html: "<h1>x</h1>" });
+		const answers = () => [
+			() => fauxAssistantMessage(SLOW),
+			() => fauxAssistantMessage([write("home")], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([write("about")], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage("Drew both."),
+		];
+		for (const queued of ["steer", "followUp"] as const) {
+			const { host } = start(answers(), [], fauxProvider({ tokensPerSecond: 60 }));
+			const id = await host.create(workspace.id, workspace.folder);
+			const view = watch(host, id);
+			host.prompt(id, "start");
+			await vi.waitFor(() => expect(host.list()[0]?.state).toBe("running"), { timeout: 10_000 });
+			if (queued === "steer") host.prompt(id, "now");
+			else host.followUp(id, "later");
+			await vi.waitFor(() => expect(host.list()[0]?.state).toBe("idle"), { timeout: 20_000 });
+			// Both tools' results name the message that started the run: the same turn for both designs, and not the
+			// message queued in between.
+			const branch = host.agentSession(id).sessionManager.getBranch();
+			const started = branch.find((entry) => entry.type === "message" && entry.message.role === "user");
+			const queuedEntry = branch.find(
+				(entry) =>
+					entry.type === "message" &&
+					entry.message.role === "user" &&
+					JSON.stringify(entry.message.content).includes(queued === "steer" ? "now" : "later"),
+			);
+			const turns = branch.flatMap((entry) => {
+				if (entry.type !== "message" || entry.message.role !== "toolResult") return [];
+				const details: unknown = entry.message.details;
+				const turnId =
+					typeof details === "object" && details !== null
+						? new Map(Object.entries(details)).get("turnId")
+						: undefined;
+				return entry.message.toolName === "design_write" && typeof turnId === "string" ? [turnId] : [];
+			});
+			expect(turns).toEqual([started?.id, started?.id]);
+			expect(queuedEntry?.id).not.toBe(started?.id);
+			expect(view.current().designs.designs.map((design) => design.name)).toEqual(["home", "about"]);
+			const turnId = view.current().designs.undoTurn ?? "";
+			expect(turnId).toBe(started?.id);
+			expect(await host.undoTurn(id, turnId)).toEqual({ kind: "undone" });
+			expect(view.current().designs.designs).toEqual([]);
+			await host.close(id);
+		}
+	}, 40_000);
+
 	it("keeps review comments with the session and sends the unsent ones as one message", async () => {
 		const { host } = start(Array.from({ length: 4 }, () => fauxAssistantMessage("Will do.")));
 		const id = await host.create(workspace.id, workspace.folder);
 		const view = watch(host, id);
 		const comment = (path: string, line: number, said: string) => ({
+			kind: "diff" as const,
 			path,
 			side: "new" as const,
 			start: line,
@@ -1732,7 +1863,7 @@ describe("SessionHost changes", () => {
 		host.addComment(id, comment("theme.ts", 4, "Drop this."));
 		const third = view.current().comments[2]?.id ?? "";
 		host.removeComment(id, third);
-		expect(view.current().comments.map((saved) => [saved.end, saved.sent])).toEqual([
+		expect(view.current().comments.map((saved) => [saved.kind === "diff" && saved.end, saved.sent])).toEqual([
 			[22, false],
 			[23, false],
 		]);

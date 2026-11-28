@@ -14,6 +14,7 @@
 // loops (`/loop`) go through what the SDK and the CLI's extensions offer hosts. A session in a workspace on an SSH
 // server runs its tools, terminal tabs, Files and Changes there (remote-session.ts, remote-tools.ts),
 // untrusted for project resources, with that folder's context files.
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -29,6 +30,7 @@ import {
 	type InlineExtension,
 	initTheme,
 	ModelRuntime,
+	type SessionEntry,
 	SessionManager,
 	SettingsManager,
 } from "@diffra-ai/cli";
@@ -36,6 +38,14 @@ import { goalWorks, type SessionActivity } from "../shared/app-shell.ts";
 import type { BrowserState } from "../shared/browser.ts";
 import type { ChangeScope, ReviewComment } from "../shared/changes.ts";
 import type { ApprovalMode, ApprovalState, ApprovalTier, Decision, StartApproval } from "../shared/decisions.ts";
+import {
+	type Artboard,
+	type ArtboardPlace,
+	artboardKey,
+	artboardsOf,
+	type DesignsState,
+	type DesignTheme,
+} from "../shared/design.ts";
 import type { ExtensionIssue } from "../shared/extensions.ts";
 import type { FileComparison, FilesState, FileTarget, LineRange } from "../shared/files.ts";
 import {
@@ -66,6 +76,7 @@ import { type AgentPane, activeTab, type BuiltPane, type PanelState, type PanelT
 import {
 	applySessionEvent,
 	COMMAND_OUTPUT_LIMIT,
+	type ImageRef,
 	itemKey,
 	type NoticeLevel,
 	type SessionEvent,
@@ -79,13 +90,25 @@ import type { BrowserService, BrowserSessionContext } from "./browser-service.ts
 import { draftCommitMessage } from "./commit-message.ts";
 import { DECISION_ENTRY, type DecisionData } from "./decision-records.ts";
 import { DecisionQueue, type DecisionSpec } from "./decisions.ts";
+import { type DesignFolder, localDesignFolder, remoteDesignFolder } from "./design-folder.ts";
+import { designTools } from "./design-tools.ts";
+import {
+	DESIGN_LAYOUT_ENTRY,
+	DESIGN_SNAPSHOT_ENTRY,
+	DESIGN_UNDO_ENTRY,
+	type Design,
+	type DesignReplay,
+	DesignStore,
+	summarize,
+	undoBlockers,
+} from "./designs.ts";
 import { desktopTools } from "./desktop-tools.ts";
 import { DevServers } from "./dev-servers.ts";
 import { EDITOR_TARGET_VARIABLE, type EditorLaunch, editorShellLine } from "./editor.ts";
 import { FileIndex } from "./file-index.ts";
 import { FileService, type SessionFiles } from "./file-service.ts";
 import { type ChangeForMessage, GitService, type TreeStatus } from "./git-service.ts";
-import { type ImageData, ImageStore } from "./image-store.ts";
+import { type ImageData, ImageStore, imageBytes } from "./image-store.ts";
 import { machineGitFiles, machineToolRunner } from "./machine-tools.ts";
 import { describeModel, refreshCatalogs } from "./model-catalog.ts";
 import { ExtensionDisplays, summarizeCommand } from "./monitor.ts";
@@ -101,7 +124,7 @@ import {
 	remoteSpawn,
 } from "./remote-session.ts";
 import { remoteToolDefinitions } from "./remote-tools.ts";
-import { addComment, type NewComment, removeComment, reviewMessage } from "./review.ts";
+import { addComment, type NewComment, type NewDesignComment, removeComment, reviewMessage } from "./review.ts";
 import { firstLine } from "./session-catalog.ts";
 import { cacheWarmingState, measureEntries, sessionUsage } from "./session-details.ts";
 import { entryCopyText, readTree, treeFilter } from "./session-tree.ts";
@@ -125,6 +148,8 @@ export interface SessionHostOptions {
 	onChange: () => void;
 	/** A session's runtime now runs another session, which keeps the first one's panel. */
 	onMoved?: (from: string, to: string) => void;
+	/** A session closed and is forgotten. */
+	onClosed?: (id: string) => void;
 	/** A run ended while no window showed the session. */
 	onUnseenRun: (id: string) => void;
 	/** A run ended that the user did not stop, or a goal stopped working; the app tells the user unless they look. */
@@ -145,6 +170,13 @@ export interface SessionHostOptions {
 	ghSignIn?: string;
 	/** Makes a session's browser; the app's makes WebContentsViews. Sessions have no browser without it (unit tests). */
 	createBrowser?: (context: BrowserSessionContext) => BrowserService;
+	/**
+	 * Draws an artboard of a session's design as a PNG (base64), for `design_screenshot`; the app's draws in a hidden
+	 * window (design-render.ts). Unit tests leave it out: the tool fails.
+	 */
+	screenshotDesign?: (token: string, design: Design, board: Artboard, theme: DesignTheme) => Promise<string>;
+	/** A bundled design resource by its path, or the list of them for ""; unit tests leave it out. */
+	designResource?: (path: string) => Promise<string>;
 	/**
 	 * What the Files pane reads besides the folder: git's statuses (the app's git service) and name search (the app's
 	 * file index). Unit tests leave it out: no statuses, and a file index of their own.
@@ -200,6 +232,19 @@ export class SessionHost {
 				runInTerminal: (id, run, signal, onOutput) => this.require(id).runInTerminal(run, signal, onOutput),
 				showFile: (id, path, lines) => this.require(id).showFile(path, lines),
 				browser: (id) => this.browser(id),
+			}),
+			designTools({
+				designs: (id) => this.require(id).designs,
+				designChanged: (id) => this.require(id).designsChanged(true),
+				turnId: (id) => this.require(id).designTurnId(),
+				screenshot: (id, design, board, theme) => {
+					if (!options.screenshotDesign) throw new Error("This session cannot draw designs.");
+					return options.screenshotDesign(this.require(id).designToken, design, board, theme);
+				},
+				resource: (path) => {
+					if (!options.designResource) throw new Error("This session has no design resources.");
+					return options.designResource(path);
+				},
 			}),
 		];
 		// Extensions read ctx.ui.theme; the SDK's theme must exist before the first session binds.
@@ -370,16 +415,34 @@ export class SessionHost {
 		return this.sessions.get(id)?.loopsState() ?? null;
 	}
 
-	/** Restores the files a turn changed, unless the SDK refuses; paths come back relative to the session's folder. */
+	/**
+	 * Restores the files and the designs a turn changed, unless the SDK refuses or a later turn changed one of its
+	 * designs; paths come back relative to the session's folder. The designs are checked first, so a refusal changes
+	 * neither; they go back after the files, with a design-undo entry the replay skips the turn by.
+	 */
 	async undoTurn(id: string, turnId: string): Promise<UndoResult> {
 		const hosted = this.require(id);
-		// The SDK restores files on this machine's disk; a remote session records no turns to undo (v1).
-		if (hosted.remote) throw new Error("Undo works on this machine only.");
 		const session = hosted.session;
-		const result = await session.undoTurn(turnId);
-		if (result.kind === "undone") return { kind: "undone" };
-		const cwd = session.sessionManager.getCwd();
-		return { kind: "refused", reason: result.reason, paths: result.paths.map((path) => shortPath(path, cwd)) };
+		const replay = hosted.designs.current();
+		const designs = replay.turns.get(turnId)?.size ?? 0;
+		if (designs > 0) {
+			if (session.isStreaming) return { kind: "refused", reason: "running", paths: [] };
+			if (replay.undone.has(turnId)) return { kind: "refused", reason: "already-undone", paths: [] };
+			const blockers = undoBlockers(replay, turnId);
+			if (blockers.length > 0) return { kind: "refused", reason: "design-later-turn", paths: blockers };
+		}
+		const files = session.getTurnFileChanges().some((turn) => turn.turnId === turnId);
+		if (files || designs === 0) {
+			// The SDK restores files on this machine's disk; a remote session records no turns to undo (v1).
+			if (hosted.remote) throw new Error("Undo works on this machine only.");
+			const result = await session.undoTurn(turnId);
+			if (result.kind === "refused") {
+				const cwd = session.sessionManager.getCwd();
+				return { kind: "refused", reason: result.reason, paths: result.paths.map((path) => shortPath(path, cwd)) };
+			}
+		}
+		if (designs > 0) hosted.undoDesigns(turnId);
+		return { kind: "undone" };
 	}
 
 	/**
@@ -387,19 +450,21 @@ export class SessionHost {
 	 * as far as the SDK tells before anything is written.
 	 */
 	undoPreview(id: string, turnId: string): UndoPreview {
-		const session = this.require(id).session;
+		const hosted = this.require(id);
+		const session = hosted.session;
 		return undoPreview(
 			session.getTurnFileChanges(),
 			turnId,
 			session.sessionManager.getBranch(),
 			session.sessionManager.getCwd(),
 			session.isStreaming,
+			hosted.designs.current(),
 		);
 	}
 
-	/** An image of a session's conversation, by the id its item carries. */
+	/** An image of a session's conversation, or of a design comment, by the id its item or comment carries. */
 	image(id: string, imageId: string): ImageData {
-		const image = this.require(id).images.get(imageId);
+		const image = this.require(id).image(imageId);
 		if (!image) throw new Error(this.options.t("image.gone"));
 		return image;
 	}
@@ -464,20 +529,50 @@ export class SessionHost {
 		this.require(id).changeComments((comments) => addComment(comments, comment));
 	}
 
+	/**
+	 * Adds a comment on an element of a design's artboard, with up to 4 images, which the session keeps until the
+	 * runtime moves to another session.
+	 */
+	addDesignComment(id: string, comment: NewDesignComment): void {
+		const hosted = this.require(id);
+		const design = hosted.designs.get(comment.design);
+		if (!design) throw new Error(`There is no design ${comment.design}.`);
+		const board: Artboard =
+			comment.board.kind === "viewport"
+				? { kind: "viewport", design: design.name, viewport: comment.board.viewport }
+				: { kind: "slide", design: design.name, slide: comment.board.slide };
+		if (!artboardsOf(summarize(design)).some((known) => artboardKey(known) === artboardKey(board))) {
+			throw new Error(`${design.name} has no artboard ${artboardKey(board)}.`);
+		}
+		const images = comment.images.map((image) => hosted.keepCommentImage(image));
+		hosted.changeComments((comments) =>
+			addComment(comments, {
+				kind: "design",
+				design: design.name,
+				board: comment.board,
+				selector: comment.selector,
+				html: comment.html,
+				text: comment.text,
+				images,
+			}),
+		);
+	}
+
 	/** Removes a review comment. */
 	removeComment(id: string, commentId: string): void {
 		this.require(id).changeComments((comments) => removeComment(comments, commentId));
 	}
 
 	/**
-	 * Sends the review comments not sent yet as one user message, after the run that goes on or right away, and
-	 * marks them sent.
+	 * Sends the review comments not sent yet as one user message (with the design comments' images, in order), after
+	 * the run that goes on or right away, and marks them sent.
 	 */
 	sendComments(id: string): void {
 		const hosted = this.require(id);
 		const unsent = hosted.reviewComments().filter((comment) => !comment.sent);
 		if (unsent.length === 0) throw new Error("There are no comments to send.");
-		hosted.send(reviewMessage(unsent, this.options.t), [], "followUp");
+		const images = unsent.flatMap((comment) => (comment.kind === "design" ? comment.images : []));
+		hosted.send(reviewMessage(unsent, this.options.t), hosted.commentAttachments(images), "followUp");
 		hosted.changeComments((comments) => comments.map((comment) => ({ ...comment, sent: true })));
 	}
 
@@ -684,6 +779,59 @@ export class SessionHost {
 	/** The HTML of a visual card, by the session and the card's id; undefined when either is not open. */
 	visualHtml(id: string, itemId: string): string | undefined {
 		return this.sessions.get(id)?.visualHtml(itemId);
+	}
+
+	/** A visual card's title and HTML, for Put on canvas; undefined when it is gone. */
+	visual(id: string, itemId: string): { title: string; html: string } | undefined {
+		return this.require(id).visual(itemId);
+	}
+
+	/**
+	 * The open session whose designs' addresses carry `token`, and its folder for the files they link; undefined
+	 * when no open session has it (trust boundary: any page can name a token).
+	 */
+	designSession(token: string): { designs: DesignStore; folder: DesignFolder } | undefined {
+		if (token === "") return undefined;
+		for (const hosted of this.sessions.values()) {
+			if (hosted.designToken === token) return { designs: hosted.designs, folder: hosted.designFolder };
+		}
+		return undefined;
+	}
+
+	/** A session's design with its HTML, for export and Save to project. */
+	design(id: string, name: string): Design {
+		const design = this.require(id).designs.get(name);
+		if (!design) throw new Error(`There is no design ${name}.`);
+		return design;
+	}
+
+	/** Every design of a session with its HTML, and the artboards' places, for Save to project. */
+	allDesigns(id: string): { designs: Design[]; places: Record<string, ArtboardPlace> } {
+		const { designs, places } = this.require(id).designs.current();
+		return { designs, places };
+	}
+
+	/** The token of a session's designs' addresses, for drawing them. */
+	designToken(id: string): string {
+		return this.require(id).designToken;
+	}
+
+	/** A session's folder as designs read and write it. */
+	designFolder(id: string): DesignFolder {
+		return this.require(id).designFolder;
+	}
+
+	/** The user dragged artboards, or Arrange dropped places (null): writes a layout entry. */
+	placeArtboards(id: string, places: Record<string, ArtboardPlace | null>): void {
+		this.require(id).placeArtboards(places);
+	}
+
+	/**
+	 * Puts designs on a session's canvas at once (Import canvas…, Put on canvas): a snapshot entry, and a message
+	 * that tells the agent which designs came in, for its next turn.
+	 */
+	putDesigns(id: string, designs: Design[], places: Record<string, ArtboardPlace>, note: string): void {
+		this.require(id).putDesigns(designs, places, note);
 	}
 
 	/** The file a plan was saved to, by the plan's id (the call that presented it), as its approval named it. */
@@ -901,6 +1049,7 @@ export class SessionHost {
 		const session = this.sessions.get(id);
 		if (!session) return;
 		this.sessions.delete(id);
+		this.options.onClosed?.(id);
 		await session.dispose();
 		this.options.onChange();
 	}
@@ -1080,8 +1229,18 @@ class HostedSession {
 	private fileSeq = 0;
 	// The panel stays with the runtime when it runs another session: it belongs to the windows that show it.
 	private panel: PanelState = newPanel();
-	// Review comments belong to the session: they go when the runtime moves to another one.
+	// Review comments belong to the session: they go when the runtime moves to another one, and so do the images of
+	// design comments, by the ids the comments carry.
 	private comments: ReviewComment[] = [];
+	private commentImages = new Map<string, ImageData>();
+	// The session's designs, replayed from its branch, and the token of their addresses; another session the runtime
+	// moves to gets its own of both.
+	designs: DesignStore;
+	designToken = newDesignToken();
+	readonly designFolder: DesignFolder;
+	// Where the run that goes on started: the entry the branch ended with when it began. A design made in the run
+	// belongs to the turn the SDK names by the message that started it, which is the first message entry after that.
+	private runStartedAfter: { entryId: string | null } | undefined;
 	private mapper: TranscriptMapper;
 	private snapshot: SessionSnapshot;
 	private title: string | null;
@@ -1122,6 +1281,10 @@ class HostedSession {
 		this.id = runtime.session.sessionId;
 		this.images = this.createImages();
 		this.mapper = this.createMapper();
+		this.designs = this.createDesigns();
+		this.designFolder = remote
+			? remoteDesignFolder(remote.machine, remote.paths.remoteCwd)
+			: localDesignFolder(() => this.session.sessionManager.getCwd());
 		this.subagents = new SubagentLogs(this.id, this.shownCwd());
 		this.decisions = new DecisionQueue((change) => {
 			this.publish(change);
@@ -1490,10 +1653,105 @@ class HostedSession {
 		return this.comments;
 	}
 
-	/** Changes the review comments and tells windows. */
+	/** An image of the conversation, or of a design comment. */
+	image(imageId: string): ImageData | undefined {
+		return this.commentImages.get(imageId) ?? this.images.get(imageId);
+	}
+
+	/** Keeps an image a design comment carries; returns what the comment says of it. */
+	keepCommentImage(image: ImageAttachment): ImageRef {
+		const id = `c:${randomBytes(9).toString("hex")}`;
+		this.commentImages.set(id, image);
+		return { id, mimeType: image.mimeType, bytes: imageBytes(image.data) };
+	}
+
+	/** The images of design comments, as a message attaches them. */
+	commentAttachments(images: ImageRef[]): ImageAttachment[] {
+		return images.flatMap((ref) => {
+			const image = this.commentImages.get(ref.id);
+			return image ? [{ mimeType: ref.mimeType as ImageAttachment["mimeType"], data: image.data }] : [];
+		});
+	}
+
+	/** Changes the review comments and tells windows; a removed design comment's images go with it. */
 	changeComments(change: (comments: ReviewComment[]) => ReviewComment[]): void {
 		this.comments = change(this.comments);
+		const kept = new Set(
+			this.comments.flatMap((comment) => (comment.kind === "design" ? comment.images.map((ref) => ref.id) : [])),
+		);
+		for (const id of this.commentImages.keys()) if (!kept.has(id)) this.commentImages.delete(id);
 		this.publish({ kind: "comments", comments: this.comments });
+	}
+
+	/**
+	 * The entry id of the message that started the run that goes on, which the SDK names a turn by (turn-files.ts); a
+	 * design tool puts it in its result, so replaying the branch gives the designs to the same turn as the files.
+	 */
+	designTurnId(): string | undefined {
+		if (!this.runStartedAfter) return undefined;
+		const branch = this.session.sessionManager.getBranch();
+		const after = this.runStartedAfter.entryId;
+		const at = after === null ? -1 : branch.findIndex((entry) => entry.id === after);
+		if (at === -1 && after !== null) return undefined;
+		return branch.slice(at + 1).find(startedRun)?.id;
+	}
+
+	/**
+	 * Tells windows the designs when what they know of them changed; `byTool` says a design tool changed them, which
+	 * opens the Design tab as `show_pane` does.
+	 */
+	designsChanged(byTool: boolean): void {
+		const designs = this.designsState();
+		if (JSON.stringify(designs) !== JSON.stringify(this.snapshot.designs)) this.publish({ kind: "designs", designs });
+		if (byTool) this.showPane("design");
+	}
+
+	/** Writes artboards' places (null drops one) as a layout entry. */
+	placeArtboards(places: Record<string, ArtboardPlace | null>): void {
+		this.appendEntry(DESIGN_LAYOUT_ENTRY, { places });
+		this.designsChanged(false);
+	}
+
+	/** Puts designs on the canvas at once, and tells the agent with a message for its next turn. */
+	putDesigns(designs: Design[], places: Record<string, ArtboardPlace>, note: string): void {
+		this.appendEntry(DESIGN_SNAPSHOT_ENTRY, { designs });
+		if (Object.keys(places).length > 0) this.appendEntry(DESIGN_LAYOUT_ENTRY, { places });
+		this.session
+			.sendCustomMessage(
+				{ customType: DESIGN_SNAPSHOT_ENTRY, content: note, display: false, details: undefined },
+				{ deliverAs: "nextTurn" },
+			)
+			.catch((error: unknown) => console.error(`Session ${this.id} could not tell the agent of designs`, error));
+		this.designsChanged(false);
+		this.changePanel((panel) => openTab(panel, { kind: "design" }));
+	}
+
+	/** Takes a turn's designs back: a design-undo entry, which the replay skips the turn by. */
+	undoDesigns(turnId: string): void {
+		this.appendEntry(DESIGN_UNDO_ENTRY, { turnId });
+		this.designsChanged(false);
+	}
+
+	// Appends an entry of the desktop's own to the branch, as the SDK's entries are announced.
+	private appendEntry(customType: string, data: unknown): void {
+		this.session.sessionManager.appendCustomEntry(customType, data);
+	}
+
+	private createDesigns(): DesignStore {
+		return new DesignStore(() => this.session.sessionManager.getBranch());
+	}
+
+	private designsState(): DesignsState {
+		const replay: DesignReplay = this.designs.current();
+		const order = [...replay.turns.keys()];
+		const undoTurn =
+			order.findLast((turn) => !replay.undone.has(turn) && (replay.turns.get(turn)?.size ?? 0) > 0) ?? null;
+		return {
+			designs: replay.designs.map(summarize),
+			places: replay.places,
+			token: this.designToken,
+			undoTurn,
+		};
 	}
 
 	/**
@@ -1526,6 +1784,13 @@ class HostedSession {
 	/** The HTML of a visual card in the conversation. */
 	visualHtml(itemId: string): string | undefined {
 		return this.mapper.visualHtml(itemId);
+	}
+
+	/** A visual card's title and HTML. */
+	visual(itemId: string): { title: string; html: string } | undefined {
+		const item = this.snapshot.items.find((each) => each.id === itemId);
+		const html = this.mapper.visualHtml(itemId);
+		return item?.kind === "visual" && html !== undefined ? { title: item.title, html } : undefined;
 	}
 
 	/** The file the SDK kept a step's whole output in. */
@@ -1783,6 +2048,9 @@ class HostedSession {
 			this.mapper = this.createMapper();
 			this.subagents = new SubagentLogs(id, this.shownCwd());
 			this.comments = [];
+			this.commentImages = new Map();
+			this.designs = this.createDesigns();
+			this.designToken = newDesignToken();
 			this.terminalOutputs = new Map();
 			this.filesChanges = undefined;
 			// The open files belonged to the session the runtime left; their tabs go with them.
@@ -1928,7 +2196,17 @@ class HostedSession {
 		}
 		// A mode change is an entry on the branch (approval-mode.ts in the SDK).
 		if (event.type === "entry_appended") this.publishApproval();
-		if (event.type === "agent_start") this.setRunState("running");
+		// A design tool's result reaching the branch, or the run's end, settles what its calls changed.
+		if (event.type === "agent_settled") this.designs.settled();
+		if ((event.type === "message_end" && event.message.role === "toolResult") || event.type === "agent_settled") {
+			this.designsChanged(false);
+		}
+		if (event.type === "agent_start") {
+			// The run's starting message is appended after this event; its turn is what designs made in the run belong to.
+			this.runStartedAfter = { entryId: this.session.sessionManager.getBranch().at(-1)?.id ?? null };
+			this.setRunState("running");
+		}
+		if (event.type === "agent_settled") this.runStartedAfter = undefined;
 		if (event.type === "agent_settled") {
 			this.browser?.runEnded();
 			this.setRunState(this.lastRunFailed() ? "failed" : "idle");
@@ -2005,6 +2283,7 @@ class HostedSession {
 			files: this.filesState,
 			goal: this.goal,
 			loops: this.loopsState(),
+			designs: this.designsState(),
 			sources: sourcesOf(items),
 		};
 	}
@@ -2098,6 +2377,11 @@ class HostedSession {
 	}
 }
 
+// The token of a session's designs' addresses: random, so a page of one session cannot guess another's.
+function newDesignToken(): string {
+	return randomBytes(18).toString("base64url");
+}
+
 // Handler errors and unsupported UI calls one session keeps for the issues list.
 const PROBLEM_LIMIT = 20;
 // The images of a session's conversation kept in memory, in base64 characters; older ones are read again when asked.
@@ -2131,4 +2415,10 @@ function unitTestFiles(): FilesSources {
 // The end of a background command's output, as much as the output view keeps.
 function outputTail(text: string): string {
 	return text.length > COMMAND_OUTPUT_LIMIT ? text.slice(-COMMAND_OUTPUT_LIMIT) : text;
+}
+
+// Whether an entry starts a run: a user message, or a custom message a loop or an extension started one with. The
+// SDK's run picks the first of these after where the run began, and names the turn by it.
+function startedRun(entry: SessionEntry): boolean {
+	return (entry.type === "message" && entry.message.role === "user") || entry.type === "custom_message";
 }

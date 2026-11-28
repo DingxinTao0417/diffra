@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CHANNEL_EVENT } from "../shared/channels.ts";
+import { NO_DESIGNS } from "../shared/design.ts";
 import type { WindowState } from "../shared/ipc.ts";
 import { Stream, type StreamTarget } from "./streams.ts";
 
@@ -138,6 +139,7 @@ describe("Stream", () => {
 			files: { open: [] },
 			goal: { kind: "none" as const },
 			loops: { kind: "off" as const, reason: "extension" as const },
+			designs: NO_DESIGNS,
 			sources: [],
 		};
 		const stream = new Stream("session", "s-1", () => snapshot);

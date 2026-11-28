@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall, type JsonObject } from "@diffra-ai/ai";
 import type { AgentSession, AgentSessionEvent, SessionEntry, TurnFileChanges } from "@diffra-ai/cli";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NO_DESIGNS } from "../shared/design.ts";
 import {
 	applySessionEvent,
 	type RunActivity,
@@ -40,6 +41,7 @@ const empty: SessionSnapshot = {
 	files: { open: [] },
 	goal: { kind: "none" },
 	loops: { kind: "off", reason: "extension" },
+	designs: NO_DESIGNS,
 	sources: [],
 };
 const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 0 });

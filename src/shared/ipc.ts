@@ -12,6 +12,7 @@ import {
 	type PullRequest,
 } from "./changes.ts";
 import { APPROVAL_MODES, APPROVAL_TIERS, type ApprovalMode } from "./decisions.ts";
+import { DESIGN_NAME_PATTERN, PICK_HTML_LIMIT, SLIDE_LIMIT, VIEWPORTS } from "./design.ts";
 import type { EditorsView } from "./editors.ts";
 import {
 	type ExtensionsView,
@@ -108,6 +109,18 @@ const McpScope = Type.Union([Type.Literal("global"), Type.Literal("project")]);
 /** The detail levels of the transcript: thinking hidden, thinking shown, or every step open. */
 export const TRANSCRIPT_DETAILS = ["normal", "thinking", "verbose"] as const;
 export type TranscriptDetail = (typeof TRANSCRIPT_DETAILS)[number];
+
+// A design's name, and an artboard of it: a prototype's viewport or a deck's slide.
+const DesignName = Type.String({ pattern: DESIGN_NAME_PATTERN });
+const DesignBoard = Type.Union([
+	Type.Object({ kind: Type.Literal("viewport"), viewport: Type.Enum([...VIEWPORTS]) }),
+	Type.Object({ kind: Type.Literal("slide"), slide: Type.Integer({ minimum: 1, maximum: SLIDE_LIMIT }) }),
+]);
+const DesignThemeSchema = Type.Union([Type.Literal("light"), Type.Literal("dark")]);
+// An artboard's key (`<design>/<viewport>` or `<design>/slide-<n>`) and a place on the canvas.
+const ArtboardKey = Type.String({ minLength: 3, maxLength: 200 });
+/** A place on the canvas, in canvas pixels (a design's manifest keeps places with the same bounds). */
+export const CanvasNumber = Type.Number({ minimum: -1_000_000, maximum: 1_000_000 });
 
 /** An image the composer attaches: base64 data in a format models read. */
 export const ImageAttachmentSchema = Type.Object({
@@ -237,6 +250,7 @@ const PanelTabSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("files") }),
 	Type.Object({ kind: Type.Literal("file"), path: FilePath }),
 	Type.Object({ kind: Type.Literal("changes") }),
+	Type.Object({ kind: Type.Literal("design") }),
 	Type.Object({ kind: Type.Literal("side-task") }),
 ]);
 const BrowserTabRef = Type.Object({ sessionId: Id, tabId: Id });
@@ -558,6 +572,54 @@ export const requestSchemas = {
 	"panel.popOut": SessionId,
 	/** Keeps the panel's width, for every session. */
 	"panel.setWidth": Type.Object({ width: Type.Integer({ minimum: MIN_PANE_WIDTH, maximum: MAX_PANE_WIDTH }) }),
+	/** The user dragged artboards (a place each), or Arrange dropped their places (null each). */
+	"design.place": Type.Object({
+		sessionId: Id,
+		places: Type.Record(ArtboardKey, Type.Union([Type.Object({ x: CanvasNumber, y: CanvasNumber }), Type.Null()])),
+	}),
+	/** A comment on an element picked in an artboard, with up to 4 images. */
+	"design.comment": Type.Object({
+		sessionId: Id,
+		comment: Type.Object({
+			design: DesignName,
+			board: DesignBoard,
+			selector: Type.String({ minLength: 1, maxLength: 500 }),
+			html: Type.String({ maxLength: PICK_HTML_LIMIT }),
+			text: Type.String({ minLength: 1, maxLength: 10_000 }),
+			images: Type.Array(ImageAttachmentSchema, { maxItems: 4 }),
+		}),
+	}),
+	/** An artboard's snapshot for the canvas, as a PNG `data:` URL, drawn at a quarter of its size. */
+	"design.snapshot": Type.Object({ sessionId: Id, design: DesignName, board: DesignBoard, theme: DesignThemeSchema }),
+	/** Shows a deck full screen in a window of its own, from a slide. */
+	"design.present": Type.Object({
+		sessionId: Id,
+		design: DesignName,
+		slide: Type.Integer({ minimum: 1, maximum: SLIDE_LIMIT }),
+		theme: DesignThemeSchema,
+	}),
+	/** Exports a design where the user picks: a PDF, a PNG of one artboard at twice its size, or one HTML file. */
+	"design.export": Type.Object({
+		sessionId: Id,
+		design: DesignName,
+		format: Type.Union([Type.Literal("pdf"), Type.Literal("png"), Type.Literal("html")]),
+		board: DesignBoard,
+		theme: DesignThemeSchema,
+	}),
+	/** Saves into the session's folder: one design as `design/<name>.html`, or the canvas as a `.diffra-design` folder. */
+	"design.save": Type.Object({
+		sessionId: Id,
+		target: Type.Union([
+			Type.Object({ kind: Type.Literal("design"), design: DesignName }),
+			Type.Object({ kind: Type.Literal("canvas") }),
+		]),
+		replace: Type.Boolean(),
+	}),
+	/** Reads a `.diffra-design` folder the user picks onto the session's canvas. */
+	"design.import": SessionId,
+	/** Puts a visual card's page on the canvas as a prototype. */
+	"design.putVisual": Type.Object({ sessionId: Id, itemId: Id }),
+
 	/** Asks the session's side task a question; the first one starts it from a copy of the conversation. */
 	"side.send": Type.Object({ sessionId: Id, text: Type.String({ minLength: 1, maxLength: 100_000 }) }),
 	/** Ends the session's side task and forgets it. */
@@ -1057,9 +1119,13 @@ export type UndoRefusal =
 	| "already-undone"
 	| "later-turn"
 	| "changed-on-disk"
-	| "not-undoable";
+	| "not-undoable"
+	| "design-later-turn";
 
-/** What undoing a turn did; a refusal names the files that caused it, relative to the session's folder. */
+/**
+ * What undoing a turn did; a refusal names the files that caused it, relative to the session's folder (or for
+ * `design-later-turn`, the designs a later turn changed).
+ */
 export type UndoResult = { kind: "undone" } | { kind: "refused"; reason: UndoRefusal; paths: string[] };
 
 /**
@@ -1071,6 +1137,8 @@ export type UndoResult = { kind: "undone" } | { kind: "refused"; reason: UndoRef
  */
 export interface UndoPreview {
 	files: Array<{ path: string; kind: "added" | "modified" | "deleted"; blocked: "later-turn" | "no-version" | null }>;
+	/** The designs the turn changed (design §8, Designs), and whether a later turn changed each since. */
+	designs: Array<{ name: string; blocked: boolean }>;
 	commands: string[];
 	refusal: "blocked" | "running" | "already-undone" | null;
 }
@@ -1224,6 +1292,16 @@ export interface RequestResults {
 	"session.loopCommand": null;
 	"session.loops": LoopsState | null;
 	"panel.open": null;
+	"design.place": null;
+	"design.comment": null;
+	"design.snapshot": string;
+	"design.present": null;
+	"design.export": null;
+	/** Where it was saved, relative to the session's folder, or why it was not: it exists, or the user cancelled. */
+	"design.save": { kind: "saved"; path: string } | { kind: "exists"; path: string } | { kind: "cancelled" };
+	/** How many designs came in; 0 when the user cancelled. */
+	"design.import": number;
+	"design.putVisual": string;
 	"panel.select": null;
 	"panel.close": null;
 	"panel.toggle": null;

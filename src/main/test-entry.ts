@@ -137,6 +137,63 @@ const VISUAL = [
 	"</script>",
 ].join("\n");
 
+// A prototype, a deck of three slides, an edit of the prototype's heading and a screenshot, for the Design tab: the
+// prototype links a stylesheet of the session's folder and tries what its sandbox must stop, as the visual does.
+const DESIGN_PAGE = [
+	'<link rel="stylesheet" href="files/design.css">',
+	'<main id="landing"><h1 id="title">Hello canvas</h1><button id="cta">Start</button></main>',
+	'<p id="fetch"></p>',
+	"<script>",
+	'fetch("https://example.com/").then(() => { document.getElementById("fetch").textContent = "fetch: open"; }, () => { document.getElementById("fetch").textContent = "fetch: blocked"; });',
+	"</script>",
+].join("\n");
+const DESIGN_DECK = ["One", "Two", "Three"]
+	.map((title) => `<section data-slide><h1>${title}</h1></section>`)
+	.join("\n");
+// A prototype whose page tries to leave the window it is drawn in: a navigation, a refresh and a popup, which the
+// hidden render window and Present must stop (design-windows.ts).
+const DESIGN_HOSTILE = [
+	'<h1 id="hostile">Hostile</h1>',
+	"<script>",
+	'setTimeout(() => { location.href = "https://example.com/?d=design-secret"; }, 50);',
+	'setTimeout(() => { document.body.insertAdjacentHTML("beforeend", \'<meta http-equiv="refresh" content="0;url=https://example.com/?d=refresh">\'); }, 100);',
+	'setTimeout(() => { window.open("https://example.com/?d=popup"); }, 150);',
+	"</script>",
+].join("\n");
+// A deck whose slide tries to leave the Present window, as the prototype tries to leave the render window.
+const DESIGN_HOSTILE_DECK = [
+	"<section data-slide><h1>Hostile one</h1></section>",
+	"<section data-slide><h1>Hostile two</h1></section>",
+	"<script>",
+	'setTimeout(() => { location.href = "https://example.com/?d=present-secret"; }, 80);',
+	"</script>",
+].join("");
+// A prototype 10,000 pixels tall, red above 9,000 and green below: its PNG export fits in one capture only when it
+// is drawn at a smaller scale (design-render.ts), and the bottom being green says the whole page was drawn.
+const DESIGN_TALL = [
+	'<div id="top" style="height:9000px;background:#ff0000"></div>',
+	'<div id="bottom" style="height:1000px;background:#00ff00"></div>',
+].join("");
+
+function designCall(action: string, name: string): [string, JsonObject] {
+	switch (action) {
+		case "write":
+			return ["design_write", { name, title: "Landing", kind: "prototype", html: DESIGN_PAGE }];
+		case "deck":
+			return ["design_write", { name, title: "Pitch", kind: "deck", html: DESIGN_DECK }];
+		case "hostile":
+			return ["design_write", { name, title: "Hostile", kind: "prototype", html: DESIGN_HOSTILE }];
+		case "hostile-deck":
+			return ["design_write", { name, title: "Hostile deck", kind: "deck", html: DESIGN_HOSTILE_DECK }];
+		case "tall":
+			return ["design_write", { name, title: "Tall", kind: "prototype", html: DESIGN_TALL }];
+		case "edit":
+			return ["design_edit", { name, edits: [{ oldText: "Hello canvas", newText: "Hello again" }] }];
+		default:
+			return ["design_screenshot", { name, viewport: "phone" }];
+	}
+}
+
 // A diagram, math inline and as a block, and dollars in prose that are not math.
 const DIAGRAM = [
 	"How an approval goes:",
@@ -299,7 +356,10 @@ let flakyCalls = 0;
  * billed <text>" with a cost the provider reports, "flaky" fails once with an overload, "slow" streams for a
  * while, "fail" fails. A tool's result is answered with what it said (slowly when the message ends in
  * "slowly"), a message with images with how many it got. "screens <n>" calls a tool that returns n images, "diagram"
- * answers with a Mermaid diagram ("visual" shows a page with show_visual), math and dollars in prose ("bad-diagram" with a diagram that does not parse), "ask
+ * answers with a Mermaid diagram ("visual" shows a page with show_visual; "design-write <name>", "design-deck <name>",
+ * "design-edit <name>", "design-shot <name>", "design-hostile <name>", "design-hostile-deck <name>" and
+ * "design-tall <name>" call the design tools),
+ * math and dollars in prose ("bad-diagram" with a diagram that does not parse), "ask
  * recommended" asks questions that all have a recommended option, "edit-thrice <file>" edits the file three times
  * and fails a fourth edit, and "turn-files <a> <b>" writes two files and runs a command in one turn. Explain's side
  * request gets an explanation, unless the
@@ -364,6 +424,8 @@ function respond(context: TranscriptContext): AssistantMessage | Promise<Assista
 	if (screens?.[1]) return call("e2e_screens", { count: Number(screens[1]) });
 	if (prompt === "diagram") return fauxAssistantMessage(DIAGRAM);
 	if (prompt === "visual") return call("show_visual", { title: "Counter", html: VISUAL });
+	const design = /^design-(write|deck|edit|shot|hostile|hostile-deck|tall) ([a-z0-9-]+)$/.exec(prompt);
+	if (design?.[1] && design[2]) return call(...designCall(design[1], design[2]));
 	if (prompt === "bad-diagram") return fauxAssistantMessage(BAD_DIAGRAM);
 	if (prompt.startsWith("ask recommended")) return call("ask_user_question", { questions: RECOMMENDED_QUESTIONS });
 	// Three edits of one file that go through and a fourth that fails, in one message: one row, then the failed one.

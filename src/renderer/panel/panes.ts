@@ -13,6 +13,7 @@ export const PANE_INFO: Record<PaneKind, PaneInfo> = {
 	terminal: { label: "pane.terminal", shortcut: { key: "`", shift: false } },
 	browser: { label: "pane.browser", shortcut: { key: "B", shift: true } },
 	files: { label: "pane.files", shortcut: { key: "E", shift: true } },
+	design: { label: "pane.design", shortcut: null },
 	"side-task": { label: "pane.sideTask", shortcut: null },
 };
 

@@ -390,3 +390,21 @@ Carry-over:
 - A Windows code signing certificate: until then SmartScreen warns on first run; with one, `signExecutable` goes and `publisherName` lets electron-updater check an update's signature.
 - The desktop's own changelog in What's new and release notes in the feed (`build/release-notes.md`): About still lists the agent core's releases and says the desktop has none.
 - The rest of diffra.dev: the home page still says the desktop app is coming soon, and the site's changelog has no desktop release; to change with the first deploy.
+
+## S15 Design
+
+Boards: none; the user's interview of 2026-11-28 is the spec (design §8, Designs). One slice, not split.
+
+Core prerequisites: none. The tools are a desktop extension, designs are tool calls and custom entries on the branch, the skill comes through `resources_discover`, and comments with images go through `send` with its image list, all in the pinned SDK.
+
+- DesignStore: the replay of the branch (design tool calls, `diffra.design-snapshot`, `diffra.design-layout`, `diffra.design-undo`), kept per entry id, following fork, the tree and undo; the session snapshot and `designs` events carry names, titles, kinds, viewports, layout and a hash, never the HTML.
+- Tools `design_write`, `design_edit`, `design_read`, `design_screenshot`, and `show_pane` with `design`; the faux model in the e2e entry answers `design-write <name>`, `design-edit <name>` and `design-shot <name>`.
+- Serving under `diffra-visual://design/<token>/`, the session's folder inside its `realpath` (local and SSH), the design page's CSP and script (height, slide, picking).
+- The Design tab in the pane registry and the ＋ menu (no shortcut: Ctrl Shift D is Changes'); the canvas (pan, zoom, Fit all, 100%), artboards per viewport and slide, automatic rows, the agent's positions, the user's drags, Arrange; live frames only in view, snapshots elsewhere; Light and Dark; Expand and Collapse; popped out with the panel.
+- Present for decks in a full-screen window.
+- Comments on picked elements with up to 4 images, in the review comments' union, sent together with their images.
+- Undo this turn and its dialog for designs.
+- Export PDF, PNG and HTML; Save to project as `design/<name>.html` or a `.diffra-design` folder (local and SSH); Import canvas…; Put on canvas on a visual's card.
+- The `design` skill, and from nexu-io/open-design the `default` design system and the `simple-deck` template (the user's pick of the candidates) with `resources/design/NOTICE` and the Apache-2.0 license.
+- All strings in `zh-CN` and `en`.
+- Before S15 is done: on Windows and on the Mac with a real model: a landing page prototype in three viewports and a ten-slide deck on one canvas; comments with a screenshot pasted in; the agent's own screenshot check; dragging, Arrange, zooming out past 25% with 20 artboards; Present; each export opened in its app; Save to project and Import canvas in another session; undo a turn, fork before it and walk the tree; a design that links the project's stylesheet; the same in a session on a server; light and dark.

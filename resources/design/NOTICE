@@ -1,0 +1,21 @@
+Diffra Desktop: bundled design content
+
+The design skill (skill/SKILL.md) is Diffra's own.
+
+The following files come unmodified from nexu-io/open-design
+(https://github.com/nexu-io/open-design), commit
+10f3f96e7d3cadcadd25b2b2f3a188c96877be0e, licensed under the Apache License,
+Version 2.0. A copy of the license is in LICENSE-open-design. The project ships
+no NOTICE file of its own.
+
+  systems/default/DESIGN.md        from design-systems/default/DESIGN.md
+  systems/default/tokens.css       from design-systems/default/tokens.css
+  systems/default/USAGE.md         from design-systems/default/USAGE.md
+  decks/simple-deck/SKILL.md       from design-templates/simple-deck/SKILL.md
+  decks/simple-deck/example.html   from design-templates/simple-deck/example.html
+  decks/simple-deck/assets/template.html
+                                   from design-templates/simple-deck/assets/template.html
+  decks/simple-deck/references/checklist.md
+                                   from design-templates/simple-deck/references/checklist.md
+  decks/simple-deck/references/layouts.md
+                                   from design-templates/simple-deck/references/layouts.md

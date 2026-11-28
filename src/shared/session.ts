@@ -8,6 +8,7 @@
 import type { BrowserState } from "./browser.ts";
 import type { ReviewComment } from "./changes.ts";
 import type { ApprovalMode, ApprovalRecord, ApprovalState, Decision, Question, QuestionAnswer } from "./decisions.ts";
+import type { DesignsState } from "./design.ts";
 import type { DiffLines } from "./diff.ts";
 import type { FilesState } from "./files.ts";
 import type { GoalState } from "./goal.ts";
@@ -97,7 +98,15 @@ export type ToolStep =
 	| { kind: "browser"; action: BrowserAction; target: string | null; text: string | null }
 	/** `browser_open` with a dev server of launch.json: its name, then its command and port once it answered. */
 	| { kind: "dev-server"; name: string; command: string | null; port: number | null }
+	/**
+	 * One of Diffra Desktop's design tools: what it does and the design it names (empty for a list or a bundled
+	 * resource, which `resource` names).
+	 */
+	| { kind: "design"; action: DesignAction; name: string; resource: string | null }
 	| { kind: "other"; name: string; summary: string };
+
+/** What a design step did. */
+export type DesignAction = "write" | "edit" | "read" | "screenshot";
 
 /**
  * What a step's row leaves out of its output, for the line above it. `tool` is what the tool cut before it answered
@@ -390,6 +399,8 @@ export interface SessionSnapshot {
 	files: FilesState;
 	goal: GoalState;
 	loops: LoopsState;
+	/** The Design tab's designs and places, without their HTML. */
+	designs: DesignsState;
 	/** What the agent read, newest first, each once. */
 	sources: Source[];
 }
@@ -401,7 +412,7 @@ export interface SessionSnapshot {
  * which has its own stream. A null status text or widget removes it; `command` adds or replaces a command;
  * `comments` is the new list of review comments, `terminals` the Terminal pane's new tabs, `browser` the Browser
  * pane's new tabs and dev servers, `files` the files open in the panel, `goal` the session's goal, `loops`
- * whether it runs loops, and `source` something the agent read just now.
+ * whether it runs loops, `designs` the Design tab's designs, and `source` something the agent read just now.
  */
 export type SessionEvent =
 	| { kind: "item_added"; item: TranscriptItem }
@@ -428,6 +439,7 @@ export type SessionEvent =
 	| { kind: "files"; files: FilesState }
 	| { kind: "goal"; goal: GoalState }
 	| { kind: "loops"; loops: LoopsState }
+	| { kind: "designs"; designs: DesignsState }
 	| { kind: "source"; source: Source };
 
 /** The events that change transcript items, which side tasks stream too. */
@@ -490,6 +502,8 @@ export function applySessionEvent(snapshot: SessionSnapshot, event: SessionEvent
 			return { ...snapshot, goal: event.goal };
 		case "loops":
 			return { ...snapshot, loops: event.loops };
+		case "designs":
+			return { ...snapshot, designs: event.designs };
 		case "source":
 			return { ...snapshot, sources: addSource(snapshot.sources, event.source) };
 	}

@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@diffra-ai/ai";
 import type { SessionEntry, TurnFileChanges } from "@diffra-ai/cli";
 import { describe, expect, it } from "vitest";
+import { replayBranch } from "./designs.ts";
 import { undoPreview } from "./undo-preview.ts";
 
 const CWD = resolve("/work/project");
@@ -51,21 +52,26 @@ const branch: SessionEntry[] = [
 	message("a2", fauxAssistantMessage([fauxToolCall("bash", { command: "npm test" })], { stopReason: "toolUse" })),
 ];
 
+// The branch has no designs.
+const NONE = replayBranch([]);
+
 describe("undoPreview", () => {
 	it("restores a turn's files when nothing later changed them, and lists the commands it does not track", () => {
-		expect(undoPreview(turns, "u2", branch, CWD, false)).toEqual({
+		expect(undoPreview(turns, "u2", branch, CWD, false, NONE)).toEqual({
 			files: [{ path: "a.ts", kind: "modified", blocked: null }],
+			designs: [],
 			commands: ["npm test"],
 			refusal: null,
 		});
 	});
 
 	it("restores nothing when a later turn changed one of the files", () => {
-		expect(undoPreview(turns, "u1", branch, CWD, false)).toEqual({
+		expect(undoPreview(turns, "u1", branch, CWD, false, NONE)).toEqual({
 			files: [
 				{ path: "a.ts", kind: "modified", blocked: "later-turn" },
 				{ path: "b.ts", kind: "added", blocked: null },
 			],
+			designs: [],
 			commands: ["npm run build", "Remove-Item dist -Recurse"],
 			refusal: "blocked",
 		});
@@ -73,7 +79,7 @@ describe("undoPreview", () => {
 
 	it("does not count a later turn that was undone, and a file kept without a version blocks the undo", () => {
 		const undoneLater = turns.map((turn) => ({ ...turn, undone: turn.turnId === "u2" }));
-		expect(undoPreview(undoneLater, "u1", branch, CWD, false).refusal).toBeNull();
+		expect(undoPreview(undoneLater, "u1", branch, CWD, false, NONE).refusal).toBeNull();
 		const large: TurnFileChanges[] = [
 			{
 				turnId: "u2",
@@ -81,16 +87,18 @@ describe("undoPreview", () => {
 				undone: false,
 			},
 		];
-		expect(undoPreview(large, "u2", branch, CWD, false)).toMatchObject({
+		expect(undoPreview(large, "u2", branch, CWD, false, NONE)).toMatchObject({
 			files: [{ path: "big.bin", blocked: "no-version" }],
 			refusal: "blocked",
 		});
 	});
 
 	it("says why nothing can be restored while a run goes on or after the undo", () => {
-		expect(undoPreview(turns, "u2", branch, CWD, true).refusal).toBe("running");
+		expect(undoPreview(turns, "u2", branch, CWD, true, NONE).refusal).toBe("running");
 		const undone = turns.map((turn) => ({ ...turn, undone: turn.turnId === "u2" }));
-		expect(undoPreview(undone, "u2", branch, CWD, false).refusal).toBe("already-undone");
-		expect(() => undoPreview(turns, "u9", branch, CWD, false)).toThrow("The branch has no record of this turn.");
+		expect(undoPreview(undone, "u2", branch, CWD, false, NONE).refusal).toBe("already-undone");
+		expect(() => undoPreview(turns, "u9", branch, CWD, false, NONE)).toThrow(
+			"The branch has no record of this turn.",
+		);
 	});
 });

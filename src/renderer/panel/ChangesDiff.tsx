@@ -6,11 +6,11 @@ import { Fragment, useState } from "react";
 import {
 	type ChangedFile,
 	type ChangeScope,
+	type DiffComment,
 	type DiffHunk,
 	type FileDiff,
 	type HunkLine,
 	inWorkingTree,
-	type ReviewComment,
 } from "../../shared/changes.ts";
 import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
@@ -52,7 +52,7 @@ export function ChangesDiff({
 	file: ChangedFile;
 	diff: FileDiff | null;
 	/** The session's comments on this file. */
-	comments: ReviewComment[];
+	comments: DiffComment[];
 	busy: boolean;
 	host: PanelHost;
 	onHunk: (action: HunkAction, hunk: DiffHunk) => void;
@@ -203,7 +203,7 @@ export function ChangesDiff({
 	);
 }
 
-function SavedComment({ sessionId, comment, host }: { sessionId: string; comment: ReviewComment; host: PanelHost }) {
+function SavedComment({ sessionId, comment, host }: { sessionId: string; comment: DiffComment; host: PanelHost }) {
 	const t = useT();
 	return (
 		<div className="cmt">
@@ -283,7 +283,7 @@ function anchorOf(line: HunkLine): { side: "old" | "new"; number: number } | nul
 	return line.new === null ? null : { side: "new", number: line.new };
 }
 
-function linesText(comment: ReviewComment, t: (key: StringKey, values?: Record<string, string>) => string): string {
+function linesText(comment: DiffComment, t: (key: StringKey, values?: Record<string, string>) => string): string {
 	return comment.start === comment.end
 		? t("review.line", { line: String(comment.end) })
 		: t("review.lines", { start: String(comment.start), end: String(comment.end) });

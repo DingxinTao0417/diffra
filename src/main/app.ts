@@ -36,6 +36,7 @@ import {
 } from "electron";
 import { quitQuestion, trayEntries } from "../shared/app-shell.ts";
 import { CHANNEL_REQUEST, CHANNEL_SUBSCRIBE, CHANNEL_UNSUBSCRIBE } from "../shared/channels.ts";
+import { DESIGN_PREFIX } from "../shared/design.ts";
 import type { EditorCandidate, EditorsView } from "../shared/editors.ts";
 import type { McpView } from "../shared/extensions.ts";
 import { insideFolder } from "../shared/files.ts";
@@ -54,6 +55,10 @@ import { reportGateway, uploadReport } from "./bug-report.ts";
 import { withUnpackedSkills } from "./bundled-skills.ts";
 import { CliSettings, type ProjectContext } from "./cli-settings.ts";
 import { copyData, DATA_FOLDER, dataLayout, readDataLocation, writeDataLocation } from "./data-location.ts";
+import { DesignRenderer } from "./design-render.ts";
+import { designResourceFolder, designSkill, readDesignResource } from "./design-resources.ts";
+import { DesignService } from "./design-service.ts";
+import { isDesignWindow } from "./design-windows.ts";
 import { detectEditors, editorLaunch, startEditor } from "./editor.ts";
 import { Extensions } from "./extensions.ts";
 import { FileIndex } from "./file-index.ts";
@@ -239,8 +244,11 @@ export function startApp(options: AppOptions): void {
 	applyDataLocation();
 	app.setAppUserModelId(APP_ID);
 	// Before the app is ready, as Electron requires. Standard, so its addresses parse like web ones; secure, so a
-	// visual's page gets the APIs of a secure context. It bypasses no CSP and serves no fetch.
-	protocol.registerSchemesAsPrivileged([{ scheme: VISUAL_SCHEME, privileges: { standard: true, secure: true } }]);
+	// visual's page gets the APIs of a secure context. It bypasses no CSP. A design's page links the session's files
+	// from its opaque origin, so fonts, module scripts and fetch need CORS and the fetch API on the scheme.
+	protocol.registerSchemesAsPrivileged([
+		{ scheme: VISUAL_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true } },
+	]);
 	if (app.requestSingleInstanceLock()) start(options);
 	else app.quit();
 }
@@ -303,14 +311,17 @@ function start(options: AppOptions): void {
 	app.on("second-instance", () => showMain?.());
 
 	// App windows never navigate away or open popups; web links go to the system browser. The Browser pane's pages
-	// are in the browser's profile and follow its rules (browser-service.ts).
+	// are in the browser's profile and follow its rules (browser-service.ts); design windows keep their own rule
+	// (design-windows.ts): they load nothing but what main gives them, and open nothing.
 	app.on("web-contents-created", (_event, contents) => {
 		if (contents.session === session.fromPartition(BROWSER_PARTITION)) return;
 		contents.setWindowOpenHandler(({ url }) => {
-			openIfWeb(url);
+			if (!isDesignWindow(contents)) openIfWeb(url);
 			return { action: "deny" };
 		});
 		contents.on("will-navigate", (event, url) => {
+			// Read when the navigation happens: a design window is marked after its BrowserWindow exists.
+			if (isDesignWindow(contents)) return;
 			if (url.startsWith(appUrlPrefix)) return;
 			event.preventDefault();
 			openIfWeb(url);
@@ -415,21 +426,29 @@ function start(options: AppOptions): void {
 					if (store.state.settings.notifications !== false) (options.notify ?? showNotice)(notice);
 				},
 			});
+			const designResources = designResourceFolder(app.isPackaged, process.resourcesPath, app.getAppPath());
+			// The design service answers the windows' design requests; a session that moves or closes takes its Present
+			// window with it (design-service.ts).
+			let designs: DesignService;
 			const host: SessionHost = new SessionHost({
 				t,
 				onChange: () => publish(),
 				onMoved: (from, to) => {
+					designs.sessionMoved(from);
 					const window = panelWindows.get(from);
 					if (!window) return;
 					panelWindows.delete(from);
 					panelWindows.set(to, window);
 				},
+				onClosed: (id) => designs.sessionClosed(id),
 				onUnseenRun: (id) => directory.markUnread(id),
 				onDecision: (id, decision) =>
 					notifySession(id, decision.kind === "questions" ? "notify.question" : "notify.approval"),
 				onRunEnd: (id, end) => notifySession(id, RUN_END_TITLES[end]),
 				trusted: (cwd) => trust.trusted(cwd),
-				extensionFactories: [...builtIns, ...(options.extensions ?? [])],
+				extensionFactories: [...builtIns, designSkill(designResources), ...(options.extensions ?? [])],
+				screenshotDesign: (token, design, board, theme) => designs.screenshot(token, design, board, theme),
+				designResource: (path) => readDesignResource(designResources, path),
 				registerProviders: options.registerProviders,
 				terminalEnv: options.terminalEnv,
 				ghSignIn: options.ghSignIn,
@@ -451,8 +470,16 @@ function start(options: AppOptions): void {
 				await host.reloadSettings();
 				await models.update();
 			};
-			// The default session only: the Browser pane's profile has no visuals.
+			designs = new DesignService({
+				host,
+				renderer: new DesignRenderer(),
+				t,
+				saveFile: (window, name) => dialogs.saveFile(window, name),
+				pickFolder: (window) => dialogs.pickFolder(window),
+			});
+			// The default session only: the Browser pane's profile has no visuals and no designs.
 			protocol.handle(VISUAL_SCHEME, (request) => {
+				if (request.url.startsWith(DESIGN_PREFIX)) return designs.respond(request.url);
 				const target = visualTarget(request.url);
 				return visualResponse(target && host.visualHtml(target.sessionId, target.itemId));
 			});
@@ -765,6 +792,7 @@ function start(options: AppOptions): void {
 			};
 
 			const dispatch = createDispatcher<BrowserWindow>({
+				...designs.handlers(),
 				"app.info": () => ({ version: app.getVersion(), platform, language, onboarding }),
 				"app.menu": ({ menu: name, x, y }, window) => {
 					const menu = Menu.getApplicationMenu();
@@ -1087,7 +1115,7 @@ function start(options: AppOptions): void {
 					return null;
 				},
 				"session.addComment": ({ sessionId, comment }) => {
-					host.addComment(sessionId, comment);
+					host.addComment(sessionId, { kind: "diff", ...comment });
 					return null;
 				},
 				"session.removeComment": ({ sessionId, commentId }) => {

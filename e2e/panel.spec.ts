@@ -201,7 +201,14 @@ test("＋ lists every kind of tab, one entry each, aligned and without shortcut 
 	await panel(page).getByRole("button", { name: "Open a tab" }).click();
 	const menu = page.getByRole("menu", { name: "Open a tab" });
 	// One Terminal entry (PowerShell on Windows), and no entry is a check item: a check column would indent it.
-	await expect(menu.getByRole("menuitem")).toHaveText(["Terminal", "Browser", "Files", "Changes", "Side task"]);
+	await expect(menu.getByRole("menuitem")).toHaveText([
+		"Terminal",
+		"Browser",
+		"Files",
+		"Changes",
+		"Side task",
+		"Design",
+	]);
 	await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(0);
 	await expect(menu.getByText("Plan")).toHaveCount(0);
 	await expect(menu.getByText("Monitor")).toHaveCount(0);

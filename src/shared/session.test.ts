@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NO_DESIGNS } from "./design.ts";
 import type { ModelSummary } from "./models.ts";
 import { applySessionEvent, type ImageRef, type SessionSnapshot, type TranscriptItem } from "./session.ts";
 
@@ -24,6 +25,7 @@ const empty: SessionSnapshot = {
 	files: { open: [] },
 	goal: { kind: "none" },
 	loops: { kind: "off", reason: "extension" },
+	designs: NO_DESIGNS,
 	sources: [],
 };
 
