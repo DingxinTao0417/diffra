@@ -27,6 +27,7 @@ export function Artboard({
 	live,
 	selected,
 	picking,
+	chosen,
 	label,
 	onDrag,
 	onHeight,
@@ -42,6 +43,8 @@ export function Artboard({
 	live: boolean;
 	selected: boolean;
 	picking: boolean;
+	/** Whether the comment being written is on an element of this artboard, whose outline then stays. */
+	chosen: boolean;
 	label: string;
 	onDrag: (event: PointerEvent<HTMLElement>) => void;
 	onHeight: (height: number) => void;
@@ -81,6 +84,11 @@ export function Artboard({
 	useEffect(() => {
 		if (live) command({ kind: "pick", on: picking });
 	}, [live, picking, url]);
+	// The comment was added, cancelled or moved to another artboard: the outline it kept goes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `command` reads the frame's ref
+	useEffect(() => {
+		if (live && !chosen) command({ kind: "unpick" });
+	}, [live, chosen]);
 
 	const scale = 1 / zoom;
 	return (

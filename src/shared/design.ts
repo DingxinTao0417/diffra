@@ -135,8 +135,8 @@ export type DesignMessage =
 export const DESIGN_MESSAGE_TAG = "diffra-design";
 const ERROR_LIMIT = 300;
 
-/** What the artboard tells its page: start or stop picking elements. */
-export type DesignCommand = { kind: "pick"; on: boolean };
+/** What the artboard tells its page: start or stop picking elements, or let the picked one go. */
+export type DesignCommand = { kind: "pick"; on: boolean } | { kind: "unpick" };
 
 /**
  * A message a design's frame posted, or undefined when it is none of Diffra's (trust boundary: the agent's own

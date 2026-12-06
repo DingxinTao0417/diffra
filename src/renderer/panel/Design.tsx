@@ -406,6 +406,7 @@ export function DesignPane({ sessionId, snapshot, host, cover }: PaneProps & { c
 									live={live.has(board.key)}
 									selected={board.key === selectedBoard?.key}
 									picking={commenting}
+									chosen={picked?.board.key === board.key}
 									label={boardName(board, t)}
 									onDrag={(event) => onDragBoard(board, event)}
 									onHeight={(height) => onHeight(board.key, height)}

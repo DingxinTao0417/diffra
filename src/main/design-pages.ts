@@ -173,7 +173,7 @@ function slideStyle(slide: number): string {
 	return `html,body{${size};overflow:hidden}section[data-slide]:not([data-diffra-shown]){display:none!important}section[data-slide]{${size};overflow:hidden;box-sizing:border-box}`;
 }
 
-// Posts the page's height (a prototype's) and its uncaught errors, keeps links from navigating, shows only the slide asked for (the style hides every slide the script has not marked), and while the artboard asks, outlines the element under the pointer and posts the one clicked.
+// Posts the page's height (a prototype's) and its uncaught errors, keeps links from navigating, shows only the slide asked for (the style hides every slide the script has not marked), and while the artboard asks, outlines the element under the pointer and posts the one clicked, which keeps its own outline until the artboard lets it go.
 function pageScript(slide: number, present: boolean): string {
 	return `(() => {
 const TAG = ${JSON.stringify(DESIGN_MESSAGE_TAG)};
@@ -212,18 +212,26 @@ addEventListener("DOMContentLoaded", () => {
 });
 addEventListener("load", measure);
 let picking = false;
-let box = null;
-const outline = (element) => {
-	if (!box) {
-		box = document.createElement("div");
-		box.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #7c3aed;background:rgba(124,58,237,0.08);border-radius:2px;box-sizing:border-box";
-	}
-	if (!element) { box.remove(); return; }
-	const rect = element.getBoundingClientRect();
-	box.style.left = rect.left + "px"; box.style.top = rect.top + "px";
-	box.style.width = rect.width + "px"; box.style.height = rect.height + "px";
-	if (!box.isConnected) document.documentElement.append(box);
+// The box under the pointer, and the box that stays on the element picked for the comment being written.
+const makeBox = (style) => {
+	const element = document.createElement("div");
+	element.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border-radius:2px;box-sizing:border-box;" + style;
+	return element;
 };
+const box = makeBox("border:2px solid #7c3aed;background:rgba(124,58,237,0.08)");
+const chosenBox = makeBox("border:2px solid #7c3aed;background:rgba(124,58,237,0.16);box-shadow:0 0 0 2px rgba(255,255,255,0.85)");
+let chosen = null;
+const place = (frame, element) => {
+	if (!element) { frame.remove(); return; }
+	const rect = element.getBoundingClientRect();
+	frame.style.left = rect.left + "px"; frame.style.top = rect.top + "px";
+	frame.style.width = rect.width + "px"; frame.style.height = rect.height + "px";
+	if (!frame.isConnected) document.documentElement.append(frame);
+};
+const outline = (element) => place(box, element === chosen ? null : element);
+const choose = (element) => { chosen = element; place(chosenBox, element); };
+addEventListener("resize", () => place(chosenBox, chosen));
+addEventListener("scroll", () => place(chosenBox, chosen), true);
 const selectorOf = (element) => {
 	const parts = [];
 	for (let node = element; node && node.nodeType === 1 && node !== document.documentElement; node = node.parentElement) {
@@ -238,7 +246,7 @@ const selectorOf = (element) => {
 	}
 	return parts.join(" > ");
 };
-const target = (event) => event.target instanceof Element && event.target !== box ? event.target : null;
+const target = (event) => event.target instanceof Element && event.target !== box && event.target !== chosenBox ? event.target : null;
 addEventListener("pointermove", (event) => { if (picking) outline(target(event)); }, true);
 addEventListener("pointerleave", () => { if (picking) outline(null); }, true);
 addEventListener("click", (event) => {
@@ -247,6 +255,8 @@ addEventListener("click", (event) => {
 		event.preventDefault();
 		event.stopPropagation();
 		if (!element) return;
+		choose(element);
+		outline(null);
 		const rect = element.getBoundingClientRect();
 		post({ kind: "picked", element: {
 			selector: selectorOf(element),
@@ -263,8 +273,9 @@ addEventListener("message", (event) => {
 	if (event.data.kind === "pick") {
 		picking = event.data.on === true;
 		document.documentElement.style.cursor = picking ? "crosshair" : "";
-		if (!picking) outline(null);
+		if (!picking) { outline(null); choose(null); }
 	}
+	if (event.data.kind === "unpick") choose(null);
 });
 })();`;
 }
