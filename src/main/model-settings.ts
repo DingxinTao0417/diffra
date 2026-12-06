@@ -29,6 +29,11 @@ export class ModelSettings {
 		};
 	}
 
+	/** The `fastModel` setting as written: `provider/id`, an id alone, or null when unset. */
+	fastModel(): string | null {
+		return this.manager.getSettings().fastModel?.trim() || null;
+	}
+
 	/** Whether the warning about Anthropic subscription sign-ins is on. */
 	extraUsageWarning(): boolean {
 		return this.manager.getWarnings().anthropicExtraUsage !== false;

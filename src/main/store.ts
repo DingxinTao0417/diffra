@@ -14,6 +14,16 @@ import {
 	SEND_WHILE_RUNNING,
 	UI_FONTS,
 } from "../shared/settings.ts";
+import {
+	DateSchema,
+	SubtaskSchema,
+	TagSchema,
+	TimeSchema,
+	TODO_CONTENT_LIMIT,
+	TODO_ID_PATTERN,
+	TODO_PRIORITIES,
+	TODO_TITLE_LIMIT,
+} from "../shared/todos.ts";
 
 const STATE_VERSION = 3;
 
@@ -104,6 +114,23 @@ const Server = Type.Object({
 	spec: ServerSpecSchema,
 });
 
+// A todo of the Todos view; its title is unset until the model or the user wrote one.
+const Todo = Type.Object({
+	id: Type.String({ pattern: TODO_ID_PATTERN }),
+	title: Type.Optional(Type.String({ minLength: 1, maxLength: TODO_TITLE_LIMIT })),
+	content: Type.String({ maxLength: TODO_CONTENT_LIMIT }),
+	doneAt: Type.Optional(Type.Number()),
+	priority: Type.Enum([...TODO_PRIORITIES]),
+	dueDate: Type.Optional(DateSchema),
+	dueTime: Type.Optional(TimeSchema),
+	tags: Type.Array(TagSchema),
+	subtasks: Type.Array(SubtaskSchema),
+	workspaceId: Type.Optional(Type.String({ minLength: 1 })),
+	sessions: Type.Array(Type.String({ minLength: 1 })),
+	createdAt: Type.Number(),
+	updatedAt: Type.Number(),
+});
+
 const StateSchema = Type.Object({
 	version: Type.Literal(STATE_VERSION),
 	settings: Settings,
@@ -114,6 +141,8 @@ const StateSchema = Type.Object({
 	sessions: Type.Record(Type.String(), SessionFlags),
 	/** SSH servers, in the order they were added; files from before them load without. */
 	servers: Type.Optional(Type.Array(Server)),
+	/** The Todos view's todos, newest last; files from before them load without. */
+	todos: Type.Optional(Type.Array(Todo)),
 });
 
 // Earlier versions are read as the current one: version 1 (S0) had no workspaces, version 2 (S1) no
@@ -131,6 +160,7 @@ export type LanguageSetting = DesktopState["settings"]["language"];
 export type StoredWorkspace = DesktopState["workspaces"][number];
 export type StoredSessionFlags = DesktopState["sessions"][string];
 export type StoredServer = NonNullable<DesktopState["servers"]>[number];
+export type StoredTodo = NonNullable<DesktopState["todos"]>[number];
 
 /** How the file looked when the store opened it. */
 export type StoreOpening =

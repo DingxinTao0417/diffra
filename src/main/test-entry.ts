@@ -54,6 +54,7 @@ import { COMMIT_MESSAGE_PROMPT } from "./commit-message.ts";
 import { logoPng } from "./logo-png.ts";
 import type { Notice } from "./notifications.ts";
 import { fakeProvider, makeFauxTheDefault } from "./test-support.ts";
+import { TODO_PROMPT_PROMPT, TODO_TITLE_PROMPT } from "./todo-writing.ts";
 import { runTool, type ToolResult, type ToolRun, type ToolRunner } from "./tool-runner.ts";
 import type { UpdateFound } from "./updater.ts";
 
@@ -385,6 +386,8 @@ function respond(context: TranscriptContext): AssistantMessage | Promise<Assista
 		return fauxAssistantMessage(SUMMARY);
 	}
 	if (system && text(system.content) === COMMIT_MESSAGE_PROMPT) return fauxAssistantMessage("feat: list done todos");
+	if (system && text(system.content) === TODO_TITLE_PROMPT) return fauxAssistantMessage("Faux todo title");
+	if (system && text(system.content) === TODO_PROMPT_PROMPT) return fauxAssistantMessage("Faux todo prompt");
 	if (system && text(system.content).startsWith("You are the independent verifier of a Goal")) {
 		return fauxAssistantMessage(VERDICT);
 	}

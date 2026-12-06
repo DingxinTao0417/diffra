@@ -134,6 +134,7 @@ import { Stream } from "./streams.ts";
 import { SubagentLogs } from "./subagents.ts";
 import { type RunResult, type SpawnPty, spawnPty, TerminalService } from "./terminal-service.ts";
 import { findShells } from "./terminal-shells.ts";
+import { type TodoToolsHost, todoTools } from "./todo-tools.ts";
 import { TranscriptMapper } from "./transcript.ts";
 import { withBackgroundAgentStatus } from "./transcript-agents.ts";
 import { isOutputFile, shortPath } from "./transcript-steps.ts";
@@ -187,6 +188,8 @@ export interface SessionHostOptions {
 	 * leave it out: every session is local.
 	 */
 	remote?: (workspaceId: string) => Promise<RemoteTarget | null>;
+	/** The user's todos, for the agent's todo tools; unit tests leave it out: sessions have no todo tools. */
+	todos?: TodoToolsHost;
 }
 
 /** Where the Files pane gets git's statuses and its name search from. */
@@ -246,6 +249,7 @@ export class SessionHost {
 					return options.designResource(path);
 				},
 			}),
+			...(options.todos ? [todoTools(options.todos)] : []),
 		];
 		// Extensions read ctx.ui.theme; the SDK's theme must exist before the first session binds.
 		initTheme();

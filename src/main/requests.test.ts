@@ -58,6 +58,21 @@ describe("createDispatcher", () => {
 		expect(menu).not.toHaveBeenCalled();
 	});
 
+	it("takes a todo with any text but blank", async () => {
+		const add = vi.fn(() => ({ todoId: "abc123" }));
+		const dispatch = dispatcher({ "todos.add": add });
+		for (const content of ["买牛奶", "fix login"]) {
+			expect(await dispatch({ name: "todos.add", params: { content, patch: {} } }, "w")).toMatchObject({
+				kind: "ok",
+			});
+		}
+		expect(await dispatch({ name: "todos.add", params: { content: "  \n", patch: {} } }, "w")).toMatchObject({
+			kind: "error",
+			code: "bad_request",
+		});
+		expect(add).toHaveBeenCalledTimes(2);
+	});
+
 	it("accepts only the run locations the schema allows", async () => {
 		const create = vi.fn(() => ({ sessionId: "s1" }));
 		const dispatch = dispatcher({ "session.create": create });

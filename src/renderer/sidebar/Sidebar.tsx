@@ -1,4 +1,4 @@
-// The sidebar: the logo, Search, New session, Extensions and SSH on top; pinned sessions; the projects, each with
+// The sidebar: the logo, Search, New session, Extensions, SSH and Todos (with how many are due) on top; pinned sessions; the projects, each with
 // its sessions (pinned in the project first, then the newest) and, on hover, its menu, New session and a chevron; a
 // project on a server marks its icon and shows its machine's state; the Default section with the
 // sessions started without a folder; Settings at the bottom. How the lists are sorted and what is collapsed is the
@@ -10,6 +10,7 @@ import {
 	EllipsisVertical,
 	FolderPlus,
 	ListFilter,
+	ListTodo,
 	Maximize2,
 	MessageCirclePlus,
 	Minimize2,
@@ -22,11 +23,12 @@ import {
 import { type MouseEvent, type ReactNode, useState } from "react";
 import type { SessionSummary, Workspace, WorkspacesSnapshot } from "../../shared/ipc.ts";
 import type { StringKey } from "../../shared/strings.ts";
+import { localDate, dueCount as todosDue } from "../../shared/todos.ts";
 import { useActions, type View } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { remoteLabel, remoteMachine } from "../servers/remote.ts";
 import { ConnectionMark } from "../servers/ServerRows.tsx";
-import { useServers } from "../streams.ts";
+import { useServers, useTodos } from "../streams.ts";
 import { ago } from "../time.ts";
 import { LogoLockup } from "../ui/Logo.tsx";
 import { Menu } from "../ui/Menu.tsx";
@@ -67,6 +69,8 @@ export function Sidebar({
 	const t = useT();
 	const actions = useActions();
 	const [shown, changeShown] = useSidebarView();
+	const todos = useTodos();
+	const due = todos ? todosDue(todos.todos, localDate(new Date())) : 0;
 	const [sortMenu, setSortMenu] = useState<{ list: "projects" | "default"; anchor: PopoverAnchor } | null>(null);
 	const current = view.kind === "session" || view.kind === "subagent" || view.kind === "tree" ? view.sessionId : null;
 	// An archived project is put away with its sessions; Settings › Archived sessions lists it.
@@ -135,6 +139,20 @@ export function Sidebar({
 					>
 						<Server size={16} strokeWidth={1.7} aria-hidden="true" />
 						{t("sidebar.ssh")}
+					</button>
+					<button
+						type="button"
+						className={view.kind === "todos" ? "sess side-new on" : "sess side-new"}
+						aria-current={view.kind === "todos" ? "page" : undefined}
+						onClick={() => actions.navigate({ kind: "todos" })}
+					>
+						<ListTodo size={16} strokeWidth={1.7} aria-hidden="true" />
+						<span className="grow">{t("sidebar.todos")}</span>
+						{due > 0 && (
+							<span className="todo-due-count" title={t("todos.dueCount", { count: String(due) })}>
+								{due}
+							</span>
+						)}
 					</button>
 				</div>
 			</div>

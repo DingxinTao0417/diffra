@@ -23,7 +23,9 @@ export type View =
 	/** The Extensions view at a tab, and at an item (`field`) when a link named one. */
 	| { kind: "extensions"; tab: ExtensionsTab; field?: string }
 	/** The SSH view: the SSH servers, and the folders to open on them. */
-	| { kind: "servers" };
+	| { kind: "servers" }
+	/** The Todos view, with a todo open when a card or a message's link named one. */
+	| { kind: "todos"; todoId?: string };
 
 /** A provider to sign in to right away, and how; a null method asks when the provider offers both. */
 export interface SignInStart {

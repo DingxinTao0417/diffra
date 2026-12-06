@@ -48,6 +48,7 @@ import type { WorkspaceMachine } from "../shared/servers.ts";
 import type { SettingsFile, SettingsPage } from "../shared/settings.ts";
 import { type StringKey, translate } from "../shared/strings.ts";
 import { type AboutInfo, parseChangelog } from "../shared/support.ts";
+import { type Todo, titleText, todoRefs } from "../shared/todos.ts";
 import { VISUAL_SCHEME } from "../shared/visual.ts";
 import { BrowserService } from "./browser-service.ts";
 import { BROWSER_PARTITION, browsingData, clearBrowsingData, setUpBrowserProfile } from "./browser-session.ts";
@@ -102,6 +103,8 @@ import { SignIns } from "./sign-in.ts";
 import { DesktopStore, type StoredWorkspace } from "./store.ts";
 import { Stream } from "./streams.ts";
 import { readSubagentFiles } from "./subagent-files.ts";
+import { draftTodoPrompt, draftTodoTitle, todoMessage } from "./todo-writing.ts";
+import { Todos } from "./todos.ts";
 import { checkTools } from "./tool-check.ts";
 import { runTool, type ToolRunner } from "./tool-runner.ts";
 import { type CreateTray, createSystemTray, type TrayActions, trayTemplate } from "./tray.ts";
@@ -464,6 +467,26 @@ function start(options: AppOptions): void {
 					search: (folder, query, limit, list) => files.search(folder, query, limit, list),
 				},
 				remote: (workspaceId) => remoteTarget(requireWorkspace(store, workspaceId)),
+				todos: {
+					list: () => todos.view().todos,
+					get: (id) => todos.get(id),
+					add: (input) => todos.add(input),
+					update: (id, patch) => todos.update(id, patch),
+					remove: (id) => todos.remove(id),
+					link: (id, sessionId) => todos.link(id, sessionId),
+					projectOf: (sessionId) => directory.workspaceOf(sessionId),
+					projects: () =>
+						store.state.workspaces
+							.filter((workspace) => workspace.archivedAt === undefined)
+							.map((workspace) => ({
+								id: workspace.id,
+								name: toWorkspace(workspace, t("workspace.default")).name,
+							})),
+					confirmText: (title) => ({
+						title: t("todos.deleteTitle"),
+						message: t("todos.deleteMessage", { title }),
+					}),
+				},
 			});
 			// Settings live in a file each session reads once; after a change every session reads it again.
 			const settingsChanged = async () => {
@@ -530,6 +553,32 @@ function start(options: AppOptions): void {
 				onChange: () => serversStream.publish(servers.view()),
 			});
 			const serversStream = new Stream("servers", null, () => servers.view());
+			// Todos get their titles from the default model, and their prompts from the fast one.
+			const requireModel = (kind: "default" | "fast") => {
+				const model = models.modelFor(kind);
+				if (!model) throw new Error(t("todos.noModel"));
+				return model;
+			};
+			const todos = new Todos({
+				store,
+				writeTitle: async (content, signal) =>
+					draftTodoTitle(models.runtime, requireModel("default"), content, signal),
+				onChange: () => todosStream.publish(todos.view()),
+			});
+			const todosStream = new Stream("todos", null, () => todos.view());
+			const requireTodo = (id: string): Todo => {
+				const todo = todos.get(id);
+				if (!todo) throw new Error(`There is no todo ${id}.`);
+				return todo;
+			};
+			const todoProject = (todo: Todo): string | null => {
+				const workspace = store.state.workspaces.find((candidate) => candidate.id === todo.workspaceId);
+				return workspace ? toWorkspace(workspace, t("workspace.default")).name : null;
+			};
+			// A message that names todos links them to the session it is sent in.
+			const linkTodos = (sessionId: string, text: string) => {
+				for (const id of todoRefs(text)) todos.link(id, sessionId);
+			};
 			// The local folder that stands for a remote folder, made when it is missing.
 			const standIn = (machine: WorkspaceMachine, path: string) =>
 				makeLocalFolder(machineRoot(remoteRoot, machine), path, process.platform);
@@ -689,6 +738,7 @@ function start(options: AppOptions): void {
 				tray.destroy();
 				updater.stop();
 				servers.dispose();
+				todos.dispose();
 			});
 			// Only the file this window picked may be imported.
 			const pickedImports = new WeakMap<BrowserWindow, string>();
@@ -990,10 +1040,12 @@ function start(options: AppOptions): void {
 				}),
 				"session.prompt": ({ sessionId, text, images }) => {
 					host.prompt(sessionId, text, images);
+					linkTodos(sessionId, text);
 					return null;
 				},
 				"session.followUp": ({ sessionId, text, images }) => {
 					host.followUp(sessionId, text, images);
+					linkTodos(sessionId, text);
 					return null;
 				},
 				"session.abort": async ({ sessionId }) => {
@@ -1788,6 +1840,37 @@ function start(options: AppOptions): void {
 					reveal(resolveInside(workspace.folder, path).full);
 					return null;
 				},
+				"todos.add": ({ content, patch }) => {
+					const { content: _content, done: _done, ...fields } = patch;
+					return { todoId: todos.add({ content, ...fields }).id };
+				},
+				"todos.update": ({ todoId, patch }) => {
+					todos.update(todoId, patch);
+					return null;
+				},
+				"todos.remove": ({ todoId }) => {
+					todos.remove(todoId);
+					return null;
+				},
+				"todos.retryTitle": ({ todoId }) => {
+					todos.retryTitle(todoId);
+					return null;
+				},
+				"todos.prompt": ({ todoId }) => {
+					const todo = requireTodo(todoId);
+					return todoMessage(todo, { project: todoProject(todo) });
+				},
+				"todos.optimize": ({ todoId, content }) => {
+					const todo = requireTodo(todoId);
+					const context = { title: titleText(todo.title), project: todoProject(todo) };
+					return draftTodoPrompt(
+						models.runtime,
+						requireModel("fast"),
+						content,
+						context,
+						AbortSignal.timeout(90_000),
+					);
+				},
 				"servers.refresh": () => servers.refresh(),
 				"servers.importable": () => servers.importable(),
 				"servers.add": ({ name, spec }) => ({ serverId: servers.add(name, spec) }),
@@ -1854,6 +1937,7 @@ function start(options: AppOptions): void {
 				if (stream === "packages") return extensions.stream;
 				if (stream === "update") return updateStream;
 				if (stream === "servers") return serversStream;
+				if (stream === "todos") return todosStream;
 				if (stream === "session" && typeof key === "string") return host.stream(key);
 				if (stream === "signIn" && typeof key === "string") return signIns.stream(key);
 				if (stream === "side" && typeof key === "string") return host.sideStream(key);

@@ -1,15 +1,18 @@
 // The agent's questions and plans as transcript cards: an `ask_user_question` call becomes the record of the
 // questions and the answers, an `exit_plan_mode` call the plan card with its approval, a `show_visual` call the
 // visual's card (its page is served by main, visuals.ts). All are read from the call's arguments and its result's
-// details, whether the call streams in or the session file is opened.
+// details, whether the call streams in or the session file is opened. A call that adds, changes or deletes one of the
+// user's todos is the todo's card, which shows the todo as it is now (the renderer follows the todos stream).
 import { ASK_USER_QUESTION_TOOL_NAME } from "@diffra-ai/cli";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 import { APPROVAL_MODES, type Question } from "../shared/decisions.ts";
 import type { TranscriptItem } from "../shared/session.ts";
+import { TODO_ID_PATTERN } from "../shared/todos.ts";
 import { VISUAL_HTML_LIMIT } from "../shared/visual.ts";
+import { TODO_ADD_TOOL_NAME, TODO_DELETE_TOOL_NAME, TODO_UPDATE_TOOL_NAME } from "./todo-tools.ts";
 
-export type CardItem = Extract<TranscriptItem, { kind: "questions" | "plan" | "visual" }>;
+export type CardItem = Extract<TranscriptItem, { kind: "questions" | "plan" | "visual" | "todo" }>;
 
 const EXIT_PLAN_MODE_TOOL_NAME = "exit_plan_mode";
 /** Diffra Desktop's tool that shows an HTML page the agent wrote as a card in the conversation. */
@@ -24,6 +27,12 @@ export function cardTool(card: CardItem): string {
 			return EXIT_PLAN_MODE_TOOL_NAME;
 		case "visual":
 			return SHOW_VISUAL_TOOL_NAME;
+		case "todo":
+			return card.action === "add"
+				? TODO_ADD_TOOL_NAME
+				: card.action === "update"
+					? TODO_UPDATE_TOOL_NAME
+					: TODO_DELETE_TOOL_NAME;
 	}
 }
 
@@ -40,6 +49,14 @@ export function startCard(id: string, toolName: string, args: unknown): CardItem
 	if (toolName === EXIT_PLAN_MODE_TOOL_NAME && planArgs.Check(args)) {
 		return { kind: "plan", id, plan: args.plan, status: { kind: "waiting" }, file: null };
 	}
+	if (toolName === TODO_ADD_TOOL_NAME) {
+		const title = todoAddArgs.Check(args) ? args.title : "";
+		return { kind: "todo", id, action: "add", todoId: null, title, status: "running" };
+	}
+	if ((toolName === TODO_UPDATE_TOOL_NAME || toolName === TODO_DELETE_TOOL_NAME) && todoIdArgs.Check(args)) {
+		const action = toolName === TODO_UPDATE_TOOL_NAME ? "update" : "delete";
+		return { kind: "todo", id, action, todoId: args.todo_id, title: "", status: "running" };
+	}
 	const visual = visualOf(toolName, args);
 	return visual && { kind: "visual", id, title: visual.title };
 }
@@ -50,6 +67,11 @@ export function startCard(id: string, toolName: string, args: unknown): CardItem
  */
 export function endCard(card: CardItem, details: unknown, timedOut: number | null): CardItem | undefined {
 	if (card.kind === "visual") return visualDetails.Check(details) ? card : undefined;
+	if (card.kind === "todo") {
+		return todoDetails.Check(details)
+			? { ...card, todoId: details.todoId, title: details.title, status: "done" }
+			: undefined;
+	}
 	if (card.kind === "questions") {
 		if (!questionsDetails.Check(details)) return undefined;
 		if (!details.answered) return { ...card, status: { kind: "dismissed" } };
@@ -98,6 +120,9 @@ const planDetails = Compile(
 const visualArgs = Compile(
 	Type.Object({ title: Type.String(), html: Type.String({ minLength: 1, maxLength: VISUAL_HTML_LIMIT }) }),
 );
+const todoAddArgs = Compile(Type.Object({ title: Type.String() }));
+const todoIdArgs = Compile(Type.Object({ todo_id: Type.String({ pattern: TODO_ID_PATTERN }) }));
+const todoDetails = Compile(Type.Object({ todoId: Type.String({ pattern: TODO_ID_PATTERN }), title: Type.String() }));
 const visualDetails = Compile(Type.Object({ shown: Type.Literal(true) }));
 
 // As the tool reads its arguments: a recommendation past the last option is dropped.

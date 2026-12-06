@@ -90,6 +90,25 @@ export class ModelCatalog {
 		return this.runtime.getAvailableSnapshot().map((model) => describeModel(model, this.runtime));
 	}
 
+	/**
+	 * The model for a request no session owns: the default model, or for `fast` the `fastModel` setting when it names
+	 * a known model (`provider/id` or an id alone), else the default; the first signed-in model without a default.
+	 */
+	modelFor(kind: "default" | "fast"): Model<Api> | undefined {
+		const available = this.runtime.getAvailableSnapshot();
+		const reference = kind === "fast" ? this.settings.fastModel() : null;
+		if (reference !== null) {
+			const slash = reference.indexOf("/");
+			const exact =
+				slash > 0 ? this.runtime.getModel(reference.slice(0, slash), reference.slice(slash + 1)) : undefined;
+			if (exact) return exact;
+			const byId = available.filter((model) => model.id === reference);
+			if (byId.length === 1) return byId[0];
+		}
+		const fallback = this.settings.defaults().model;
+		return (fallback && this.runtime.getModel(fallback.provider, fallback.id)) ?? available[0];
+	}
+
 	/** Removes the provider's stored sign-in or key; environment variables and models.json stay. */
 	async signOut(providerId: string): Promise<void> {
 		await this.runtime.logout(providerId, { signal: AbortSignal.timeout(MODEL_TIMEOUT_MS) });

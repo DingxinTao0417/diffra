@@ -73,6 +73,7 @@ import { SignInDialog } from "./sign-in/SignInDialog.tsx";
 import { useCommands, useServers, useWorkspaces } from "./streams.ts";
 import { AboutPage } from "./support/AboutPage.tsx";
 import { ReportPage } from "./support/ReportPage.tsx";
+import { TodosPage } from "./todos/TodosPage.tsx";
 import { Menu, type MenuEntry } from "./ui/Menu.tsx";
 import type { PopoverAnchor } from "./ui/Popover.tsx";
 import { WindowBar } from "./WindowBar.tsx";
@@ -149,7 +150,7 @@ export function Shell({
 		[workspaces],
 	);
 	const view = history.entries[history.index] ?? { kind: "home", workspaceId: null };
-	// The view the user works in: the one on screen, or under Settings, Extensions and SSH the last one before them.
+	// The view the user works in: the one on screen, or under Settings, Extensions, SSH and Todos the last one before them.
 	const work = AWAY.has(view.kind)
 		? (history.entries.slice(0, history.index).findLast((entry) => !AWAY.has(entry.kind)) ?? {
 				kind: "home",
@@ -387,6 +388,15 @@ export function Shell({
 									)
 								) : view.kind === "servers" ? (
 									<ServersPage />
+								) : view.kind === "todos" ? (
+									workspaces && (
+										<TodosPage
+											workspaces={listed}
+											sessions={workspaces.sessions}
+											selected={view.todoId ?? null}
+											origin={work}
+										/>
+									)
 								) : session && workspaces ? (
 									<SessionView
 										key={session.id}
@@ -715,7 +725,7 @@ function EditServer({ serverId, onClose }: { serverId: string; onClose: () => vo
 
 // The views the user goes to away from their work: under them the Extensions view and Settings' Project scope are
 // about the view before.
-const AWAY = new Set<View["kind"]>(["settings", "extensions", "servers"]);
+const AWAY = new Set<View["kind"]>(["settings", "extensions", "servers", "todos"]);
 
 /** The workspace a new session should start in: the one of the session on screen, or the default. */
 function currentWorkspaceId(view: View, sessions: SessionSummary[]): string | null {

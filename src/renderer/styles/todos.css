@@ -1,0 +1,182 @@
+/* The Todos view, the sidebar's due count, the todo cards in the transcript and todo links in messages. */
+.todo-due-count {
+	min-width: 18px;
+	padding: 0 5px;
+	border-radius: 9px;
+	background: var(--err-bg);
+	color: var(--err);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 18px;
+	text-align: center;
+}
+
+.todo-add-text {
+	resize: vertical;
+	min-height: 56px;
+}
+.todo-filters {
+	align-items: center;
+}
+.todo-group-count {
+	margin-left: 8px;
+	font-size: 12px;
+	font-weight: 400;
+}
+.todo-row {
+	padding: 8px 14px;
+	align-items: flex-start;
+}
+.todo-row > .checkbox {
+	margin-top: 2px;
+}
+.todo-row-main {
+	min-width: 0;
+	gap: 3px;
+}
+.todo-title {
+	min-width: 0;
+}
+.todo-title.draft {
+	color: var(--muted);
+	font-style: italic;
+}
+.todo-row.done .todo-title,
+.todo-card-title.done,
+.todo-subtask-title.done {
+	color: var(--faint);
+	text-decoration: line-through;
+}
+.todo-title-failed {
+	flex: none;
+	color: var(--warn);
+}
+.todo-meta {
+	align-items: center;
+}
+.todo-due.today {
+	color: var(--warn);
+	font-weight: 600;
+}
+.todo-due.over {
+	color: var(--err);
+	font-weight: 600;
+}
+.todo-prio {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+.todo-prio.p-high {
+	color: var(--err);
+}
+.todo-prio.p-medium {
+	color: var(--warn);
+}
+.todo-prio.p-low {
+	color: var(--info);
+}
+.todo-tag {
+	color: var(--accent);
+}
+
+.todo-editor {
+	min-width: 0;
+}
+.todo-content {
+	resize: vertical;
+	min-height: 120px;
+}
+.todo-date {
+	width: 150px;
+}
+.todo-time {
+	width: 110px;
+}
+.todo-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.todo-chip-x {
+	display: inline-flex;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--muted);
+	cursor: pointer;
+}
+.todo-chip-x:hover {
+	color: var(--text);
+}
+.todo-tag-input {
+	width: 140px;
+	height: 28px;
+}
+.todo-subtask {
+	align-items: center;
+}
+.todo-subtask-title {
+	height: 28px;
+	min-width: 0;
+}
+.todo-session {
+	justify-content: flex-start;
+	max-width: 100%;
+	min-width: 0;
+}
+.todo-send {
+	padding-top: 12px;
+	border-top: 1px solid var(--border);
+}
+
+.todo-card {
+	width: 100%;
+	align-items: center;
+	color: var(--text);
+	font: inherit;
+	text-align: left;
+}
+button.todo-card {
+	cursor: pointer;
+}
+button.todo-card:hover {
+	border-color: var(--accent);
+}
+.todo-card-icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--accent);
+}
+.todo-card-main {
+	min-width: 0;
+	gap: 2px;
+}
+
+.todo-ref {
+	display: inline;
+	padding: 0 4px;
+	border: 0;
+	border-radius: 4px;
+	background: var(--accent-bg);
+	color: var(--accent);
+	font: inherit;
+	cursor: pointer;
+}
+.todo-ref:disabled {
+	background: var(--surface);
+	color: var(--faint);
+	text-decoration: line-through;
+	cursor: default;
+}
+/* The row's items sit at its top; the delete button, and the confirm button in its place, at its middle. */
+.todo-row > .btn {
+	flex: none;
+	align-self: center;
+}
+.todo-row-delete {
+	color: var(--muted);
+}
+.todo-row-delete:hover {
+	color: var(--err);
+}

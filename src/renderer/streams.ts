@@ -15,6 +15,7 @@ import {
 	type SubagentLog,
 } from "../shared/session.ts";
 import type { UpdateState } from "../shared/support.ts";
+import type { TodosView } from "../shared/todos.ts";
 
 type Snapshot<S extends StreamName> = Streams[S]["snapshot"];
 
@@ -110,6 +111,13 @@ const servers = new StreamStore("servers", null, (_state, event) => event);
 /** The SSH servers with their states and the questions their connections ask; null until sent. */
 export function useServers(): ServersView | null {
 	return useSyncExternalStore(servers.subscribe, servers.getSnapshot);
+}
+
+const todos = new StreamStore("todos", null, (_state, event) => event);
+
+/** The user's todos; null until sent. */
+export function useTodos(): TodosView | null {
+	return useSyncExternalStore(todos.subscribe, todos.getSnapshot);
 }
 
 const sessions = new Map<string, StreamStore<"session">>();

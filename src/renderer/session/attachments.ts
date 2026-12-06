@@ -1,13 +1,16 @@
 // What the composer attaches to a message: images (picked, pasted or dropped), text files, and long pasted
 // text, folded into a chip as the CLI folds a long paste. Files are read in the window with the File API, so
 // main never reads a path the window names. On send, pasted text and files go into the message's text the way
-// the CLI writes `@file` arguments (`<file name="…">…</file>`), and images go with it as image content.
+// the CLI writes `@file` arguments (`<file name="…">…</file>`), and images go with it as image content. A todo the
+// Todos view sent is a chip too, and goes as its reference at the end, which links the todo to the session.
 import type { ImageAttachment } from "../../shared/ipc.ts";
+import { todoRef } from "../../shared/todos.ts";
 
 export type Attachment =
 	| { kind: "image"; id: number; name: string; image: ImageAttachment }
 	| { kind: "file"; id: number; name: string; text: string }
-	| { kind: "paste"; id: number; text: string; lines: number };
+	| { kind: "paste"; id: number; text: string; lines: number }
+	| { kind: "todo"; id: number; name: string; todoId: string };
 
 /** What the composer sends: the text with attached files and pastes written into it, and the images. */
 export interface Outgoing {
@@ -69,6 +72,12 @@ export function foldPaste(text: string): Attachment | null {
 	return { kind: "paste", id: nextId, text, lines };
 }
 
+/** A todo as a chip, named by its title. */
+export function todoAttachment(todoId: string, title: string): Attachment {
+	nextId += 1;
+	return { kind: "todo", id: nextId, name: title, todoId };
+}
+
 /** The message for the typed text and the attachments, or null when there is nothing to send. */
 export function outgoing(typed: string, attachments: readonly Attachment[]): Outgoing | null {
 	const parts = [typed.trim()];
@@ -83,7 +92,9 @@ export function outgoing(typed: string, attachments: readonly Attachment[]): Out
 		}
 	}
 	const text = parts.filter((part) => part !== "").join("\n\n");
-	return text === "" ? null : { text, images };
+	if (text === "") return null;
+	const refs = attachments.flatMap((attachment) => (attachment.kind === "todo" ? [todoRef(attachment.todoId)] : []));
+	return { text: refs.length > 0 ? `${text}\n\n${refs.join(" ")}` : text, images };
 }
 
 function isImageType(type: string): type is ImageAttachment["mimeType"] {

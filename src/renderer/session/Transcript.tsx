@@ -2,7 +2,7 @@
 // group is open while it is the live end of a run ("Working · 39s") and collapses to a one-line summary of what
 // it did when done; one with a failed step stays open at that step. The detail level decides the rest: Normal shows
 // thoughts as one line inside groups, Thinking shows them as blocks of their own, and Verbose also opens every
-// group and step. Subagents, the agent's questions, plans and visuals, the files a turn edited, summaries and system lines
+// group and step. Subagents, the agent's questions, plans, visuals and todos, the files a turn edited, summaries and system lines
 // stand between groups. While a run goes on and writes nothing, the last line says what it does. Images show as
 // thumbnails in the user's message and under a collapsed group's line, and consecutive edits of one file as one row.
 // A group with more rows than fit its box scrolls inside that box instead of pushing the conversation down: a long
@@ -11,8 +11,11 @@ import { ChevronRight } from "lucide-react";
 import { type CSSProperties, memo, useLayoutEffect, useRef, useState } from "react";
 import type { TranscriptDetail } from "../../shared/ipc.ts";
 import type { SessionSnapshot, TranscriptItem } from "../../shared/session.ts";
+import { messageParts, titleText } from "../../shared/todos.ts";
+import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { contextText } from "../models/model-text.ts";
+import { useTodos } from "../streams.ts";
 import { clock, duration, useNow } from "../time.ts";
 import { CopyButton } from "../ui/CopyButton.tsx";
 import { ActivityLine } from "./ActivityLine.tsx";
@@ -24,6 +27,7 @@ import { PlanCard } from "./PlanCard.tsx";
 import { QuestionsCard } from "./QuestionsCard.tsx";
 import { EditsRow, StepRow, ThinkingBlock, ThoughtRow } from "./steps/StepRow.tsx";
 import { groupSummary } from "./steps/step-text.ts";
+import { TodoCard } from "./TodoCard.tsx";
 import { TurnFilesCard } from "./TurnFilesCard.tsx";
 import { VisualCard } from "./VisualCard.tsx";
 
@@ -83,6 +87,8 @@ export function Transcript({
 							return <QuestionsCard key={item.id} item={item} />;
 						case "visual":
 							return <VisualCard key={item.id} sessionId={sessionId} item={item} />;
+						case "todo":
+							return <TodoCard key={item.id} item={item} />;
 						case "thinking":
 							return (
 								<ThinkingBlock
@@ -179,7 +185,7 @@ const Item = memo(function Item({
 								))}
 							</div>
 						)}
-						{item.text}
+						<MessageText text={item.text} />
 					</div>
 					<div className="umsg-act">
 						{item.text !== "" && <CopyButton text={item.text} label={t("actions.copyMessage")} />}
@@ -214,6 +220,32 @@ const Item = memo(function Item({
 			);
 	}
 });
+
+// A user message's text, its todo references (`[todo:<id>]`, which Send puts in) as links to the todo.
+function MessageText({ text }: { text: string }) {
+	const t = useT();
+	const actions = useActions();
+	const todos = useTodos();
+	const parts = messageParts(text);
+	if (parts.every((part) => part.kind === "text")) return text;
+	return parts.map((part, index) => {
+		const key = `${index}`;
+		if (part.kind === "text") return <span key={key}>{part.text}</span>;
+		const todo = todos?.todos.find(({ id }) => id === part.id);
+		return (
+			<button
+				key={key}
+				type="button"
+				className="todo-ref"
+				disabled={todos !== null && todo === undefined}
+				title={todo ? t("todos.cardOpen", { title: titleText(todo.title) }) : t("todos.deleted")}
+				onClick={() => actions.navigate({ kind: "todos", todoId: part.id })}
+			>
+				{todo ? titleText(todo.title) : t("todos.ref")}
+			</button>
+		);
+	});
+}
 
 const NOTICE_CLASSES = { info: "faint", success: "", warning: "warn", error: "err" } as const;
 const DOT_CLASSES = { info: "", success: "ok", warning: "warn", error: "err" } as const;

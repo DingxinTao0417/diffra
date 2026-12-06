@@ -259,6 +259,18 @@ export type TranscriptItem =
 	 * sandboxed frame; main serves its HTML at `visualUrl` (shared/visual.ts), so the item carries only its title.
 	 */
 	| { kind: "visual"; id: string; title: string }
+	/**
+	 * A call that added, changed or deleted one of the user's todos (shared/todos.ts). `todoId` is null until an add
+	 * returns; `title` is the todo's title when the call returned (the card shows the live one while the todo exists).
+	 */
+	| {
+			kind: "todo";
+			id: string;
+			action: "add" | "update" | "delete";
+			todoId: string | null;
+			title: string;
+			status: "running" | "done";
+	  }
 	| { kind: "turn_files"; id: string; turnId: string; files: TurnFile[]; undone: boolean }
 	/** The session entry of the reply, which "fork from here" forks at, when it was written, and what the run used. */
 	| { kind: "actions"; id: string; entryId: string; at: number; usage: RunUsage }

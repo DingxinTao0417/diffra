@@ -88,6 +88,7 @@ import {
 } from "./settings.ts";
 import type { AboutInfo, ReportBundle, ReportInfo, UpdateState } from "./support.ts";
 import { SHELL_KINDS, type ShellChoice, type TerminalOutput } from "./terminals.ts";
+import { TODO_CONTENT_LIMIT, TodoIdSchema, TodoPatchSchema, type TodosView } from "./todos.ts";
 
 export type Platform = "win32" | "darwin" | "linux";
 export type Language = "zh-CN" | "en";
@@ -957,6 +958,25 @@ export const requestSchemas = {
 	"servers.answer": Type.Object({ promptId: Id, answer: PromptAnswerSchema }),
 	/** Asks for a private key file, starting in `~/.ssh`. */
 	"servers.pickKey": Type.Object({}),
+	/** Adds a todo from what the user wrote; the model writes its title unless `title` gives one. */
+	"todos.add": Type.Object({
+		content: Type.String({ minLength: 1, maxLength: TODO_CONTENT_LIMIT, pattern: "\\S" }),
+		patch: TodoPatchSchema,
+	}),
+	"todos.update": Type.Object({ todoId: TodoIdSchema, patch: TodoPatchSchema }),
+	"todos.remove": Type.Object({ todoId: TodoIdSchema }),
+	/** Asks the model for a todo's title again after it failed. */
+	"todos.retryTitle": Type.Object({ todoId: TodoIdSchema }),
+	/** The message that hands a todo to a session, as the todo stands. */
+	"todos.prompt": Type.Object({ todoId: TodoIdSchema }),
+	/**
+	 * The todo's notes rewritten by the fast model as a prompt for an agent; `content` is what the field holds, saved
+	 * or not. Nothing is saved here: the view saves what the user keeps.
+	 */
+	"todos.optimize": Type.Object({
+		todoId: TodoIdSchema,
+		content: Type.String({ minLength: 1, maxLength: TODO_CONTENT_LIMIT, pattern: "\\S" }),
+	}),
 };
 
 export type RequestName = keyof typeof requestSchemas;
@@ -1434,6 +1454,12 @@ export interface RequestResults {
 	"servers.answer": null;
 	/** The chosen file, or null when the dialog was cancelled. */
 	"servers.pickKey": string | null;
+	"todos.add": { todoId: string };
+	"todos.update": null;
+	"todos.remove": null;
+	"todos.retryTitle": null;
+	"todos.prompt": string;
+	"todos.optimize": string;
 }
 
 export type RequestErrorCode = "unknown_request" | "bad_request" | "failed";
@@ -1486,6 +1512,8 @@ export interface Streams {
 	update: { key: null; snapshot: UpdateState; event: UpdateState };
 	/** The SSH servers with their states and open questions; each event is the whole new view. */
 	servers: { key: null; snapshot: ServersView; event: ServersView };
+	/** The Todos view's todos; each event is the whole new view. */
+	todos: { key: null; snapshot: TodosView; event: TodosView };
 }
 
 export type StreamName = keyof Streams;

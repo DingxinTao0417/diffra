@@ -7,7 +7,7 @@
 // and lists the session's MCP servers with what the session shows of them; `/` and `@` complete commands and files. Attached images get a warning when the model can't read
 // them. The approval control picks the tier; the model control opens the model menu, also with Ctrl L.
 
-import { ArrowUp, ChevronDown, CornerDownLeft, FileUp, Pencil, Plus, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, ChevronDown, CornerDownLeft, FileUp, ListTodo, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import {
 	type ClipboardEvent,
 	type KeyboardEvent,
@@ -604,6 +604,7 @@ function AttachmentChip({ attachment, onRemove }: { attachment: Attachment; onRe
 					alt=""
 				/>
 			)}
+			{attachment.kind === "todo" && <ListTodo size={13} strokeWidth={1.8} aria-hidden="true" />}
 			<span className={attachment.kind === "file" ? "mono ell" : "ell"}>{name}</span>
 			<button
 				type="button"

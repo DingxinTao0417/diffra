@@ -895,6 +895,43 @@ describe("TranscriptMapper cards", () => {
 		expect(items[0]).toEqual({ kind: "visual", id: "v1", title: "Flow" });
 		expect(target.visualHtml("v1")).toBe("<p>a</p>");
 	});
+
+	it("turns the user's todo tools into todo cards, and a failed call into a tool row", () => {
+		const target = mapper();
+		const added = play(target, [
+			{ type: "tool_execution_start", toolCallId: "t1", toolName: "user_todo_add", args: { title: "Ship it" } },
+		]);
+		expect(added.snapshot.items).toEqual([
+			{ kind: "todo", id: "t1", action: "add", todoId: null, title: "Ship it", status: "running" },
+		]);
+		const done = play(target, [
+			toolEnd("t1", "user_todo_add", {
+				content: [{ type: "text", text: "Added" }],
+				details: { todoId: "abc123", title: "Ship it" },
+			}),
+		]);
+		expect(done.emitted).toEqual([
+			{
+				kind: "item_changed",
+				item: { kind: "todo", id: "t1", action: "add", todoId: "abc123", title: "Ship it", status: "done" },
+			},
+		]);
+
+		const declined = mapper();
+		const started = play(declined, [
+			{ type: "tool_execution_start", toolCallId: "t2", toolName: "user_todo_delete", args: { todo_id: "abc123" } },
+		]);
+		expect(started.snapshot.items).toMatchObject([{ kind: "todo", action: "delete", todoId: "abc123" }]);
+		const kept = play(declined, [
+			toolEnd("t2", "user_todo_delete", { content: [{ type: "text", text: "The user kept the todo" }] }, true),
+		]);
+		expect(kept.emitted).toMatchObject([
+			{
+				kind: "item_changed",
+				item: { kind: "tool", step: { kind: "other", name: "user_todo_delete" }, status: "failed" },
+			},
+		]);
+	});
 });
 
 // An assistant message as a provider ends it: with what it used, when its request started and how long it took.
