@@ -1,7 +1,7 @@
 {
 	"name": "diffra-desktop",
 	"productName": "Diffra",
-	"version": "0.2.0",
+	"version": "0.2.4",
 	"private": true,
 	"description": "Desktop app for the Diffra coding agent",
 	"author": "Diffra",
