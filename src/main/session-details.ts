@@ -70,8 +70,8 @@ export function sessionUsage(session: AgentSession): SessionUsage | null {
 	return {
 		contextTokens: context?.tokens ?? null,
 		contextWindow,
-		// Compaction starts once the context passes the window less the reserve (shouldCompact in the SDK).
-		compactAt: compaction.enabled && contextWindow > 0 ? contextWindow - compaction.reserveTokens : null,
+		// Compaction starts once the context passes this share of the window (shouldCompact in the SDK).
+		compactAt: compaction.enabled && contextWindow > 0 ? (contextWindow * compaction.thresholdPercent) / 100 : null,
 		cost: session.getSessionStats().cost,
 		cacheHits: latestCacheHits(session.sessionManager.getEntries()),
 		cacheWarming: { mode: session.settingsManager.getCacheWarmingMode(), state: cacheWarmingState(session) },

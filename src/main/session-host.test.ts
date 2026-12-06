@@ -1241,7 +1241,7 @@ describe("SessionHost panel and overview", () => {
 		const usage = view.current().usage;
 		expect(usage).toMatchObject({ cost: 0, cacheWarming: { mode: expect.any(String) } });
 		expect(usage?.contextWindow).toBeGreaterThan(0);
-		expect(usage?.compactAt).toBe((usage?.contextWindow ?? 0) - DEFAULT_COMPACTION_SETTINGS.reserveTokens);
+		expect(usage?.compactAt).toBe(((usage?.contextWindow ?? 0) * DEFAULT_COMPACTION_SETTINGS.thresholdPercent) / 100);
 		expect(host.details(id)).toMatchObject({
 			messages: { user: 1, assistant: 1 },
 			costs: [{ model: "faux/faux-1", cost: 0 }],

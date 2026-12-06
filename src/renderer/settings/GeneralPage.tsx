@@ -450,7 +450,7 @@ function GeneralRows({
 							id="compact"
 							label={t("general.compact")}
 							help={t("general.compactHelp")}
-							readOnly={readOnly("compaction")}
+							readOnly={readOnly("compaction", "compactionPercent")}
 						>
 							<SharedToggle
 								setting={settings.compaction}
@@ -459,17 +459,18 @@ function GeneralRows({
 								onChange={(value) => setShared({ key: "compaction", value })}
 							/>
 							<SharedText
-								setting={settings.compactionReserve}
+								setting={settings.compactionPercent}
 								scope="user"
-								label={t("general.reserve")}
+								label={t("general.compactPercent")}
+								placeholder="80"
 								className="input narrow"
+								onSave={(text) => {
+									const value = Number(text.trim().replace(/%$/, ""));
+									if (Number.isInteger(value) && value >= 1 && value <= 100)
+										setShared({ key: "compactionPercent", value });
+								}}
 							/>
-							<SharedText
-								setting={settings.compactionKeep}
-								scope="user"
-								label={t("general.keep")}
-								className="input narrow"
-							/>
+							<span className="xs faint">%</span>
 						</SettingRow>
 						<SettingRow id="branch-summary" label={t("general.branchSummary")} readOnly>
 							<SharedToggle

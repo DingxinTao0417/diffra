@@ -31,13 +31,9 @@ const FIELDS: {
 	webSearchMax: { path: ["webSearch", "maxPerSession"] },
 	sessionDir: { path: ["sessionDir"], value: (manager) => manager.getSessionDir() },
 	compaction: { path: ["compaction", "enabled"], value: (manager) => manager.getCompactionEnabled() },
-	compactionReserve: {
-		path: ["compaction", "reserveTokens"],
-		value: (manager) => manager.getCompactionReserveTokens(),
-	},
-	compactionKeep: {
-		path: ["compaction", "keepRecentTokens"],
-		value: (manager) => manager.getCompactionKeepRecentTokens(),
+	compactionPercent: {
+		path: ["compaction", "thresholdPercent"],
+		value: (manager) => manager.getCompactionThresholdPercent(),
 	},
 	branchSummarySkip: {
 		path: ["branchSummary", "skipPrompt"],
@@ -140,6 +136,9 @@ export class CliSettings {
 				break;
 			case "compaction":
 				manager.setCompactionEnabled(change.value);
+				break;
+			case "compactionPercent":
+				manager.setCompactionThresholdPercent(change.value);
 				break;
 			case "imageResize":
 				manager.setImageAutoResize(change.value);

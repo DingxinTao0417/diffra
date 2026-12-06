@@ -27,7 +27,7 @@ describe("CliSettings.read", () => {
 	it("shows the CLI's defaults where the SDK has them, and nothing for settings without one", async () => {
 		const view = await new CliSettings(agentDir).read(null);
 		expect(view.settings.steeringMode).toEqual({ user: null, project: null, value: "one-at-a-time" });
-		expect(view.settings.compactionReserve).toEqual({ user: null, project: null, value: 16384 });
+		expect(view.settings.compactionPercent).toEqual({ user: null, project: null, value: 80 });
 		expect(view.settings.transport.value).toBe("auto");
 		expect(view.settings.fastModel).toEqual({ user: null, project: null, value: null });
 		expect(view.project).toBeNull();
@@ -50,10 +50,10 @@ describe("CliSettings.read", () => {
 	});
 
 	it("shows a value of the wrong kind as unset", async () => {
-		writeFileSync(userFile(), JSON.stringify({ transport: "pigeon", compaction: { reserveTokens: "many" } }));
+		writeFileSync(userFile(), JSON.stringify({ transport: "pigeon", compaction: { thresholdPercent: "many" } }));
 		const view = await new CliSettings(agentDir).read(null);
 		expect(view.settings.transport).toEqual({ user: null, project: null, value: null });
-		expect(view.settings.compactionReserve).toEqual({ user: null, project: null, value: null });
+		expect(view.settings.compactionPercent).toEqual({ user: null, project: null, value: null });
 	});
 
 	it("reports a settings file the SDK can't read", async () => {
@@ -68,6 +68,7 @@ describe("CliSettings.change", () => {
 		const settings = new CliSettings(agentDir);
 		await settings.change({ key: "steeringMode", value: "all" });
 		await settings.change({ key: "compaction", value: false });
+		await settings.change({ key: "compactionPercent", value: 70 });
 		await settings.change({ key: "shellPrefix", value: "set -e;" });
 		await settings.change({ key: "outputPad", value: 0 });
 		expect(JSON.parse(readFileSync(userFile(), "utf8"))).toEqual({
@@ -75,7 +76,7 @@ describe("CliSettings.change", () => {
 			theme: "dark",
 			steeringMode: "all",
 			followUpMode: "all",
-			compaction: { enabled: false },
+			compaction: { enabled: false, thresholdPercent: 70 },
 			shellCommandPrefix: "set -e;",
 			outputPad: 0,
 		});
@@ -83,6 +84,7 @@ describe("CliSettings.change", () => {
 		expect(cli.getSteeringMode()).toBe("all");
 		expect(cli.getFollowUpMode()).toBe("all");
 		expect(cli.getCompactionEnabled()).toBe(false);
+		expect(cli.getCompactionThresholdPercent()).toBe(70);
 		expect(settings.outputPad()).toBe(0);
 		expect(existsProjectFile()).toBe(false);
 	});
