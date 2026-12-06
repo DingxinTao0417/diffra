@@ -12,10 +12,8 @@
 	padding: 0 6px;
 }
 .page.onboarding {
+	width: min(100%, 900px);
 	padding-top: 56px;
-}
-.page.onboarding > * {
-	max-width: 900px;
 }
 .onboarding-choose {
 	align-self: flex-start;

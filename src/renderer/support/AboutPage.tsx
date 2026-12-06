@@ -10,7 +10,15 @@ import { useActions } from "../actions.tsx";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { Markdown } from "../session/Markdown.tsx";
-import { Page, SettingRow, Toggle, useFieldFocus, usePageData } from "../settings/controls.tsx";
+import {
+	Page,
+	PageHeader,
+	SettingRow,
+	SettingsSection,
+	Toggle,
+	useFieldFocus,
+	usePageData,
+} from "../settings/controls.tsx";
 import { useDesktopSettings, useUpdate } from "../streams.ts";
 import { LogoSymbol } from "../ui/Logo.tsx";
 
@@ -43,56 +51,56 @@ export function AboutPage({ field }: { field: string | undefined }) {
 			});
 	};
 	return (
-		<Page error={error}>
-			<div className="row g16">
-				<LogoSymbol size={40} />
-				<div className="col g4">
-					<h1 className="h1">{t("about.title")}</h1>
-					{info && (
-						<span className="sm muted">
-							{t("about.versions", {
+		<Page wide error={error}>
+			<PageHeader
+				title={t("about.title")}
+				description={
+					info
+						? t("about.versions", {
 								version: info.version,
 								agent: info.agentVersion,
 								license: info.agentLicense,
-							})}
-						</span>
-					)}
+							})
+						: undefined
+				}
+				actions={<LogoSymbol size={40} />}
+			/>
+			<SettingsSection title={t("about.update")}>
+				{update && <UpdateCard state={update} />}
+				<div className="box">
+					<SettingRow id="auto-update" label={t("about.autoCheck")} help={t("about.autoCheckHelp")}>
+						<Toggle
+							label={t("about.autoCheck")}
+							checked={desktop?.autoUpdate ?? true}
+							onChange={(value) =>
+								request("settings.setDesktop", { change: { kind: "autoUpdate", value } }).catch(actions.report)
+							}
+						/>
+						<button
+							type="button"
+							className="btn sm"
+							disabled={!update || update.kind === "unavailable" || update.kind === "checking"}
+							onClick={() => request("update.check", {}).catch(actions.report)}
+						>
+							{t("about.checkNow")}
+						</button>
+					</SettingRow>
+					<SettingRow id="packages" label={t("about.packages")} help={packagesText(packages, offline, t)}>
+						<button
+							type="button"
+							className="btn sm"
+							onClick={() => actions.navigate({ kind: "extensions", tab: "packages", field: "packages" })}
+						>
+							{t("about.updatePackages")}
+						</button>
+					</SettingRow>
+					<SettingRow id="catalogs" label={t("about.catalogs")} help={catalogsText(catalogs, t)}>
+						<button type="button" className="btn sm" disabled={catalogs?.kind === "refreshing"} onClick={refresh}>
+							{t("about.refresh")}
+						</button>
+					</SettingRow>
 				</div>
-			</div>
-			{update && <UpdateCard state={update} />}
-			<div className="box">
-				<SettingRow id="auto-update" label={t("about.autoCheck")} help={t("about.autoCheckHelp")}>
-					<Toggle
-						label={t("about.autoCheck")}
-						checked={desktop?.autoUpdate ?? true}
-						onChange={(value) =>
-							request("settings.setDesktop", { change: { kind: "autoUpdate", value } }).catch(actions.report)
-						}
-					/>
-					<button
-						type="button"
-						className="btn sm"
-						disabled={!update || update.kind === "unavailable" || update.kind === "checking"}
-						onClick={() => request("update.check", {}).catch(actions.report)}
-					>
-						{t("about.checkNow")}
-					</button>
-				</SettingRow>
-				<SettingRow id="packages" label={t("about.packages")} help={packagesText(packages, offline, t)}>
-					<button
-						type="button"
-						className="btn sm"
-						onClick={() => actions.navigate({ kind: "extensions", tab: "packages", field: "packages" })}
-					>
-						{t("about.updatePackages")}
-					</button>
-				</SettingRow>
-				<SettingRow id="catalogs" label={t("about.catalogs")} help={catalogsText(catalogs, t)}>
-					<button type="button" className="btn sm" disabled={catalogs?.kind === "refreshing"} onClick={refresh}>
-						{t("about.refresh")}
-					</button>
-				</SettingRow>
-			</div>
+			</SettingsSection>
 			{info && <Releases info={info} />}
 			{info && <Environment info={info} />}
 			<Links />
@@ -152,7 +160,7 @@ function UpdateCard({ state }: { state: UpdateState }) {
 	}
 	const releaseNotes = state.kind === "ready" || state.kind === "downloading" ? state.notes : null;
 	return (
-		<section className="box" aria-label={t("about.update")}>
+		<div className="box">
 			<div className="box-b row wrap g12">
 				<span className={dot} aria-hidden="true" />
 				<span className="grow b">{text}</span>
@@ -168,7 +176,7 @@ function UpdateCard({ state }: { state: UpdateState }) {
 					<Markdown text={releaseNotes} />
 				</div>
 			)}
-		</section>
+		</div>
 	);
 }
 
@@ -176,11 +184,7 @@ function UpdateCard({ state }: { state: UpdateState }) {
 function Releases({ info }: { info: AboutInfo }) {
 	const t = useT();
 	return (
-		<>
-			<div className="col g4">
-				<h2 className="h2">{t("about.whatsNew")}</h2>
-				<p className="xs faint">{t("about.whatsNewNote")}</p>
-			</div>
+		<SettingsSection title={t("about.whatsNew")} description={t("about.whatsNewNote")}>
 			<div className="box list sm">
 				{info.releases.map((release, index) => (
 					<details key={release.version} className="li release" open={index === 0}>
@@ -193,7 +197,7 @@ function Releases({ info }: { info: AboutInfo }) {
 					</details>
 				))}
 			</div>
-		</>
+		</SettingsSection>
 	);
 }
 
@@ -209,9 +213,8 @@ function Environment({ info }: { info: AboutInfo }) {
 	};
 	const open = (folder: "agent" | "sessions") => request("about.openFolder", { folder }).catch(actions.report);
 	return (
-		<>
-			<h2 className="h2">{t("about.environment")}</h2>
-			<div id="setting-environment" className="box scrollx">
+		<SettingsSection title={t("about.environment")} id="setting-environment">
+			<div className="box scrollx">
 				<table className="tbl narrow-table">
 					<tbody>
 						<tr>
@@ -260,7 +263,7 @@ function Environment({ info }: { info: AboutInfo }) {
 					</tbody>
 				</table>
 			</div>
-		</>
+		</SettingsSection>
 	);
 }
 
@@ -277,16 +280,18 @@ function Links() {
 		["about.github", "https://github.com/DingxinTao0417/diffra"],
 	];
 	return (
-		<nav className="row wrap xs" aria-label={t("about.links")}>
-			{links.map(([label, href], index) => (
-				<span key={label} className="row g4">
-					{index > 0 && <span className="faint">·</span>}
-					<a className="accent" href={href}>
-						{t(label)}
-					</a>
-				</span>
-			))}
-		</nav>
+		<SettingsSection title={t("about.links")}>
+			<nav className="row wrap xs" aria-label={t("about.links")}>
+				{links.map(([label, href], index) => (
+					<span key={label} className="row g4">
+						{index > 0 && <span className="faint">·</span>}
+						<a className="accent" href={href}>
+							{t(label)}
+						</a>
+					</span>
+				))}
+			</nav>
+		</SettingsSection>
 	);
 }
 

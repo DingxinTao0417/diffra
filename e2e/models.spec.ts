@@ -19,11 +19,13 @@ async function openSettings(page: Page) {
 		.click();
 	await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Models & providers" }).click();
 	await expect(page.getByRole("heading", { name: "Models & providers" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "＋ Add custom provider" })).toBeVisible();
 }
 
-/** Opens the sign-in dialog from Settings and picks a provider. */
+/** Opens the sign-in dialog from a provider row and picks a provider. */
 async function pickProvider(page: Page, name: string) {
-	await page.getByRole("button", { name: "＋ Sign in to a provider" }).click();
+	const row = page.getByRole("row", { name: new RegExp(name) });
+	await row.getByRole("button", { name: "Sign in", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "Sign in", exact: true });
 	await dialog.getByRole("textbox", { name: "Search providers" }).fill(name);
 	await dialog.getByRole("option", { name: new RegExp(name) }).click();

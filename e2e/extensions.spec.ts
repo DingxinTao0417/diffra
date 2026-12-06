@@ -307,7 +307,7 @@ test("a package installed in the Extensions view reaches the open session's `/` 
 });
 
 test("Settings has no Extensions or MCP entry; About, Report and an old #settings=mcp open the Extensions view", async () => {
-	const { page, errors, close } = await launch({ settings: {} });
+	const { app, page, errors, close } = await launch({ settings: {} });
 	await openWorkspace(page);
 	await page.keyboard.press(`${mod}+Comma`);
 	await expect(nav(page).getByRole("button", { name: "General" })).toBeVisible();
@@ -322,8 +322,12 @@ test("Settings has no Extensions or MCP entry; About, Report and an old #setting
 	await expect(nav(page)).toBeHidden();
 	await expect(sidebar(page)).toBeVisible();
 
-	await page.keyboard.press(`${mod}+Comma`);
-	await nav(page).getByRole("button", { name: "Report a problem" }).click();
+	await app.evaluate(({ Menu }) => {
+		const help = Menu.getApplicationMenu()?.items.find((item) => item.label === "Help");
+		const report = help?.submenu?.items.find((item) => item.label === "Report a Problem…");
+		if (!report) throw new Error("No Help › Report a Problem….");
+		report.click();
+	});
 	await page.locator(".li", { hasText: "Extension errors" }).getByRole("button", { name: "View" }).click();
 	await expect(page.getByRole("heading", { name: "Extensions", level: 1 })).toBeVisible();
 	await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();

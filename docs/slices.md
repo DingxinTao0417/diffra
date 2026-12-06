@@ -311,6 +311,8 @@ Carry-over:
 
 ## S11 Settings and customization
 
+UI follow-up: Settings uses one unified configuration. General and Permissions no longer show User / Project scope selectors; Report a problem remains available from Help but is not a Settings section; the Models & providers primary action adds a custom provider.
+
 Boards: 设置 · 通用, 外观, 指令文件, 扩展管理 (packages, skills, prompt templates), 扩展管理 · MCP, 项目信任 (page), Hooks, 子智能体定义与默认值, 自动记忆, Worktree 与 LSP.
 
 - Settings pages with User and Project scope, search, and the fields on each board.

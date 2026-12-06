@@ -58,10 +58,7 @@ const GROUPS: ReadonlyArray<{
 	},
 	{
 		label: "settings.groupDiffra",
-		pages: [
-			{ page: "about", label: "settings.about" },
-			{ page: "report", label: "settings.report" },
-		],
+		pages: [{ page: "about", label: "settings.about" }],
 	},
 ];
 

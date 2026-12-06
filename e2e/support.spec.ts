@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { launch, openedLinks, openedPaths, startedEditors, startSession, transcript } from "./helpers.ts";
 
-const mod = process.platform === "darwin" ? "Meta" : "Control";
 const nav = (page: Page) => page.getByRole("navigation", { name: "Settings" });
 
 interface RecordedReport {
@@ -19,6 +18,15 @@ function sentReports(app: ElectronApplication): Promise<RecordedReport[]> {
 	);
 }
 
+function openReport(app: ElectronApplication): Promise<void> {
+	return app.evaluate(({ Menu }) => {
+		const help = Menu.getApplicationMenu()?.items.find((item) => item.label === "Help");
+		const report = help?.submenu?.items.find((item) => item.label === "Report a Problem…");
+		if (!report) throw new Error("No Help › Report a Problem….");
+		report.click();
+	});
+}
+
 test("Report a problem shows the whole report, saves it as a zip, and sends it only on Send", async () => {
 	const { app, page, dir, errors, close } = await launch({ settings: { externalEditor: "code --wait" } });
 	writeFileSync(
@@ -27,8 +35,7 @@ test("Report a problem shows the whole report, saves it as a zip, and sends it o
 	);
 	await startSession(page, "hello");
 	await expect(transcript(page).getByText("Echo: hello")).toBeVisible();
-	await page.keyboard.press(`${mod}+Comma`);
-	await nav(page).getByRole("button", { name: "Report a problem" }).click();
+	await openReport(app);
 	await expect(page.getByRole("heading", { name: "Report a problem", level: 1 })).toBeVisible();
 	await expect(page.getByText(/Diffra crashed on .* \(TypeError in vim-mode\)/)).toBeVisible();
 	await page.getByRole("textbox", { name: /What went wrong/ }).fill("The editor froze after a paste.");
@@ -89,7 +96,7 @@ test("Report a problem shows the whole report, saves it as a zip, and sends it o
 		if (reports) reports.offline = true;
 	});
 	await nav(page).getByRole("button", { name: "General" }).click();
-	await nav(page).getByRole("button", { name: "Report a problem" }).click();
+	await openReport(app);
 	await expect(page.getByText("Offline mode: uploading needs network. Save as zip instead.")).toBeVisible();
 	await expect(page.getByRole("button", { name: "Upload report…" })).toBeDisabled();
 	expect(errors).toEqual([]);

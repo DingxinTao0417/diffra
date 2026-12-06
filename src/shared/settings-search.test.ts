@@ -21,6 +21,13 @@ describe("searchFields", () => {
 		expect(searchFields("代理", en)).toEqual([]);
 	});
 
+	it("includes the unified data and about fields, but not the removed report section", () => {
+		expect(searchFields("data folder", en).map(({ id }) => id)).toContain("data-folder");
+		expect(searchFields("packages", en).map(({ id }) => id)).toContain("packages");
+		expect(searchFields("model catalogs", en).map(({ id }) => id)).toContain("catalogs");
+		expect(searchFields("report", en).some(({ page }) => page === "report")).toBe(false);
+	});
+
 	it("finds nothing for an empty query", () => {
 		expect(searchFields("   ", en)).toEqual([]);
 	});

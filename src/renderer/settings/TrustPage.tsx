@@ -6,7 +6,16 @@ import { DEFAULT_TRUST, type DefaultTrust, type TrustOverview } from "../../shar
 import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { Choice, Page, type PageProps, SettingRow, useFieldFocus, usePageData } from "./controls.tsx";
+import {
+	Choice,
+	Page,
+	PageHeader,
+	type PageProps,
+	SettingRow,
+	SettingsSection,
+	useFieldFocus,
+	usePageData,
+} from "./controls.tsx";
 
 const DEFAULT_KEYS: Record<DefaultTrust, StringKey> = {
 	ask: "trust.ask",
@@ -29,10 +38,7 @@ export function TrustPage({ project, field }: PageProps) {
 		request("trust.save", { folder: path, trusted }).then(reload).catch(fail);
 	return (
 		<Page error={error}>
-			<div className="col g4">
-				<h1 className="h1">{t("settings.trust")}</h1>
-				<p className="muted sm">{t("trust.intro")}</p>
-			</div>
+			<PageHeader title={t("settings.trust")} description={t("trust.intro")} />
 			{overview && (
 				<>
 					<div className="row top wrap g16">
@@ -90,60 +96,59 @@ export function TrustPage({ project, field }: PageProps) {
 						</div>
 					</div>
 
-					<h2 className="h2" id="setting-saved-trust">
-						{t("trust.saved")}
-					</h2>
-					<div className="box scrollx">
-						{overview.decisions.length === 0 ? (
-							<p className="faint list-empty">{t("trust.none")}</p>
-						) : (
-							<table className="tbl narrow-table">
-								<thead>
-									<tr>
-										<th>{t("trust.folder")}</th>
-										<th>{t("trust.decision")}</th>
-										<th>
-											<span className="sr-only">{t("trust.actions")}</span>
-										</th>
-									</tr>
-								</thead>
-								<tbody>
-									{overview.decisions.map((decision) => (
-										<tr key={decision.path}>
-											<td className="mono xs">{decision.path}</td>
-											<td>
-												<span className={decision.trusted ? "ok" : "err"}>
-													{t(decision.trusted ? "trust.trustedRow" : "trust.untrustedRow")}
-												</span>
-											</td>
-											<td>
-												<div className="row">
-													<button
-														type="button"
-														className="btn ghost sm"
-														aria-label={t("trust.changeLabel", { path: decision.path })}
-														onClick={() => save(decision.path, !decision.trusted)}
-													>
-														{t("trust.change")}
-													</button>
-													<button
-														type="button"
-														className="btn ghost sm"
-														aria-label={t("trust.removeLabel", { path: decision.path })}
-														onClick={() => save(decision.path, null)}
-													>
-														{t("trust.remove")}
-													</button>
-												</div>
-											</td>
+					<SettingsSection title={t("trust.saved")} id="setting-saved-trust">
+						<div className="box scrollx">
+							{overview.decisions.length === 0 ? (
+								<p className="faint list-empty">{t("trust.none")}</p>
+							) : (
+								<table className="tbl narrow-table">
+									<thead>
+										<tr>
+											<th>{t("trust.folder")}</th>
+											<th>{t("trust.decision")}</th>
+											<th>
+												<span className="sr-only">{t("trust.actions")}</span>
+											</th>
 										</tr>
-									))}
-								</tbody>
-							</table>
-						)}
-					</div>
-					{overview.error && <p className="note err">{overview.error}</p>}
-					<p className="xs muted">{t("trust.file", { file: overview.file })}</p>
+									</thead>
+									<tbody>
+										{overview.decisions.map((decision) => (
+											<tr key={decision.path}>
+												<td className="mono xs">{decision.path}</td>
+												<td>
+													<span className={decision.trusted ? "ok" : "err"}>
+														{t(decision.trusted ? "trust.trustedRow" : "trust.untrustedRow")}
+													</span>
+												</td>
+												<td>
+													<div className="row">
+														<button
+															type="button"
+															className="btn ghost sm"
+															aria-label={t("trust.changeLabel", { path: decision.path })}
+															onClick={() => save(decision.path, !decision.trusted)}
+														>
+															{t("trust.change")}
+														</button>
+														<button
+															type="button"
+															className="btn ghost sm"
+															aria-label={t("trust.removeLabel", { path: decision.path })}
+															onClick={() => save(decision.path, null)}
+														>
+															{t("trust.remove")}
+														</button>
+													</div>
+												</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							)}
+						</div>
+						{overview.error && <p className="note err">{overview.error}</p>}
+						<p className="xs muted">{t("trust.file", { file: overview.file })}</p>
+					</SettingsSection>
 				</>
 			)}
 		</Page>

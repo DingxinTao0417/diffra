@@ -1,15 +1,15 @@
-// The parts settings pages are built from: a page's frame, a row with its label and help, segmented choices,
-// switches and fields that save when left, the same for a CLI setting in either scope, the User / Project scope
-// control, and scrolling to the field a search result named.
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+// The parts settings pages are built from: a page's frame and header, sections, rows with their label and help,
+// segmented choices, switches and fields that save when left, the same for a CLI setting, and scrolling to the field
+// a search result named.
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ScopedSetting } from "../../shared/settings.ts";
 import type { SettingsProject } from "../../shared/settings-project.ts";
 import { useT } from "../i18n.tsx";
 
-/** Whether a page shows the user's settings or the project's. */
+/** The CLI scope a shared setting is read from; Settings currently uses the user scope. */
 export type Scope = "user" | "project";
 
-/** What every settings page gets: the project its Project scope is about, and a field to scroll to. */
+/** What every settings page gets: the project context for project-specific pages, and a field to scroll to. */
 export interface PageProps {
 	project: SettingsProject | null;
 	field: string | undefined;
@@ -27,17 +27,22 @@ export function usePageData<T>(load: () => Promise<T>): {
 } {
 	const [data, setData] = useState<T | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const generation = useRef(0);
 	const fail = useCallback(
 		(failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
 		[],
 	);
 	const reload = useCallback(() => {
+		const current = ++generation.current;
 		load()
 			.then((value) => {
+				if (current !== generation.current) return;
 				setData(value);
 				setError(null);
 			})
-			.catch(fail);
+			.catch((failure: unknown) => {
+				if (current === generation.current) fail(failure);
+			});
 	}, [load, fail]);
 	useEffect(() => reload(), [reload]);
 	return { data, error, reload, fail };
@@ -49,22 +54,108 @@ export function useFieldFocus(field: string | undefined, ready: boolean): void {
 		if (!field || !ready) return;
 		const row = document.getElementById(`setting-${field}`);
 		if (!row) return;
+		const disclosure = row.closest("details");
+		if (disclosure instanceof HTMLDetailsElement) disclosure.open = true;
 		row.scrollIntoView({ block: "center" });
 		row.classList.add("found");
 		const timer = setTimeout(() => row.classList.remove("found"), 2000);
-		return () => clearTimeout(timer);
+		return () => {
+			clearTimeout(timer);
+			row.classList.remove("found");
+		};
 	}, [field, ready]);
 }
 
-/** A settings page: its scrolling frame and its error. */
-export function Page({ error, children }: { error?: string | null; children: ReactNode }) {
+/** A settings page: its scrolling frame, centered content column and error. */
+export function Page({
+	error,
+	wide = false,
+	children,
+}: {
+	error?: string | null;
+	wide?: boolean;
+	children: ReactNode;
+}) {
 	return (
 		<div className="page-scroll">
-			<div className="page">
+			<div className={wide ? "page wide" : "page"}>
 				{error && <p className="note err">{error}</p>}
 				{children}
 			</div>
 		</div>
+	);
+}
+
+/** The title, description and actions every settings page shares. */
+export function PageHeader({
+	title,
+	description,
+	actions,
+}: {
+	title: string;
+	description?: string;
+	actions?: ReactNode;
+}) {
+	return (
+		<header className="page-head">
+			<div className="grow">
+				<h1 className="h1">{title}</h1>
+				{description && <p className="muted sm page-description">{description}</p>}
+			</div>
+			{actions && <div className="page-actions">{actions}</div>}
+		</header>
+	);
+}
+
+/** A titled group of settings with one consistent gap to its content. */
+export function SettingsSection({
+	title,
+	description,
+	actions,
+	id,
+	children,
+}: {
+	title: string;
+	description?: string;
+	actions?: ReactNode;
+	id?: string;
+	children: ReactNode;
+}) {
+	return (
+		<section className="settings-section" id={id} aria-label={title}>
+			<div className="section-head">
+				<div className="grow">
+					<h2 className="h2">{title}</h2>
+					{description && <p className="muted xs">{description}</p>}
+				</div>
+				{actions && <div className="row wrap g8">{actions}</div>}
+			</div>
+			{children}
+		</section>
+	);
+}
+
+/** Advanced settings stay available to search, but do not crowd the common settings. */
+export function AdvancedSection({
+	title,
+	description,
+	children,
+}: {
+	title: string;
+	description?: string;
+	children: ReactNode;
+}) {
+	return (
+		<details className="advanced">
+			<summary>
+				<span className="caret" aria-hidden="true">
+					›
+				</span>
+				<span className="b">{title}</span>
+				{description && <span className="muted xs advanced-hint">{description}</span>}
+			</summary>
+			<div className="advanced-body">{children}</div>
+		</details>
 	);
 }
 
@@ -77,7 +168,7 @@ export function SettingRow({
 	top,
 	children,
 }: {
-	id: string;
+	id?: string;
 	label: string;
 	help?: string;
 	readOnly?: boolean;
@@ -85,7 +176,10 @@ export function SettingRow({
 	children: ReactNode;
 }) {
 	return (
-		<div id={`setting-${id}`} className={["set-row", top && "top", readOnly && "ro"].filter(Boolean).join(" ")}>
+		<div
+			id={id ? `setting-${id}` : undefined}
+			className={["set-row", top && "top", readOnly && "ro"].filter(Boolean).join(" ")}
+		>
 			<div className="grow">
 				<div className="b">{label}</div>
 				{help && <div className="help">{help}</div>}
@@ -306,46 +400,5 @@ export function SharedText({
 				}
 			/>
 		</>
-	);
-}
-
-/** The User / Project scope control; Project needs a session's or workspace's folder. */
-export function ScopeControl({
-	scope,
-	project,
-	onChange,
-}: {
-	scope: Scope;
-	project: SettingsProject | null;
-	onChange: (scope: Scope) => void;
-}) {
-	const t = useT();
-	return (
-		<fieldset className="seg" aria-label={t("settings.scope")}>
-			<button type="button" aria-pressed={scope === "user"} onClick={() => onChange("user")}>
-				{t("settings.scopeUser")}
-			</button>
-			<button
-				type="button"
-				aria-pressed={scope === "project"}
-				disabled={!project}
-				title={project ? undefined : t("settings.scopeNoneHelp")}
-				onClick={() => onChange("project")}
-			>
-				{project ? t("settings.scopeProject", { name: project.name }) : t("settings.scopeNone")}
-			</button>
-		</fieldset>
-	);
-}
-
-/** The folder a page shows the project of, and where it comes from. */
-export function ProjectLine({ project }: { project: SettingsProject }) {
-	const t = useT();
-	return (
-		<p className="xs muted mono">
-			{t(project.source === "session" ? "settings.projectSession" : "settings.projectWorkspace", {
-				folder: project.folder,
-			})}
-		</p>
 	);
 }

@@ -15,7 +15,16 @@ import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import { useDesktopSettings } from "../streams.ts";
-import { Choice, Page, type PageProps, SettingRow, useFieldFocus, usePageData } from "./controls.tsx";
+import {
+	Choice,
+	Page,
+	PageHeader,
+	type PageProps,
+	SettingRow,
+	SettingsSection,
+	useFieldFocus,
+	usePageData,
+} from "./controls.tsx";
 
 /** The accents' swatches, as the canvas draws them. */
 export const ACCENT_COLORS: Record<Accent, string> = {
@@ -46,116 +55,124 @@ export function AppearancePage({ field }: PageProps) {
 	const setDesktop = (change: DesktopChange) => request("settings.setDesktop", { change }).catch(fail);
 	return (
 		<Page error={error}>
-			<h1 className="h1">{t("settings.appearance")}</h1>
+			<PageHeader title={t("settings.appearance")} />
 			{desktop && view && (
 				<>
-					<div className="box">
-						<SettingRow id="mode" label={t("appearance.mode")} help={t("appearance.modeHelp")}>
-							<Choice
-								label={t("appearance.mode")}
-								value={desktop.appearance}
-								options={[
-									{ value: "system", label: t("appearance.system") },
-									{ value: "light", label: t("appearance.light") },
-									{ value: "dark", label: t("appearance.dark") },
-								]}
-								onChange={(value) => setDesktop({ kind: "appearance", value })}
-							/>
-						</SettingRow>
-						<SettingRow id="theme" label={t("appearance.theme")} help={t("appearance.themeHelp")} top>
-							<div className="row wrap g12">
-								<ThemeCard
-									name={t("appearance.diffraDark")}
-									use={t("appearance.forDark")}
-									colors={["#0E0F13", "#A78BFA", "#4ADE80"]}
+					<SettingsSection title={t("appearance.theme")}>
+						<div className="box">
+							<SettingRow id="mode" label={t("appearance.mode")} help={t("appearance.modeHelp")}>
+								<Choice
+									label={t("appearance.mode")}
+									value={desktop.appearance}
+									options={[
+										{ value: "system", label: t("appearance.system") },
+										{ value: "light", label: t("appearance.light") },
+										{ value: "dark", label: t("appearance.dark") },
+									]}
+									onChange={(value) => setDesktop({ kind: "appearance", value })}
 								/>
-								<ThemeCard
-									name={t("appearance.diffraLight")}
-									use={t("appearance.forLight")}
-									colors={["#FFFFFF", "#7C3AED", "#15803D"]}
-								/>
-							</div>
-							<p className="xs faint full">
-								{t("appearance.themeNote", { theme: view.settings.theme.value ?? "system" })}
-							</p>
-						</SettingRow>
-						<SettingRow id="accent" label={t("appearance.accent")}>
-							<fieldset className="row g4 swatches" aria-label={t("appearance.accent")}>
-								{ACCENTS.map((accent) => (
-									<button
-										type="button"
-										key={accent}
-										className="swatch"
-										aria-pressed={desktop.accent === accent}
-										aria-label={t("appearance.accentLabel", { name: t(ACCENT_KEYS[accent]) })}
-										style={{ background: ACCENT_COLORS[accent] }}
-										onClick={() => setDesktop({ kind: "accent", value: accent })}
+							</SettingRow>
+							<SettingRow id="theme" label={t("appearance.theme")} help={t("appearance.themeHelp")} top>
+								<div className="row wrap g12">
+									<ThemeCard
+										name={t("appearance.diffraDark")}
+										use={t("appearance.forDark")}
+										colors={["#0E0F13", "#A78BFA", "#4ADE80"]}
 									/>
-								))}
-							</fieldset>
-						</SettingRow>
-						<SettingRow id="ui-font" label={t("appearance.uiFont")}>
-							<select
-								className="input select-font"
-								aria-label={t("appearance.uiFont")}
-								value={desktop.uiFont}
-								onChange={(event) => {
-									const value = UI_FONTS.find((font) => font === event.target.value);
-									if (value) setDesktop({ kind: "uiFont", value });
-								}}
-							>
-								{UI_FONTS.map((font) => (
-									<option key={font} value={font}>
-										{t(UI_FONT_KEYS[font])}
-									</option>
-								))}
-							</select>
-						</SettingRow>
-						<SettingRow id="code-font" label={t("appearance.codeFont")} help={t("appearance.fontNote")}>
-							<select
-								className="input select-font"
-								aria-label={t("appearance.codeFont")}
-								value={desktop.codeFont}
-								onChange={(event) => {
-									const value = CODE_FONTS.find((font) => font === event.target.value);
-									if (value) setDesktop({ kind: "codeFont", value });
-								}}
-							>
-								{CODE_FONTS.map((font) => (
-									<option key={font} value={font}>
-										{t(CODE_FONT_KEYS[font])}
-									</option>
-								))}
-							</select>
-						</SettingRow>
-						<SettingRow id="density" label={t("appearance.density")} help={t("appearance.densityHelp")}>
-							<Choice
-								label={t("appearance.density")}
-								value={desktop.density}
-								options={[
-									{ value: "compact", label: t("appearance.compact") },
-									{ value: "comfortable", label: t("appearance.comfortable") },
-								]}
-								onChange={(value) =>
-									request("settings.setShared", {
-										change: { key: "outputPad", value: value === "compact" ? 0 : 1 },
-									})
-										.then(reload)
-										.catch(fail)
-								}
-							/>
-						</SettingRow>
-					</div>
+									<ThemeCard
+										name={t("appearance.diffraLight")}
+										use={t("appearance.forLight")}
+										colors={["#FFFFFF", "#7C3AED", "#15803D"]}
+									/>
+								</div>
+								<p className="xs faint full">
+									{t("appearance.themeNote", { theme: view.settings.theme.value ?? "system" })}
+								</p>
+							</SettingRow>
+							<SettingRow id="accent" label={t("appearance.accent")}>
+								<fieldset className="row g4 swatches" aria-label={t("appearance.accent")}>
+									{ACCENTS.map((accent) => (
+										<button
+											type="button"
+											key={accent}
+											className="swatch"
+											aria-pressed={desktop.accent === accent}
+											aria-label={t("appearance.accentLabel", { name: t(ACCENT_KEYS[accent]) })}
+											style={{ background: ACCENT_COLORS[accent] }}
+											onClick={() => setDesktop({ kind: "accent", value: accent })}
+										/>
+									))}
+								</fieldset>
+							</SettingRow>
+						</div>
+					</SettingsSection>
 
-					<h2 className="h2">{t("appearance.files")}</h2>
-					<div className="box">
-						<SettingRow id="theme-files" label={t("appearance.folders")} readOnly>
-							<span className="help mono">
-								{t("appearance.foldersHelp", { folder: view.userFile.replace(/settings\.json$/, "themes") })}
-							</span>
-						</SettingRow>
-					</div>
-					<p className="xs faint">{t("appearance.filesNote")}</p>
+					<SettingsSection title={t("appearance.typography")}>
+						<div className="box">
+							<SettingRow id="ui-font" label={t("appearance.uiFont")}>
+								<select
+									className="input select-font"
+									aria-label={t("appearance.uiFont")}
+									value={desktop.uiFont}
+									onChange={(event) => {
+										const value = UI_FONTS.find((font) => font === event.target.value);
+										if (value) setDesktop({ kind: "uiFont", value });
+									}}
+								>
+									{UI_FONTS.map((font) => (
+										<option key={font} value={font}>
+											{t(UI_FONT_KEYS[font])}
+										</option>
+									))}
+								</select>
+							</SettingRow>
+							<SettingRow id="code-font" label={t("appearance.codeFont")} help={t("appearance.fontNote")}>
+								<select
+									className="input select-font"
+									aria-label={t("appearance.codeFont")}
+									value={desktop.codeFont}
+									onChange={(event) => {
+										const value = CODE_FONTS.find((font) => font === event.target.value);
+										if (value) setDesktop({ kind: "codeFont", value });
+									}}
+								>
+									{CODE_FONTS.map((font) => (
+										<option key={font} value={font}>
+											{t(CODE_FONT_KEYS[font])}
+										</option>
+									))}
+								</select>
+							</SettingRow>
+							<SettingRow id="density" label={t("appearance.density")} help={t("appearance.densityHelp")}>
+								<Choice
+									label={t("appearance.density")}
+									value={desktop.density}
+									options={[
+										{ value: "compact", label: t("appearance.compact") },
+										{ value: "comfortable", label: t("appearance.comfortable") },
+									]}
+									onChange={(value) =>
+										request("settings.setShared", {
+											change: { key: "outputPad", value: value === "compact" ? 0 : 1 },
+										})
+											.then(reload)
+											.catch(fail)
+									}
+								/>
+							</SettingRow>
+						</div>
+					</SettingsSection>
+
+					<SettingsSection title={t("appearance.files")}>
+						<div className="box">
+							<SettingRow id="theme-files" label={t("appearance.folders")} readOnly>
+								<span className="help mono">
+									{t("appearance.foldersHelp", { folder: view.userFile.replace(/settings\.json$/, "themes") })}
+								</span>
+							</SettingRow>
+						</div>
+						<p className="xs faint">{t("appearance.filesNote")}</p>
+					</SettingsSection>
 				</>
 			)}
 		</Page>

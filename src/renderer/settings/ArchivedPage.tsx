@@ -8,7 +8,7 @@ import { workspaceFolder } from "../servers/remote.ts";
 import { RestoreButton, SessionRows } from "../sidebar/SessionList.tsx";
 import { WorkspaceIcon } from "../sidebar/WorkspaceIcon.tsx";
 import { useWorkspaces } from "../streams.ts";
-import { Page } from "./controls.tsx";
+import { Page, PageHeader, SettingsSection } from "./controls.tsx";
 
 export function ArchivedPage() {
 	const t = useT();
@@ -19,13 +19,9 @@ export function ArchivedPage() {
 		.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
 	return (
 		<Page>
-			<div className="col g4">
-				<h1 className="h1">{t("settings.archived")}</h1>
-				<p className="muted sm">{t("archived.intro")}</p>
-			</div>
+			<PageHeader title={t("settings.archived")} description={t("archived.intro")} />
 			{projects.length > 0 && (
-				<>
-					<h2 className="h2">{t("archived.projects")}</h2>
+				<SettingsSection title={t("archived.projects")}>
 					<div className="box">
 						<ul className="list" aria-label={t("archived.projects")}>
 							{projects.map((workspace) => (
@@ -53,29 +49,30 @@ export function ArchivedPage() {
 							))}
 						</ul>
 					</div>
-					<h2 className="h2">{t("archived.sessions")}</h2>
-				</>
+				</SettingsSection>
 			)}
-			{workspaces && (
-				<div className="box">
-					<SessionRows
-						sessions={listSessions(workspaces)}
-						workspaces={workspaces.workspaces}
-						trailing={(session) => (
-							<>
-								<RestoreButton session={session} />
-								<button
-									type="button"
-									className="btn ghost sm danger"
-									onClick={() => actions.deleteSession(session)}
-								>
-									{t("menu.session.delete")}
-								</button>
-							</>
-						)}
-					/>
-				</div>
-			)}
+			<SettingsSection title={t("archived.sessions")}>
+				{workspaces && (
+					<div className="box">
+						<SessionRows
+							sessions={listSessions(workspaces)}
+							workspaces={workspaces.workspaces}
+							trailing={(session) => (
+								<>
+									<RestoreButton session={session} />
+									<button
+										type="button"
+										className="btn ghost sm danger"
+										onClick={() => actions.deleteSession(session)}
+									>
+										{t("menu.session.delete")}
+									</button>
+								</>
+							)}
+						/>
+					</div>
+				)}
+			</SettingsSection>
 		</Page>
 	);
 }

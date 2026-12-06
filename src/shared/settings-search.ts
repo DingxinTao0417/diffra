@@ -17,6 +17,7 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
 	{ page: "general", id: "login", label: "general.login", help: "general.loginHelp" },
 	{ page: "general", id: "notifications", label: "general.notifications", help: "general.notificationsHelp" },
 	{ page: "general", id: "default-folder", label: "general.defaultFolder", help: "general.defaultFolderHelp" },
+	{ page: "general", id: "data-folder", label: "general.dataFolder", help: "general.dataFolderHelp" },
 	{ page: "general", id: "detail", label: "general.detail", help: "general.detailHelp" },
 	{ page: "general", id: "send", label: "general.sendWhileRunning", help: "general.sendWhileRunningHelp" },
 	{ page: "general", id: "queue", label: "general.queue", help: "general.queueHelp" },
@@ -76,8 +77,9 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
 	{ page: "hooks", id: "hooks-list", label: "settings.hooks", help: "hooks.intro" },
 	{ page: "hooks", id: "run-hooks", label: "hooks.run", help: "hooks.runLabel" },
 	{ page: "about", id: "auto-update", label: "about.autoCheck", help: "about.autoCheckHelp" },
+	{ page: "about", id: "packages", label: "about.packages" },
+	{ page: "about", id: "catalogs", label: "about.catalogs" },
 	{ page: "about", id: "environment", label: "about.environment" },
-	{ page: "report", id: "report-logs", label: "report.logs" },
 ];
 
 /** The fields whose label or help, as `translate` gives them, holds `query` (any case); none for an empty query. */

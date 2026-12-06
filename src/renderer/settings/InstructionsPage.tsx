@@ -7,7 +7,7 @@ import type { InstructionFile } from "../../shared/settings.ts";
 import type { StringKey } from "../../shared/strings.ts";
 import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
-import { Page, type PageProps, useFieldFocus, usePageData } from "./controls.tsx";
+import { Page, PageHeader, type PageProps, SettingsSection, useFieldFocus, usePageData } from "./controls.tsx";
 
 const LEVEL_KEYS: Record<InstructionFile["level"], StringKey> = {
 	user: "instructions.user",
@@ -32,83 +32,86 @@ export function InstructionsPage({ project, field }: PageProps) {
 		files?.files.findLast(({ kind }) => kind === "context") ??
 		files?.files[0];
 	return (
-		<Page error={error}>
-			<div className="row wrap">
-				<h1 className="h1 grow">{t("settings.instructions")}</h1>
-				{project && <span className="xs muted mono">{t("instructions.for", { folder: project.folder })}</span>}
-			</div>
-			<p className="muted sm">{t("instructions.intro")}</p>
+		<Page wide error={error}>
+			<PageHeader
+				title={t("settings.instructions")}
+				description={t("instructions.intro")}
+				actions={
+					project ? (
+						<span className="xs muted mono">{t("instructions.for", { folder: project.folder })}</span>
+					) : undefined
+				}
+			/>
 			{project === null && <p className="note">{t("instructions.noProject")}</p>}
 			{files && (
-				<div className="row top wrap g16" id="setting-instruction-files">
-					<div className="box instructions-list">
-						<ul className="list sm" aria-label={t("instructions.order")}>
-							<li className="li">
-								<span className="eyebrow">{t("instructions.order")}</span>
-							</li>
-							{files.files.length === 0 && (
-								<li className="li faint">
-									<span>{t("instructions.none")}</span>
-								</li>
-							)}
-							{files.files.map((file) => (
-								<li key={file.path} className={file === shown ? "li sel" : "li"}>
+				<SettingsSection title={t("instructions.order")} id="setting-instruction-files">
+					<div className="row top wrap g16">
+						<div className="box instructions-list">
+							<ul className="list sm" aria-label={t("instructions.order")}>
+								{files.files.length === 0 && (
+									<li className="li faint">
+										<span>{t("instructions.none")}</span>
+									</li>
+								)}
+								{files.files.map((file) => (
+									<li key={file.path} className={file === shown ? "li sel" : "li"}>
+										<button
+											type="button"
+											className="grow li-main"
+											aria-current={file === shown ? "true" : undefined}
+											onClick={() => setPicked(file.path)}
+										>
+											<span className="b">{baseName(file.path)}</span>
+											<br />
+											<span className="mono xs faint">{folderOf(file.path)}</span>
+										</button>
+										<span className={file.kind === "context" ? "badge" : "badge b-acc"}>
+											{file.kind === "system"
+												? t("instructions.replaces")
+												: file.kind === "append"
+													? t("instructions.appends")
+													: t(LEVEL_KEYS[file.level])}
+										</span>
+									</li>
+								))}
+								{files.missing.map((kind) => (
+									<li key={kind} className="li faint">
+										<span className="grow">
+											{t(kind === "system" ? "instructions.systemMissing" : "instructions.appendMissing")}
+											<br />
+											<span className="xs">
+												{t(kind === "system" ? "instructions.systemHelp" : "instructions.appendHelp")}
+											</span>
+										</span>
+									</li>
+								))}
+							</ul>
+						</div>
+						{shown && (
+							<section
+								className="box instructions-file"
+								aria-label={t("instructions.contents", { name: baseName(shown.path) })}
+							>
+								<div className="box-h">
+									<span className="mono sm grow ell">{shown.path}</span>
 									<button
 										type="button"
-										className="grow li-main"
-										aria-current={file === shown ? "true" : undefined}
-										onClick={() => setPicked(file.path)}
+										className="btn ghost sm"
+										onClick={() =>
+											request("settings.openFile", {
+												folder,
+												file: { kind: "instruction", path: shown.path },
+											}).catch(fail)
+										}
 									>
-										<span className="b">{baseName(file.path)}</span>
-										<br />
-										<span className="mono xs faint">{folderOf(file.path)}</span>
+										{t("settings.openInEditor")}
 									</button>
-									<span className={file.kind === "context" ? "badge" : "badge b-acc"}>
-										{file.kind === "system"
-											? t("instructions.replaces")
-											: file.kind === "append"
-												? t("instructions.appends")
-												: t(LEVEL_KEYS[file.level])}
-									</span>
-								</li>
-							))}
-							{files.missing.map((kind) => (
-								<li key={kind} className="li faint">
-									<span className="grow">
-										{t(kind === "system" ? "instructions.systemMissing" : "instructions.appendMissing")}
-										<br />
-										<span className="xs">
-											{t(kind === "system" ? "instructions.systemHelp" : "instructions.appendHelp")}
-										</span>
-									</span>
-								</li>
-							))}
-						</ul>
+								</div>
+								<pre className="instructions-text mono">{shown.content}</pre>
+							</section>
+						)}
 					</div>
-					{shown && (
-						<section
-							className="box instructions-file"
-							aria-label={t("instructions.contents", { name: baseName(shown.path) })}
-						>
-							<div className="box-h">
-								<span className="mono sm grow ell">{shown.path}</span>
-								<button
-									type="button"
-									className="btn ghost sm"
-									onClick={() =>
-										request("settings.openFile", {
-											folder,
-											file: { kind: "instruction", path: shown.path },
-										}).catch(fail)
-									}
-								>
-									{t("settings.openInEditor")}
-								</button>
-							</div>
-							<pre className="instructions-text mono">{shown.content}</pre>
-						</section>
-					)}
-				</div>
+				</SettingsSection>
 			)}
 			<p className="xs muted">{t("instructions.note")}</p>
 		</Page>

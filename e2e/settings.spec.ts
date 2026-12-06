@@ -1,8 +1,8 @@
-// The settings pages end to end (S11a): each built page and its states, the User and Project scopes landing in the
-// right settings file where the CLI reads them, the search over every page's fields, the interface language,
+// The settings pages end to end (S11a): each built page and its states, the unified configuration landing in the
+// user's settings file where the CLI reads it, the search over every page's fields, the interface language,
 // Transcript detail, Archived sessions, project trust with the workspace picker's "untrusted" badge, and the browser's
 // always-allowed sites. Open in editor goes to the test entry's recorder; the CLI's reader is the SDK's own.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -43,12 +43,11 @@ test("Settings opens on General, and every built page shows its board's states",
 	await openWorkspace(page);
 	await page.keyboard.press(`${mod}+Comma`);
 
-	// General: the scopes, the desktop's settings, the CLI's settings with read-only ones dimmed.
+	// General: one unified configuration, the desktop's settings and the CLI's advanced settings.
 	await expect(page.getByRole("heading", { name: "General", level: 1 })).toBeVisible();
 	await expect(nav(page).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
-	const scope = page.getByRole("group", { name: "Settings scope" });
-	await expect(scope.getByRole("button", { name: "User" })).toHaveAttribute("aria-pressed", "true");
-	await expect(scope.getByRole("button", { name: "Project · project" })).toBeEnabled();
+	await expect(page.getByRole("group", { name: "Settings scope" })).toHaveCount(0);
+	await expect(page.getByText("Unified configuration")).toBeVisible();
 	await expect(page.getByRole("group", { name: "Language" }).getByRole("button", { name: "English" })).toHaveAttribute(
 		"aria-pressed",
 		"true",
@@ -62,6 +61,7 @@ test("Settings opens on General, and every built page shows its board's states",
 	// The editor: the settings file's `externalEditor` applies while the choice is automatic.
 	await expect(page.getByRole("combobox", { name: "Editor" })).toHaveValue("");
 	await expect(page.getByText("Open in editor starts: code --wait")).toBeVisible();
+	await page.getByText("Advanced settings", { exact: true }).click();
 	await expect(page.getByRole("textbox", { name: "Search model" })).toHaveValue("dashscope/qwen-search");
 	await expect(page.locator("#setting-search-model")).toHaveClass(/\bro\b/);
 	await expect(page.locator("#setting-queue")).not.toHaveClass(/\bro\b/);
@@ -139,20 +139,21 @@ test("Settings opens on General, and every built page shows its board's states",
 		.click();
 	await expect.poll(async () => (await startedEditors(app))?.at(-1)?.target).toBe(join(project, "AGENTS.md"));
 
-	// The pages of S13 are built too (support.spec.ts goes through them).
+	// The pages of S13 are built too; Report a problem is no longer a settings section.
 	await expect(nav(page).getByRole("button", { name: "About & updates" })).toBeEnabled();
-	await expect(nav(page).getByRole("button", { name: "Report a problem" })).toBeEnabled();
+	await expect(nav(page).getByRole("button", { name: "Report a problem" })).toHaveCount(0);
 	expect(errors).toEqual([]);
 	await close();
 });
 
-test("a User and a Project setting land in their own settings files, where the CLI reads them", async () => {
+test("unified settings land in the user's settings file, where the CLI reads them", async () => {
 	const { page, dir, project, errors, close } = await launch({ settings: {} });
 	const agentDir = join(dir, "agent");
 	await openWorkspace(page);
 	await openPage(page, "General");
 
-	// User scope: the queue's delivery, through the SDK's setters (both queues).
+	// The queue's delivery, through the SDK's setters (both queues).
+	await page.getByText("Advanced settings", { exact: true }).click();
 	await page
 		.getByRole("group", { name: "Deliver queued messages" })
 		.getByRole("button", { name: "All at once" })
@@ -166,30 +167,16 @@ test("a User and a Project setting land in their own settings files, where the C
 	await page.getByRole("textbox", { name: "Shell", exact: true }).fill("/bin/zsh");
 	await page.getByRole("textbox", { name: "Shell", exact: true }).press("Enter");
 	await expect.poll(() => json(join(agentDir, "settings.json")).shellPath).toBe("/bin/zsh");
+	expect(existsSync(join(project, ".diffra", "settings.json"))).toBe(false);
 
-	// Project scope on General: nothing set there, what the user set shows as inherited, all read-only.
-	await page.getByRole("group", { name: "Settings scope" }).getByRole("button", { name: "Project · project" }).click();
-	await expect(page.getByText(`${project} · the folder of the workspace you came from`)).toBeVisible();
-	await expect(page.locator("#setting-queue")).toContainText("Not set here · user: All at once");
-	await expect(page.locator("#setting-queue")).toHaveClass(/\bro\b/);
-	await expect(page.getByRole("group", { name: "Language" })).toBeHidden();
-
-	// Project scope on Permissions: the approval mode goes to the project's file; the user's stays.
+	// Permissions uses the same unified user configuration.
 	await openPage(page, "Permissions & sandbox");
-	await page.getByRole("group", { name: "Settings scope" }).getByRole("button", { name: "Project · project" }).click();
-	await expect(
-		page.getByText("Not set for this project; sessions follow your user setting (Full access)."),
-	).toBeVisible();
+	await expect(page.getByRole("group", { name: "Settings scope" })).toHaveCount(0);
 	await page.getByRole("radio", { name: /^Ask/ }).click();
 	await expect(page.getByRole("radio", { name: /^Ask/ })).toBeChecked();
-	expect(json(join(project, ".diffra", "settings.json"))).toEqual({ approvalMode: "default" });
-	expect(json(join(agentDir, "settings.json")).approvalMode).toBeUndefined();
+	expect(json(join(agentDir, "settings.json")).approvalMode).toBe("default");
+	expect(existsSync(join(project, ".diffra", "settings.json"))).toBe(false);
 	expect(SettingsManager.create(project, agentDir, { projectTrusted: true }).getApprovalMode()).toBe("default");
-	expect(SettingsManager.create(project, agentDir, { projectTrusted: false }).getApprovalMode()).toBe("yolo");
-	// Its project settings make the folder need trust now, which the page says.
-	await expect(page.getByText(/Trust this folder first/)).toBeVisible();
-	await page.getByRole("group", { name: "Settings scope" }).getByRole("button", { name: "User" }).click();
-	await expect(page.getByRole("radio", { name: /^Full access/ })).toBeChecked();
 	expect(errors).toEqual([]);
 	await close();
 });

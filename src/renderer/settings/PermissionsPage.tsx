@@ -1,8 +1,8 @@
-// Settings › Permissions & sandbox: the approval mode new sessions start in, for the user or the project (both shared
-// with the CLI), what Auto-approve's classifier is told and the sandbox allows, and the sites each workspace lets
-// Diffra's browser open without asking. Diffra can't change the classifier's rules and the sandbox yet (the SDK has
-// no setters for them): the page shows them and names the settings file that holds them.
-import { useCallback, useState } from "react";
+// Settings › Permissions & sandbox: the approval mode new sessions start in, what Auto-approve's classifier is
+// told and the sandbox allows, and the sites each workspace lets Diffra's browser open without asking. Diffra
+// can't change the classifier's rules and the sandbox yet (the SDK has no setters for them): the page shows them
+// and names the settings file that holds them.
+import { useCallback } from "react";
 import { APPROVAL_TIERS, type ApprovalTier } from "../../shared/decisions.ts";
 import type { PermissionSettings } from "../../shared/ipc.ts";
 import type { StringKey } from "../../shared/strings.ts";
@@ -11,10 +11,10 @@ import { useT } from "../i18n.tsx";
 import { request } from "../request.ts";
 import {
 	Page,
+	PageHeader,
 	type PageProps,
-	ProjectLine,
-	type Scope,
-	ScopeControl,
+	SettingRow,
+	SettingsSection,
 	useFieldFocus,
 	usePageData,
 } from "./controls.tsx";
@@ -29,53 +29,25 @@ const BACKENDS: ReadonlyArray<{ backend: PermissionSettings["sandbox"]["windows"
 	{ backend: "elevated", label: "permissions.elevated" },
 ];
 
-export function PermissionsPage({ project, field }: PageProps) {
+export function PermissionsPage({ field }: PageProps) {
 	const t = useT();
-	const [scope, setScope] = useState<Scope>("user");
-	const folder = project?.folder ?? null;
-	// Opening the page reads the files again, so changes made in the CLI show.
 	const load = useCallback(
-		() => Promise.all([request("settings.permissions", { folder }), request("settings.sites", {})]),
-		[folder],
+		() => Promise.all([request("settings.permissions", { folder: null }), request("settings.sites", {})]),
+		[],
 	);
 	const { data, error, reload, fail } = usePageData(load);
 	useFieldFocus(field, data !== null);
 	const [settings, sites] = data ?? [null, null];
-	const projectScope = scope === "project" && settings?.project != null;
 	const setDefault = (mode: ApprovalTier) =>
-		request("settings.setApprovalMode", { mode, folder: projectScope ? folder : null })
-			.then(reload)
-			.catch(fail);
-	const current = projectScope ? settings?.project?.approvalMode : settings?.approvalMode;
+		request("settings.setApprovalMode", { mode, folder: null }).then(reload).catch(fail);
+	const current = settings?.approvalMode;
 	return (
 		<Page error={error}>
-			<div className="col g4">
-				<h1 className="h1">{t("settings.permissions")}</h1>
-				<p className="muted sm">{t("permissions.intro")}</p>
-			</div>
+			<PageHeader title={t("settings.permissions")} description={t("permissions.intro")} />
 			{settings && sites && (
 				<>
-					<section className="col g12" aria-label={t("permissions.defaultMode")} id="setting-approval-mode">
-						<div className="row wrap">
-							<h2 className="h2 grow">{t("permissions.defaultMode")}</h2>
-							<ScopeControl scope={projectScope ? "project" : "user"} project={project} onChange={setScope} />
-						</div>
-						{projectScope && project && settings.project && (
-							<>
-								<ProjectLine project={project} />
-								{!settings.project.trusted && <p className="note warn">{t("permissions.projectUntrusted")}</p>}
-								{settings.project.approvalMode === null && (
-									<p className="xs muted">
-										{t("permissions.projectUnset", { mode: t(MODE_KEYS[settings.approvalMode]) })}
-									</p>
-								)}
-							</>
-						)}
-						<fieldset
-							className="grid3"
-							aria-label={t("permissions.defaultMode")}
-							disabled={projectScope && settings.project?.trusted === false}
-						>
+					<SettingsSection title={t("permissions.defaultMode")} id="setting-approval-mode">
+						<fieldset className="grid3" aria-label={t("permissions.defaultMode")}>
 							{APPROVAL_TIERS.map((tier) => (
 								<label key={tier} className="opt">
 									<input
@@ -97,16 +69,14 @@ export function PermissionsPage({ project, field }: PageProps) {
 						{current && current !== "default" && current !== "auto" && current !== "yolo" && (
 							<p className="note warn">{t("permissions.otherMode", { mode: current })}</p>
 						)}
-						<p className="xs faint">
-							{projectScope && settings.project
-								? t("permissions.scopeProjectHelp", { file: settings.project.file })
-								: t("permissions.defaultHelp")}
-						</p>
-					</section>
+						<p className="xs faint">{t("permissions.defaultHelp")}</p>
+					</SettingsSection>
 
-					<section className="col g12" aria-label={t("permissions.sites")} id="setting-sites">
-						<h2 className="h2">{t("permissions.sites")}</h2>
-						<p className="xs muted">{t("permissions.sitesHelp")}</p>
+					<SettingsSection
+						title={t("permissions.sites")}
+						description={t("permissions.sitesHelp")}
+						id="setting-sites"
+					>
 						<div className="box">
 							{sites.length === 0 ? (
 								<p className="faint list-empty">{t("permissions.noSites")}</p>
@@ -138,10 +108,9 @@ export function PermissionsPage({ project, field }: PageProps) {
 								</ul>
 							)}
 						</div>
-					</section>
+					</SettingsSection>
 
-					<section className="col g12" aria-label={t("permissions.autoRules")} id="setting-auto-rules">
-						<h2 className="h2">{t("permissions.autoRules")}</h2>
+					<SettingsSection title={t("permissions.autoRules")} id="setting-auto-rules">
 						<div className="box">
 							<HintRow
 								label={t("permissions.allow")}
@@ -164,11 +133,12 @@ export function PermissionsPage({ project, field }: PageProps) {
 								help={t("permissions.environmentHelp")}
 								hints={settings.autoMode.environment}
 							/>
-							<div className="set-row" id="setting-classify-all">
-								<div className="grow">
-									<div className="b">{t("permissions.classifyAll")}</div>
-									<div className="help">{t("permissions.classifyAllHelp")}</div>
-								</div>
+							<SettingRow
+								id="classify-all"
+								label={t("permissions.classifyAll")}
+								help={t("permissions.classifyAllHelp")}
+								readOnly
+							>
 								<button
 									type="button"
 									className="sw"
@@ -180,21 +150,13 @@ export function PermissionsPage({ project, field }: PageProps) {
 								<span className="mono xs">
 									{t("permissions.timeout", { ms: String(settings.autoMode.timeoutMs) })}
 								</span>
-							</div>
+							</SettingRow>
 						</div>
-					</section>
+					</SettingsSection>
 
-					<section className="col g12" aria-label={t("permissions.sandbox")} id="setting-sandbox">
-						<div className="row wrap">
-							<h2 className="h2 grow">{t("permissions.sandbox")}</h2>
-							<span className="badge">{t("permissions.userOnly")}</span>
-						</div>
+					<SettingsSection title={t("permissions.sandbox")} id="setting-sandbox">
 						<div className="box">
-							<div className="set-row">
-								<div className="grow">
-									<div className="b">{t("permissions.sandboxMode")}</div>
-									<div className="help">{t("permissions.sandboxModeHelp")}</div>
-								</div>
+							<SettingRow label={t("permissions.sandboxMode")} help={t("permissions.sandboxModeHelp")} readOnly>
 								<fieldset className="seg" aria-label={t("permissions.sandboxMode")}>
 									{SANDBOX_MODES.map((option) => (
 										<button
@@ -207,11 +169,8 @@ export function PermissionsPage({ project, field }: PageProps) {
 										</button>
 									))}
 								</fieldset>
-							</div>
-							<div className="set-row" id="setting-network">
-								<div className="grow">
-									<div className="b">{t("permissions.network")}</div>
-								</div>
+							</SettingRow>
+							<SettingRow id="network" label={t("permissions.network")} readOnly>
 								<button
 									type="button"
 									className="sw"
@@ -220,12 +179,14 @@ export function PermissionsPage({ project, field }: PageProps) {
 									aria-label={t("permissions.network")}
 									disabled
 								/>
-							</div>
-							<div className="set-row top" id="setting-writable">
-								<div className="grow">
-									<div className="b">{t("permissions.writable")}</div>
-									<div className="help">{t("permissions.writableHelp")}</div>
-								</div>
+							</SettingRow>
+							<SettingRow
+								id="writable"
+								label={t("permissions.writable")}
+								help={t("permissions.writableHelp")}
+								readOnly
+								top
+							>
 								<div className="col g4">
 									{settings.sandbox.writableRoots.length === 0 ? (
 										<span className="xs faint">{t("permissions.none")}</span>
@@ -237,13 +198,9 @@ export function PermissionsPage({ project, field }: PageProps) {
 										))
 									)}
 								</div>
-							</div>
+							</SettingRow>
 							{window.diffra.platform === "win32" && (
-								<div className="set-row">
-									<div className="grow">
-										<div className="b">{t("permissions.backend")}</div>
-										<div className="help">{t("permissions.backendHelp")}</div>
-									</div>
+								<SettingRow label={t("permissions.backend")} help={t("permissions.backendHelp")} readOnly>
 									<fieldset className="seg" aria-label={t("permissions.backend")}>
 										{BACKENDS.map((option) => (
 											<button
@@ -256,12 +213,12 @@ export function PermissionsPage({ project, field }: PageProps) {
 											</button>
 										))}
 									</fieldset>
-								</div>
+								</SettingRow>
 							)}
 						</div>
 						<p className="note">{t("permissions.readOnly", { file: settings.file })}</p>
 						<p className="xs faint">{t("permissions.platforms")}</p>
-					</section>
+					</SettingsSection>
 				</>
 			)}
 		</Page>
@@ -271,11 +228,7 @@ export function PermissionsPage({ project, field }: PageProps) {
 function HintRow({ label, help, hints, warn }: { label: string; help: string; hints: string[]; warn?: boolean }) {
 	const t = useT();
 	return (
-		<div className="set-row">
-			<div className="grow">
-				<div className="b">{label}</div>
-				<div className="help">{help}</div>
-			</div>
+		<SettingRow label={label} help={help} readOnly>
 			<div className="chips">
 				{hints.length === 0 ? (
 					<span className="xs faint">{t("permissions.none")}</span>
@@ -287,6 +240,6 @@ function HintRow({ label, help, hints, warn }: { label: string; help: string; hi
 					))
 				)}
 			</div>
-		</div>
+		</SettingRow>
 	);
 }
