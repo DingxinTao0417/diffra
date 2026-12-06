@@ -37,7 +37,7 @@ test("brings a session back from its snapshot after the window reloads", async (
 	await close();
 });
 
-test("steers and queues while a run goes on, then stops a run", async () => {
+test("steers and queues while a run goes on, then stops a run with the button and with Esc", async () => {
 	const { page, errors, close } = await launch();
 	await startSession(page, "slow");
 	const stop = page.getByRole("button", { name: "Stop" });
@@ -57,6 +57,12 @@ test("steers and queues while a run goes on, then stops a run", async () => {
 	await send(page, "slow again");
 	await stop.click();
 	await expect(transcript(page).getByText("Stopped")).toBeVisible();
+	await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+
+	await send(page, "slow once more");
+	await expect(stop).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(transcript(page).getByText("Stopped")).toHaveCount(2);
 	await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
 	expect(errors).toEqual([]);
 	await close();

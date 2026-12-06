@@ -118,6 +118,22 @@ export function SessionView({
 		return () => document.removeEventListener("keydown", onKey);
 	}, [actions, sessionId]);
 
+	// Esc stops the run, as in the CLI, unless something on top takes it first: a menu, a dialog, a decision the run
+	// waits on (whose Esc answers it), the completion list, the find bar, or the right panel (a terminal, a page).
+	const running = snapshot?.running === true && !tree && agentId === null && (snapshot?.decisions.length ?? 0) === 0;
+	useEffect(() => {
+		if (!running) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+			if (document.querySelector(".pop, .scrim")) return;
+			if (event.target instanceof Element && event.target.closest(".pane")) return;
+			event.preventDefault();
+			request("session.abort", { sessionId }).catch((error: unknown) => console.error(error));
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [running, sessionId]);
+
 	// The runtime now runs another session (a new one, or one it switched to): show that one instead.
 	useEffect(() => {
 		if (movedTo) actions.navigate({ kind: "session", sessionId: movedTo });

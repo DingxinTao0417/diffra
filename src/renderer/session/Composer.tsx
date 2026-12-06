@@ -287,7 +287,8 @@ export function Composer({
 			else edit(completed.edit);
 			return;
 		}
-		if (event.key === "Escape" && onDoubleEscape && text === "" && attachments.length === 0) {
+		// While a run goes on, Esc stops it (the session view listens); twice on an empty box counts only when idle.
+		if (event.key === "Escape" && !run && onDoubleEscape && text === "" && attachments.length === 0) {
 			// Within half a second, as the CLI's editor counts Esc twice.
 			const now = Date.now();
 			if (now - lastEscape.current < 500) {
@@ -540,6 +541,7 @@ export function Composer({
 									type="button"
 									className="csend stop"
 									aria-label={t("composer.stop")}
+									title={t("composer.stopTitle")}
 									onClick={run.onStop}
 								>
 									<Square size={12} fill="currentColor" aria-hidden="true" />
