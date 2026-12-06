@@ -531,7 +531,7 @@ export function Composer({
 										})
 									}
 								>
-									{model.text}
+									<span className="ell">{model.text}</span>
 									<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
 								</button>
 							)}

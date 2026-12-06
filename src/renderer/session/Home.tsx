@@ -180,7 +180,7 @@ export function Home({
 								onClick={open("workspace")}
 							>
 								<WorkspaceIcon workspace={workspace} />
-								{workspace.name}
+								<span className="ell">{workspace.name}</span>
 								<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
 							</button>
 							{git?.branch && (
@@ -192,7 +192,7 @@ export function Home({
 									onClick={open("location")}
 								>
 									<LocationIcon size={15} strokeWidth={1.7} aria-hidden="true" />
-									{locationLabel(location, git.branch, t)}
+									<span className="ell">{locationLabel(location, git.branch, t)}</span>
 									<ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
 								</button>
 							)}

@@ -54,7 +54,7 @@ export function ApprovalControl({ controls }: { controls: ApprovalControls }) {
 				}}
 			>
 				<TierIcon size={15} strokeWidth={1.7} aria-hidden="true" />
-				{label}
+				<span className="ell">{label}</span>
 				<ChevronDown className="chev" size={14} strokeWidth={1.8} aria-hidden="true" />
 			</button>
 			{anchor && (

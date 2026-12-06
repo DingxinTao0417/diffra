@@ -954,6 +954,7 @@ button.ov-main:hover {
 	display: flex;
 	align-items: center;
 	gap: 6px;
+	min-width: 0;
 	padding: 6px 12px 10px;
 }
 .ctl {
@@ -1061,6 +1062,17 @@ button.ov-main:hover {
 .tray-btn:disabled {
 	color: var(--faint);
 	cursor: default;
+}
+/* A narrow conversation shortens the bar's labels before anything leaves the box: the send and stop button keep
+   their place at its right end. */
+.cbar > .ctl,
+.cbar > .tray-btn {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+.cbar > .ctl svg,
+.cbar > .tray-btn svg {
+	flex: none;
 }
 
 .branch-list {
