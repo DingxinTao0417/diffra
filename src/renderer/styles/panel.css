@@ -11,14 +11,9 @@
 	display: flex;
 	flex-direction: column;
 }
-/* The panel covers the conversation while its Maximize is on; the Design tab's Expand leaves it a column. */
+/* The panel covers the conversation while its Maximize is on. */
 .session-main.covered {
 	display: none;
-}
-.session-main.side {
-	flex: none;
-	width: 380px;
-	min-width: 380px;
 }
 .titlebar-text .row {
 	gap: 4px;
@@ -49,10 +44,6 @@
 	flex: 1 1 auto;
 	max-width: none;
 	border-left: 0;
-}
-.pane.expanded {
-	flex: 1 1 auto;
-	max-width: none;
 }
 .pane-edge {
 	position: absolute;

@@ -813,8 +813,6 @@
 	"design.arrange": "Arrange",
 	"design.fitAll": "Fit all",
 	"design.actualSize": "Zoom to 100%",
-	"design.expand": "Expand",
-	"design.collapse": "Collapse",
 	"design.empty": "No designs yet. Ask Diffra for a prototype or a slide deck, and it appears here.",
 	"design.slide": "Slide {number}",
 	"design.viewport.desktop": "Desktop",

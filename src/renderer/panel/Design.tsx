@@ -4,16 +4,14 @@
 // row. Only the artboards in view are live frames (at most 12, none below 25% zoom); the others show the snapshot
 // main draws. The toolbar switches every frame between light and dark, turns on Comment (pick an element, write,
 // add images), presents a deck, exports, saves to the project, imports a canvas, undoes the last turn that changed
-// designs, and expands the panel over the conversation but a column. The HTML stays in main: frames load the
-// design's own address, sandboxed with an opaque origin.
+// designs. The panel strip's Maximize gives the canvas the session's whole area. The HTML stays in main: frames load
+// the design's own address, sandboxed with an opaque origin.
 import {
 	ChevronDown,
 	Download,
 	FolderInput,
 	LayoutGrid,
-	Maximize2,
 	MessageSquarePlus,
-	Minimize2,
 	Moon,
 	Play,
 	Save,
@@ -32,7 +30,7 @@ import type { PopoverAnchor } from "../ui/Popover.tsx";
 import { Artboard } from "./DesignArtboard.tsx";
 import { DesignComments, type Picked } from "./DesignComment.tsx";
 import { type CanvasView, fitAll, layout, liveBoards, type PlacedBoard, zoomAt } from "./design-canvas.ts";
-import type { PanelCover, PaneProps } from "./Panel.tsx";
+import type { PaneProps } from "./Panel.tsx";
 
 // The wheel zooms by this factor per 100 pixels of scroll.
 const WHEEL_ZOOM = 1.0015;
@@ -46,7 +44,7 @@ type Overlay =
 	| null;
 type SaveTarget = { kind: "design"; design: string } | { kind: "canvas" };
 
-export function DesignPane({ sessionId, snapshot, host, cover }: PaneProps & { cover: PanelCover | null }) {
+export function DesignPane({ sessionId, snapshot, host }: PaneProps) {
 	const t = useT();
 	const state = snapshot.designs;
 	const [theme, setTheme] = useState<DesignTheme>(() =>
@@ -245,7 +243,6 @@ export function DesignPane({ sessionId, snapshot, host, cover }: PaneProps & { c
 		},
 	];
 
-	const expanded = cover?.side === true;
 	return (
 		<div className="dsg">
 			<div className="dsg-bar" role="toolbar" aria-label={t("design.toolbar")}>
@@ -364,18 +361,6 @@ export function DesignPane({ sessionId, snapshot, host, cover }: PaneProps & { c
 				>
 					{`${Math.round(shown.zoom * 100)}%`}
 				</button>
-				{cover && (
-					<button
-						type="button"
-						className="btn ghost sm icon"
-						title={t(expanded ? "design.collapse" : "design.expand")}
-						aria-label={t(expanded ? "design.collapse" : "design.expand")}
-						aria-pressed={expanded}
-						onClick={() => cover.setSide(!expanded)}
-					>
-						{expanded ? <Minimize2 {...ICON} /> : <Maximize2 {...ICON} />}
-					</button>
-				)}
 			</div>
 			{notice && (
 				<output className="note sm dsg-note">

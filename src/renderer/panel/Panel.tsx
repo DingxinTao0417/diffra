@@ -69,15 +69,10 @@ export interface PaneProps {
 	host: PanelHost;
 }
 
-/**
- * Whether a docked panel covers the conversation (Maximize), and the switch for it; `side` is the Design tab's
- * Expand, which leaves the conversation a column of 380 pixels.
- */
+/** Whether a docked panel covers the conversation (Maximize), and the switch for it. */
 export interface PanelCover {
 	on: boolean;
 	set(on: boolean): void;
-	side: boolean;
-	setSide(on: boolean): void;
 }
 
 type Translate = ReturnType<typeof useT>;
@@ -139,7 +134,6 @@ export function Panel({
 	}, [panel.active, panel.tabs.length]);
 
 	const covering = placement === "docked" && cover?.on === true;
-	const expanded = placement === "docked" && cover?.side === true;
 	const width = dragged ?? settings?.panelWidth ?? null;
 	const keep = (value: number) => {
 		request("panel.setWidth", { width: value })
@@ -183,18 +177,16 @@ export function Panel({
 		if (tab.kind === "terminal") focusNextTerminal();
 		request("panel.select", { sessionId, tab }).catch(host.report);
 	};
-	const classes = ["pane", placement === "window" && "windowed", covering && "covering", expanded && "expanded"]
-		.filter(Boolean)
-		.join(" ");
+	const classes = ["pane", placement === "window" && "windowed", covering && "covering"].filter(Boolean).join(" ");
 
 	return (
 		<section
 			ref={frame}
 			className={classes}
 			aria-label={t("panel.label")}
-			style={placement === "docked" && !covering && !expanded ? { width: width ?? "50%" } : undefined}
+			style={placement === "docked" && !covering ? { width: width ?? "50%" } : undefined}
 		>
-			{placement === "docked" && !covering && !expanded && (
+			{placement === "docked" && !covering && (
 				// biome-ignore lint/a11y/useSemanticElements: an <hr> cannot be dragged or take arrow keys
 				<div
 					className="pane-edge"
@@ -298,7 +290,7 @@ export function Panel({
 					role="tabpanel"
 					aria-label={t(tabLook(active, snapshot, t)?.body ?? "panel.label")}
 				>
-					<TabBody tab={active} {...props} cover={placement === "docked" ? cover : null} />
+					<TabBody tab={active} {...props} />
 				</div>
 			) : (
 				<p className="pane-empty muted">{t("panel.empty")}</p>
@@ -444,7 +436,7 @@ function TabMenu({
 	);
 }
 
-function TabBody({ tab, cover, ...props }: PaneProps & { tab: PanelTab; cover: PanelCover | null }) {
+function TabBody({ tab, ...props }: PaneProps & { tab: PanelTab }) {
 	const { snapshot } = props;
 	switch (tab.kind) {
 		case "terminal": {
@@ -466,7 +458,7 @@ function TabBody({ tab, cover, ...props }: PaneProps & { tab: PanelTab; cover: P
 		case "side-task":
 			return <SideTaskPane {...props} />;
 		case "design":
-			return <DesignPane {...props} cover={cover} />;
+			return <DesignPane {...props} />;
 	}
 }
 

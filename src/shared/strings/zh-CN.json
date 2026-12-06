@@ -813,8 +813,6 @@
 	"design.arrange": "重新排列",
 	"design.fitAll": "全部显示",
 	"design.actualSize": "缩放到 100%",
-	"design.expand": "展开",
-	"design.collapse": "收起",
 	"design.empty": "还没有设计稿。让 Diffra 做一个原型或一套幻灯片，它会出现在这里。",
 	"design.slide": "第 {number} 页",
 	"design.viewport.desktop": "桌面",

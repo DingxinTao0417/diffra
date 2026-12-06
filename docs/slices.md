@@ -402,7 +402,7 @@ Core prerequisites: none. The tools are a desktop extension, designs are tool ca
 - DesignStore: the replay of the branch (design tool calls, `diffra.design-snapshot`, `diffra.design-layout`, `diffra.design-undo`), kept per entry id, following fork, the tree and undo; the session snapshot and `designs` events carry names, titles, kinds, viewports, layout and a hash, never the HTML.
 - Tools `design_write`, `design_edit`, `design_read`, `design_screenshot`, and `show_pane` with `design`; the faux model in the e2e entry answers `design-write <name>`, `design-edit <name>` and `design-shot <name>`.
 - Serving under `diffra-visual://design/<token>/`, the session's folder inside its `realpath` (local and SSH), the design page's CSP and script (height, slide, picking).
-- The Design tab in the pane registry and the ＋ menu (no shortcut: Ctrl Shift D is Changes'); the canvas (pan, zoom, Fit all, 100%), artboards per viewport and slide, automatic rows, the agent's positions, the user's drags, Arrange; live frames only in view, snapshots elsewhere; Light and Dark; Expand and Collapse; popped out with the panel.
+- The Design tab in the pane registry and the ＋ menu (no shortcut: Ctrl Shift D is Changes'); the canvas (pan, zoom, Fit all, 100%), artboards per viewport and slide, automatic rows, the agent's positions, the user's drags, Arrange; live frames only in view, snapshots elsewhere; Light and Dark; more room through the panel's Maximize (the toolbar's own Expand was removed); popped out with the panel.
 - Present for decks in a full-screen window.
 - Comments on picked elements with up to 4 images, in the review comments' union, sent together with their images.
 - Undo this turn and its dialog for designs.
